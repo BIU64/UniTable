@@ -1,0 +1,171 @@
+{
+  "schema": "s15-eval-baseline-v1",
+  "updated_at": "2026-03-01",
+  "models": [
+    {
+      "canonical_model_id": "claude-opus-4-6",
+      "display_name": "Claude Opus 4.6",
+      "family_id": "claude",
+      "specs": {
+        "context_window": "200K–1M",
+        "multimodal": true,
+        "speed_cost_zh": "中偏慢 · 旗舰高成本（适合关键改造与终审）",
+        "speed_cost_en": "Moderate speed · Flagship cost",
+        "hallucination_zh": "低编造风险（前沿诚实度表现稳健）",
+        "hallucination_en": "Low hallucination risk"
+      },
+      "scores": {"coding_exec": 5, "reasoning_plan": 5, "long_context": 5, "instruction_stability": 5, "writing_zh": 5, "vision_ui": 5},
+      "sources_meta": {"sources": ["Anthropic Official Guide", "SWE-bench Verified", "Terminal-Bench", "LiveBench"]}
+    },
+    {
+      "canonical_model_id": "claude-sonnet-4-6",
+      "display_name": "Claude Sonnet 4.6",
+      "family_id": "claude",
+      "specs": {
+        "context_window": "200K–1M",
+        "multimodal": true,
+        "speed_cost_zh": "中快 · 主力均衡成本（日常工程性价比高）",
+        "speed_cost_en": "Fast-medium · Balanced daily driver cost",
+        "hallucination_zh": "低编造风险",
+        "hallucination_en": "Low hallucination risk"
+      },
+      "scores": {"coding_exec": 5, "reasoning_plan": 5, "long_context": 5, "instruction_stability": 5, "writing_zh": 5, "vision_ui": 4},
+      "sources_meta": {"sources": ["Anthropic Official Guide", "SWE-bench Verified", "LiveBench", "LMArena Style-Controlled"]}
+    },
+    {
+      "canonical_model_id": "claude-opus-4-1",
+      "display_name": "Claude Opus 4.1",
+      "family_id": "claude",
+      "specs": {
+        "context_window": "200K",
+        "multimodal": true,
+        "speed_cost_zh": "中偏慢 · 旗舰成本",
+        "speed_cost_en": "Moderate speed · Flagship cost",
+        "hallucination_zh": "低编造风险",
+        "hallucination_en": "Low hallucination risk"
+      },
+      "scores": {"coding_exec": 5, "reasoning_plan": 5, "long_context": 4, "instruction_stability": 5, "writing_zh": 5, "vision_ui": 4},
+      "sources_meta": {"sources": ["Anthropic Official Guide", "SWE-bench Verified", "LiveBench"]}
+    },
+    {
+      "canonical_model_id": "gpt-5.4",
+      "display_name": "GPT-5.4",
+      "family_id": "openai_gpt_codex",
+      "specs": {
+        "context_window": "400K",
+        "multimodal": true,
+        "speed_cost_zh": "low/medium 快且省 · high/xhigh 深度但耗时久",
+        "speed_cost_en": "Fast at low/medium · Deeper at high/xhigh",
+        "hallucination_zh": "低编造风险（跑测试核实后极稳）",
+        "hallucination_en": "Low hallucination risk"
+      },
+      "scores": {"coding_exec": 5, "reasoning_plan": 5, "long_context": 4, "instruction_stability": 5, "writing_zh": 4, "vision_ui": 4},
+      "sources_meta": {"sources": ["OpenAI Prompting Guide", "SWE-bench Verified", "LiveBench", "IFBench"]}
+    },
+    {
+      "canonical_model_id": "gpt-5.3-codex",
+      "display_name": "GPT-5.3 Codex",
+      "family_id": "openai_gpt_codex",
+      "specs": {
+        "context_window": "400K",
+        "multimodal": true,
+        "speed_cost_zh": "中快 · 均衡成本",
+        "speed_cost_en": "Fast-medium · Balanced cost",
+        "hallucination_zh": "低编造风险",
+        "hallucination_en": "Low hallucination risk"
+      },
+      "scores": {"coding_exec": 5, "reasoning_plan": 5, "long_context": 4, "instruction_stability": 5, "writing_zh": 4, "vision_ui": 4},
+      "sources_meta": {"sources": ["OpenAI Prompting Guide", "SWE-bench Verified", "Terminal-Bench"]}
+    },
+    {
+      "canonical_model_id": "gpt-4.1",
+      "display_name": "GPT-4.1",
+      "family_id": "openai_gpt_codex",
+      "specs": {
+        "context_window": "1M",
+        "multimodal": true,
+        "speed_cost_zh": "快 · 均衡成本",
+        "speed_cost_en": "Fast · Balanced cost",
+        "hallucination_zh": "中低编造风险",
+        "hallucination_en": "Low-medium hallucination risk"
+      },
+      "scores": {"coding_exec": 4, "reasoning_plan": 4, "long_context": 5, "instruction_stability": 5, "writing_zh": 4, "vision_ui": 4},
+      "sources_meta": {"sources": ["OpenAI Prompting Guide", "SWE-bench Verified", "IFBench"]}
+    },
+    {
+      "canonical_model_id": "gemini-2.5-pro",
+      "display_name": "Gemini 2.5 Pro",
+      "family_id": "gemini",
+      "specs": {
+        "context_window": "1M",
+        "multimodal": true,
+        "speed_cost_zh": "中快 · 适合复杂设计、超长文档与视觉打磨",
+        "speed_cost_en": "Fast-medium · Strong for complex design & UI",
+        "hallucination_zh": "中低编造风险（结合真实文件核对表现稳健）",
+        "hallucination_en": "Low-medium hallucination risk"
+      },
+      "scores": {"coding_exec": 5, "reasoning_plan": 5, "long_context": 5, "instruction_stability": 4, "writing_zh": 5, "vision_ui": 5},
+      "sources_meta": {"sources": ["Google Gemini Guide", "LiveBench", "Vision Arena", "LMArena Style-Controlled"]}
+    },
+    {
+      "canonical_model_id": "gemini-2.5-flash",
+      "display_name": "Gemini 2.5 Flash",
+      "family_id": "gemini",
+      "specs": {
+        "context_window": "1M",
+        "multimodal": true,
+        "speed_cost_zh": "响应快 · 低成本（全局管家与群主日常优选）",
+        "speed_cost_en": "Very fast · Low cost (ideal for Butler & Owner)",
+        "hallucination_zh": "中等编造风险（高速直出时需核对路径和行号）",
+        "hallucination_en": "Medium hallucination risk"
+      },
+      "scores": {"coding_exec": 4, "reasoning_plan": 4, "long_context": 5, "instruction_stability": 4, "writing_zh": 4, "vision_ui": 5},
+      "sources_meta": {"sources": ["Google Gemini Guide", "Artificial Analysis Speed", "LiveBench"]}
+    },
+    {
+      "canonical_model_id": "deepseek-reasoner",
+      "display_name": "DeepSeek Reasoner (R1 / Harness)",
+      "family_id": "deepseek_reasoning",
+      "specs": {
+        "context_window": "128K",
+        "multimodal": false,
+        "speed_cost_zh": "高性价比 · 高推理档思考耗时偏长",
+        "speed_cost_en": "Very cost-effective · Longer thinking time at high/max",
+        "hallucination_zh": "中低编造风险（逻辑严谨，须强调只引用已读原文）",
+        "hallucination_en": "Low-medium hallucination risk"
+      },
+      "scores": {"coding_exec": 4, "reasoning_plan": 5, "long_context": 4, "instruction_stability": 4, "writing_zh": 5, "vision_ui": 2},
+      "sources_meta": {"sources": ["DeepSeek Official Guide", "LiveBench", "Epoch ECI", "LMArena Style-Controlled"]}
+    },
+    {
+      "canonical_model_id": "grok-4",
+      "display_name": "Grok 4",
+      "family_id": "grok",
+      "specs": {
+        "context_window": "256K",
+        "multimodal": true,
+        "speed_cost_zh": "快 · 中等成本",
+        "speed_cost_en": "Fast · Medium cost",
+        "hallucination_zh": "中等编造风险（要求严格区分已核实事实与推测）",
+        "hallucination_en": "Medium hallucination risk"
+      },
+      "scores": {"coding_exec": 4, "reasoning_plan": 5, "long_context": 4, "instruction_stability": 4, "writing_zh": 4, "vision_ui": 4},
+      "sources_meta": {"sources": ["xAI Docs", "LiveBench", "LMArena Style-Controlled"]}
+    },
+    {
+      "canonical_model_id": "qwen3-coder",
+      "display_name": "Qwen3 Coder",
+      "family_id": "qwen_kimi_glm",
+      "specs": {
+        "context_window": "256K",
+        "multimodal": false,
+        "speed_cost_zh": "快 · 高性价比",
+        "speed_cost_en": "Fast · Cost-effective",
+        "hallucination_zh": "中等编造风险",
+        "hallucination_en": "Medium hallucination risk"
+      },
+      "scores": {"coding_exec": 5, "reasoning_plan": 4, "long_context": 4, "instruction_stability": 4, "writing_zh": 5, "vision_ui": 2},
+      "sources_meta": {"sources": ["Qwen Technical Report", "SWE-bench Verified", "LiveCodeBench"]}
+    }
+  ]
+}

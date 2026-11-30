@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.11"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.12"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Python syntax compilation check
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib, py_compile
+          files = [pathlib.Path("server.py")]
+          files.extend(sorted(pathlib.Path("siliu").rglob("*.py")))
+          files.extend(sorted(pathlib.Path("tests").glob("test_*.py")))
+          for f in files:
+              py_compile.compile(str(f), doraise=True)
+          print(f"Compiled {len(files)} Python files cleanly.")
+          PY
+
+      - name: Frontend JavaScript syntax check
+        shell: bash
+        run: |
+          node --check web/app.js
+          node --check web/i18n.js
+          node --check web/qr_local.js
+          node --check web/v4_workbench.js
+
+      - name: Privacy & local path regression guard
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, re, subprocess, sys
+
+          out = subprocess.check_output(["git", "ls-files"], text=True)
+          files = [f for f in out.splitlines() if f and os.path.isfile(f)]
+          # Guard against personal local home paths and ensure public docs stay pure English
+          pat = re.compile(
+              r"(/Users/(?!demo\b|user\b|example\b|yourname\b|<)[A-Za-z0-9._-]+/|file:///Users/|C:\\\\Users\\\\(?!demo\b|user\b|example\b|yourname\b|<)[A-Za-z0-9._-]+\\\\)",
+              re.I,
+          )
+          cjk_pat = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
+          public_docs = {
+              "README.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md",
+              "CHANGELOG.md", "NOTICE", "LICENSE", "pyproject.toml", ".gitignore",
+          }
+          hits = []
+          for f in files:
+              if f == ".github/workflows/ci.yml":
+                  continue
+              try:
+                  with open(f, "r", encoding="utf-8", errors="ignore") as fh:
+                      for idx, line in enumerate(fh, 1):
+                          if pat.search(line):
+                              hits.append(f"[path] {f}:{idx}: {line.strip()[:120]}")
+                          if (f in public_docs or f.startswith(("docs/", ".github/"))) and cjk_pat.search(line):
+                              hits.append(f"[cjk] {f}:{idx}: {line.strip()[:120]}")
+              except Exception:
+                  pass
+          if hits:
+              print("Privacy/public-docs check failed:")
+              for h in hits[:30]:
+                  print("  ", h)
+              sys.exit(1)
+          print(f"Privacy & public-docs guard passed across {len(files)} tracked files.")
+          PY
+
+      - name: Run offline unit tests
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p "test_*.py" -v

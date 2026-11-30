@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unitable"
+version = "1.0.0"
+description = "Local-first multi-AI collaboration and human decision workbench with zero runtime dependencies."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Unitable Contributors" }
+]
+keywords = [
+  "ai",
+  "multi-agent",
+  "collaboration",
+  "workbench",
+  "local-first",
+  "acp",
+  "codex",
+  "claude-code",
+  "ollama",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Web Environment",
+  "Intended Audience :: Developers",
+  "Intended Audience :: End Users/Desktop",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: Microsoft :: Windows",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/BIU64/Unitable"
+Repository = "https://github.com/BIU64/Unitable"
+Issues = "https://github.com/BIU64/Unitable/issues"
+
+[project.scripts]
+unitable = "server:main"
+
+[tool.setuptools]
+py-modules = ["server"]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["siliu*", "web*"]
+
+[tool.setuptools.package-data]
+siliu = ["data/*.json"]
+web = ["*.html", "*.js", "*.css"]

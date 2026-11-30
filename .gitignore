@@ -1,0 +1,28 @@
+# Local runtime data and private databases (never commit chat logs or secrets)
+.siliu_data/
+**/.siliu_data/
+.siliu/
+**/.siliu/
+rooms/
+**/rooms/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Local backup archives
+/versions/
+
+# Local credentials and environment files
+.env
+.env.*
+credentials.yaml
+.credentials.yaml
+
+# Python and OS temporary files
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store

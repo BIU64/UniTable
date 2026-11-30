@@ -1,0 +1,49 @@
+Unitable
+Copyright 2026 Unitable Contributors
+
+This product includes software developed by the Unitable project.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+---
+
+Third-Party Specifications, Data Sources, and Trademarks
+
+Unitable ships with zero third-party runtime packages (Python standard library
+backend and vanilla HTML/CSS/JavaScript frontend). The following external
+specifications, optional data sources, and ecosystem integrations are referenced
+or supported by Unitable:
+
+1. QR Code Generation (`web/qr_local.js`):
+   Pure local implementation of the ISO/IEC 18004 QR Code standard (Byte Mode,
+   ECC-M, Versions 1-10) written from scratch without external CDN requests.
+
+2. Optional Model Metadata & Evaluation Sources (`siliu/model_eval_sync.py`):
+   When network sync is enabled by the user, Unitable may query public model
+   catalogs and evaluation endpoints including:
+   - models.dev (https://models.dev/api.json)
+   - OpenRouter Models API (https://openrouter.ai/api/v1/models)
+   - LiteLLM Model Prices & Context Window catalog
+     (https://github.com/BerriAI/litellm)
+   - Artificial Analysis API (https://artificialanalysis.ai, optional user key)
+
+3. Built-in Security Review Checklists (`siliu/asset_registry.py`):
+   Security verification items reference concepts from the OWASP Application
+   Security Verification Standard (OWASP ASVS).
+
+4. Open Skills Compatibility (`siliu/skills_engine.py`):
+   Unitable scans user-authorized local `SKILL.md` directories compatible with
+   open local agent skill conventions (e.g. `.dsh/skills`, `.agents/skills`,
+   `.claude/skills`).
+
+5. Third-Party Product & Protocol Names:
+   Antigravity, Claude, Claude Code, Codex, DeepSeek, DeepSeek Harness, Doubao,
+   Gemini, Google Flow, Grok, Hermes Agent, Hunyuan, Kimi, LM Studio, Ollama,
+   OpenClaw, OpenCode, OpenRouter, Qwen, WeChat, WorkBuddy, and other product
+   names mentioned in documentation or connectors are trademarks or registered
+   trademarks of their respective owners. Unitable is an independent open-source
+   project and is not affiliated with or endorsed by those vendors.

@@ -1,0 +1,1107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>try{document.querySelector('meta[name="color-scheme"]').content=localStorage.getItem("color-scheme")??"light dark";}catch{}</script>
+  <title>Unitable</title>
+  <link rel="stylesheet" href="/styles.css?v=5.0.50">
+</head>
+<body>
+  <div id="ws-disconnect-banner" class="global-status-banner is-warn" role="status" aria-live="polite" hidden>
+    <span id="ws-disconnect-text">实时连接已断开，正在尝试自动重连…</span>
+    <button type="button" id="btn-ws-reconnect" class="ghost-xs-btn">立即重连</button>
+  </div>
+  <div id="bootstrap-error-banner" class="global-status-banner is-danger" role="alert" hidden>
+    <span id="bootstrap-error-text">工作台初始化失败，请检查本地服务是否正在运行。</span>
+    <button type="button" id="btn-bootstrap-retry" class="primary-xs-btn">重新加载</button>
+  </div>
+  <div id="mobile-sidebar-backdrop" class="mobile-sidebar-backdrop" hidden></div>
+  <div id="app-shell" class="app-shell">
+    <!-- ==================== 左侧四分区导航栏 ==================== -->
+    <aside class="left-sidebar" aria-label="主导航栏">
+      <div class="sidebar-top">
+        <button type="button" id="btn-open-search" class="search-trigger-btn icon-start">
+          <span>搜索消息、文件或管家对话</span>
+        </button>
+        <button type="button" id="btn-nav-butler" class="butler-nav-item active">
+          <span class="butler-pin icon" aria-hidden="true"></span>
+          <span class="butler-nav-text">
+            <strong>全局管家</strong>
+            <small id="butler-nav-sub">梳理目标 · 推荐组队 · 维护偏好</small>
+          </span>
+          <span id="butler-pending-dot" class="pending-dot" hidden title="有待你确认的事项"></span>
+        </button>
+        <button type="button" id="btn-open-new-group" class="secondary-block-btn icon-start">新建协作组</button>
+      </div>
+
+      <div class="sidebar-groups-sec">
+        <div class="sec-head">
+          <span id="groups-count-label" class="sec-title">协作组 (0)</span>
+          <label class="top-sort-toggle" title="开启后，有待你确认或刚完成的协作组会临时排到最上面；你查看时位置稳住不跳，切走后回到原来的位置">
+            <input type="checkbox" id="chk-activity-top" checked>
+            <span>新动态置顶</span>
+          </label>
+        </div>
+        <div id="active-groups-list" class="groups-list" role="list"></div>
+
+        <details id="archived-groups-details" class="archived-details">
+          <summary id="archived-summary-label">已归档 (0)</summary>
+          <div id="archived-groups-list" class="groups-list archived-list" role="list"></div>
+        </details>
+      </div>
+
+      <div class="sidebar-bottom-bar sidebar-bottom-compact">
+        <button type="button" id="btn-open-settings" class="bottom-nav-btn settings-main-entry" data-tip="打开设置中心（模型与用量、Agents、Skills、偏好与语言 · Cmd/Ctrl + ,）">
+          <span>⚙ 设置</span>
+          <span id="settings-nav-dot" class="pending-dot" hidden></span>
+        </button>
+        <button type="button" id="btn-lang-toggle" class="bottom-nav-btn lang-toggle-btn" data-tip="切换界面为英文 (Switch to English)">EN</button>
+        <button type="button" id="btn-theme-toggle" class="bottom-nav-btn theme-toggle-btn" title="切换浅色淡灰或深色墨黑外观">
+          <span class="theme-opt-to-dark"><span class="icon theme-ico-moon" aria-hidden="true"></span><span>深色</span></span>
+          <span class="theme-opt-to-light"><span class="icon theme-ico-sun" aria-hidden="true"></span><span>浅色</span></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ==================== 中间主舞台（全局管家视图 / 协作组群聊视图） ==================== -->
+    <main class="center-stage">
+      <!-- 1. 全局管家一对一视图 -->
+      <section id="butler-stage" class="stage-view">
+        <header class="compact-header butler-header">
+          <div class="header-row-main">
+            <div class="header-title-group">
+              <button type="button" class="ghost-xs-btn mobile-nav-toggle-btn" data-mobile-nav-toggle="1" aria-label="展开导航栏">☰</button>
+              <span class="stage-badge icon-start">全局管家</span>
+              <span class="header-goal-text">围绕你的想法理清主目标与推荐成员阵容，统一维护《我的个人偏好》</span>
+            </div>
+            <div class="header-controls">
+              <label class="inline-select-label">
+                <span>管家模型：</span>
+                <select id="sel-butler-sw" aria-label="全局管家使用软件"></select>
+                <select id="sel-butler-model" aria-label="全局管家使用模型"></select>
+              </label>
+              <button type="button" id="btn-toggle-right-butler" class="ghost-sm-btn icon-start">侧栏</button>
+            </div>
+          </div>
+        </header>
+
+        <div id="butler-needs-me-bar" class="pinned-needs-me-bar" hidden></div>
+
+        <div id="butler-chat-scroll" class="chat-scroll"></div>
+        <button type="button" id="butler-jump-latest-btn" class="stream-jump-pill" hidden>↓ 有新生成内容 · 查看最新</button>
+
+        <form id="butler-composer-form" class="composer-box">
+          <div id="butler-choice-dock" class="composer-choice-dock" hidden></div>
+          <div id="butler-queue-dock" class="composer-queue-dock" hidden></div>
+          <div id="butler-preview-bar" class="composer-preview-bar" hidden></div>
+          <div class="composer-input-wrap">
+            <label for="butler-input" class="visually-hidden">输入发给全局管家的消息</label>
+            <textarea id="butler-input" rows="2" placeholder="直接用大白话告诉全局管家你想做什么（可直接粘贴截图或拖入文件）…"></textarea>
+          </div>
+          <div class="composer-actions-row">
+            <div class="composer-left-tools">
+              <label class="ghost-sm-btn file-attach-label icon-start" data-tip="添加图片或文件（也支持直接粘贴截图或拖入文件）">
+                附件
+                <input type="file" id="inp-butler-attach-file" hidden multiple>
+              </label>
+              <button type="button" id="btn-butler-quick-organize" class="ghost-sm-btn">整理个人偏好</button>
+              <button type="button" id="btn-butler-open-library" class="ghost-sm-btn">浏览 Agents 与 Skills</button>
+            </div>
+            <div class="composer-right-btns">
+              <button type="button" id="btn-butler-interrupt-send" class="danger-interrupt-btn" hidden>立刻打断并发送</button>
+              <button type="button" id="btn-butler-queue-send" class="queue-send-btn" hidden>加入排队</button>
+              <button type="submit" id="btn-butler-send" class="send-circle-btn icon" aria-label="发送消息" data-tip="发送消息"></button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <!-- 2. 协作组群聊视图（顶栏严格收紧为常态两行 U-02） -->
+      <section id="group-stage" class="stage-view" hidden>
+        <header class="compact-header group-header">
+          <!-- 第一行：群名 + 主目标 | 自动调度下拉 + 全部暂停 + 筛选 + 右侧栏开关 -->
+          <div class="header-row-1">
+            <div class="header-title-group">
+              <button type="button" class="ghost-xs-btn mobile-nav-toggle-btn" data-mobile-nav-toggle="1" aria-label="展开导航栏">☰</button>
+              <strong id="grp-header-name" class="grp-title">协作组</strong>
+              <span class="goal-sep">·</span>
+              <button type="button" id="btn-edit-goal-inline" class="goal-anchor-btn" title="点击查看完整主目标或直接修改">
+                <span>主目标：</span><span id="grp-header-goal">待设置</span>
+              </button>
+            </div>
+            <div class="header-controls">
+              <button type="button" id="btn-dispatch-trigger" class="dispatch-trigger-btn" popovertarget="dispatch-popover">
+                <span>调度：</span><strong id="lbl-dispatch-current">按计划执行</strong><span>▾</span>
+              </button>
+              <div id="dispatch-popover" popover="auto" class="anchored-popover dispatch-menu">
+                <div class="popover-head">自动调度档位（只管群主推进节奏，不提高成员文件权限）</div>
+                <button type="button" class="dispatch-opt" data-mode="manual">
+                  <strong>手动</strong>
+                  <small>群主不自动派活；每一步都由你在群里点名安排</small>
+                </button>
+                <button type="button" class="dispatch-opt" data-mode="plan">
+                  <strong>按计划执行（推荐）</strong>
+                  <small>你确认开场规划后，群主按步骤自动派活并附依据更新进度；遇到分歧发卡问你</small>
+                </button>
+                <button type="button" class="dispatch-opt" data-mode="decide">
+                  <strong>代做常规决定</strong>
+                  <small>按计划自动推进，常规方案分歧由群主按你的偏好代选并留「撤回决定」入口</small>
+                </button>
+                <button type="button" class="dispatch-opt" data-mode="full">
+                  <strong>全自动</strong>
+                  <small>建群后直接开工并一路推进到全部完成，关键代做决定随时可连带文件撤回</small>
+                </button>
+              </div>
+
+              <button type="button" id="btn-pause-all" class="ghost-sm-btn icon-start" data-paused="0">全部暂停</button>
+
+              <button type="button" id="btn-filter-trigger" class="ghost-sm-btn icon-start" popovertarget="filter-popover">筛选 ▾</button>
+              <div id="filter-popover" popover="auto" class="anchored-popover filter-menu">
+                <div class="popover-head">消息筛选</div>
+                <button type="button" class="filter-opt" data-filter="all">显示全部消息</button>
+                <button type="button" class="filter-opt" data-filter="needs_me">只看要我处理的事项</button>
+                <div id="filter-member-list" class="filter-member-sublist"></div>
+              </div>
+
+              <button type="button" id="btn-toggle-right-group" class="ghost-sm-btn icon-start">侧栏</button>
+            </div>
+          </div>
+
+          <!-- 主目标内联快改条（点主目标时才展开） -->
+          <div id="inline-goal-editor" class="inline-goal-bar" hidden>
+            <input type="text" id="inp-inline-goal" aria-label="修改本协作组主目标" placeholder="输入一句话主目标，所有成员都会在共识最前面看到…">
+            <button type="button" id="btn-save-inline-goal" class="primary-xs-btn">保存主目标</button>
+            <button type="button" id="btn-cancel-inline-goal" class="ghost-xs-btn">取消</button>
+          </div>
+
+          <!-- 第二行（常态）：左侧任务状态（点开右侧规划与共识） | 右侧忙碌成员简短动态 + 成员(N)▾ 浮层 -->
+          <div id="header-row-2-normal" class="header-row-2">
+            <button type="button" id="btn-task-status-jump" class="task-status-pill" title="点击在右侧栏打开「规划与共识」详情">
+              <span id="grp-status-dot" class="status-dot running"></span>
+              <span id="grp-status-text">等待开工</span>
+            </button>
+
+            <div class="member-ticker-wrap">
+              <div id="grp-member-ticker" class="member-ticker"></div>
+              <button type="button" id="btn-members-trigger" class="members-trigger-btn" popovertarget="members-popover">
+                <span id="lbl-members-count">成员 (0)</span> ▾
+              </button>
+              <div id="members-popover" popover="auto" class="anchored-popover members-grid-popover">
+                <div class="popover-head-flex">
+                  <span>本组成员分工与状态（点击卡片调整设置或查看对话记录）</span>
+                  <button type="button" id="btn-open-add-member" class="primary-xs-btn">+ 添加成员</button>
+                </div>
+                <div id="members-popover-grid" class="members-cards-grid"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 第二行（有待批准命令时切换为醒目橙色审批条 U-17） -->
+          <div id="header-row-2-approval" class="approval-banner" hidden>
+            <div class="approval-main-line">
+              <span class="approval-title"><span class="status-dot warn" aria-hidden="true"></span> <strong id="ap-member-name">codex-1</strong> 请求运行命令：<code id="ap-cmd-short"></code></span>
+              <div class="approval-btns">
+                <button type="button" id="btn-ap-allow" class="ap-allow-btn">允许</button>
+                <button type="button" id="btn-ap-reject" class="ap-reject-btn">拒绝</button>
+                <button type="button" id="btn-ap-toggle-detail" class="ap-detail-btn">查看详情 ▾</button>
+              </div>
+            </div>
+            <div id="ap-detail-panel" class="ap-detail-box" hidden>
+              <div><strong>完整命令：</strong><code id="ap-cmd-full"></code></div>
+              <div><strong>运行文件夹：</strong><span id="ap-cwd"></span></div>
+              <div><strong>说明：</strong><span id="ap-reason"></span></div>
+              <div class="ap-reject-note-row">
+                <input type="text" id="inp-ap-reject-note" placeholder="可选：拒绝时顺手告诉该成员原因（如：只跑单元测试，不要删目录）">
+              </div>
+            </div>
+          </div>
+
+          <!-- 已归档只读提示条（U-14） -->
+          <div id="archived-readonly-banner" class="archived-banner" hidden>
+            <span class="icon-start arch-banner-txt">本协作组已归档（当前为只读查看模式，可完整翻阅历史对话与右侧文件）</span>
+            <div class="inline-btns">
+              <button type="button" id="btn-unarchive-group" class="primary-xs-btn">恢复到活动列表</button>
+              <button type="button" id="btn-delete-archived-banner" class="danger-sm-btn">删除此群…</button>
+            </div>
+          </div>
+        </header>
+
+        <!-- 顶部固定「待确认」红标横条（无黄色宽色带；单确认项只显示单行，点击跳转到对应卡片参考 S13-v0.2 Ch 2） -->
+        <div id="pinned-needs-me-bar" class="pinned-needs-me-bar" hidden></div>
+
+        <!-- 按需浮出的轻量筛选/待处理胶囊（常态不占固定行 U-03） -->
+        <div id="floating-capsule-wrap" class="floating-capsule-wrap" hidden>
+          <div id="floating-capsule" class="floating-capsule"></div>
+        </div>
+
+        <!-- 群聊消息滚动区 -->
+        <div id="group-chat-scroll" class="chat-scroll"></div>
+        <button type="button" id="group-jump-latest-btn" class="stream-jump-pill" hidden>↓ 有新生成内容 · 查看最新</button>
+
+        <!-- 划词浮动「批注」小按钮（U-07） -->
+        <button type="button" id="floating-quote-btn" class="floating-quote-btn icon-start" hidden>批注</button>
+
+        <!-- 底部按需显隐圆角一体式输入舱（含待选择圆角面板、拖拽排队面板、多处批注汇总、粘贴拖拽图片文件） -->
+        <form id="group-composer-form" class="composer-box">
+          <!-- 第 -1 层：多路径「待选择」圆角编号面板（对齐参考截图，推荐项预选、其他想法输入与回车提交 S13-v0.2 Ch 2.3） -->
+          <div id="composer-choice-dock" class="composer-choice-dock" hidden></div>
+
+          <!-- 第 0 层：Antigravity / Codex 式「待发送消息」面板（支持拖动调序、简洁图标按钮配悬停小提示窗） -->
+          <div id="composer-queue-dock" class="composer-queue-dock" hidden></div>
+          <div id="queue-sort-live" class="visually-hidden" aria-live="polite"></div>
+
+          <!-- 第 0.5 层：多处文档/代码/对话批注汇总栏（多条并列，互不挤占） -->
+          <div id="composer-annotations-dock" class="composer-annotations-dock" hidden></div>
+
+          <!-- 第 1 层：附件缩略图 / 多选转发选人预览条 -->
+          <div id="composer-preview-bar" class="composer-preview-bar" hidden></div>
+
+          <!-- @ 实时筛选选人浮层（U-09） -->
+          <div id="mention-dropdown" class="mention-dropdown" hidden></div>
+
+          <!-- 3 个直白「协作快捷按钮」+ 高风险只读检查开关（S02-v1.6 Ch 10.2） -->
+          <div id="quick-collab-bar" class="quick-collab-bar">
+            <div class="quick-collab-btns">
+              <button type="button" id="btn-qcollab-compare" class="qcollab-pill-btn" title="向多位受控成员同时派发同一问题，未完成前互相隔离草稿，收齐后汇总对比">分别出方案，再帮我比</button>
+              <button type="button" id="btn-qcollab-execute" class="qcollab-pill-btn" title="按已确认方向开始执行（一人能做完的直接派一人完成）">按这个方向做出来</button>
+              <button type="button" id="btn-qcollab-verify" class="qcollab-pill-btn" title="自动指派未参与编写的另一位只读成员对照要求与文件差异做独立核对">找另一位帮我核对一遍</button>
+            </div>
+            <label class="qcollab-ro-switch" title="开启后，涉及改文件的任务先在只读状态下排查隐患经你确认后再改">
+              <input type="checkbox" id="chk-pre-edit-readonly">
+              <span>改动前先只读检查</span>
+            </label>
+          </div>
+          <div id="quick-compare-drawer" class="quick-compare-drawer" hidden></div>
+
+          <!-- 第 2 层：自适应长高输入框 -->
+          <div class="composer-input-wrap">
+            <label for="chat-input" class="visually-hidden">输入群聊消息</label>
+            <textarea id="chat-input" rows="2" placeholder="输入消息… 可直接粘贴截图、拖入文件，敲 @ 实时选人"></textarea>
+          </div>
+
+          <!-- 第 3 层：操作按钮行 -->
+          <div class="composer-actions-row">
+            <div class="composer-left-tools">
+              <button type="button" id="btn-insert-at" class="ghost-sm-btn" title="点名成员">@ 点名</button>
+              <label class="ghost-sm-btn file-attach-label icon-start" title="附带文件名或参考图片">
+                附件
+                <input type="file" id="inp-attach-file" hidden multiple>
+              </label>
+              <button type="button" id="btn-toggle-multiselect" class="ghost-sm-btn icon-start">多选转发</button>
+            </div>
+            <div class="composer-right-btns">
+              <button type="button" id="btn-interrupt-send" class="danger-interrupt-btn" hidden>立刻打断并发送</button>
+              <button type="button" id="btn-queue-send" class="queue-send-btn" hidden>加入排队</button>
+              <button type="submit" id="btn-chat-send" class="send-circle-btn icon" aria-label="发送消息" title="发送消息"></button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <!-- 3. 独立全屏「设置中心」主视图（S12-v0.2 · 按频率优先级排为 5 大一级分区） -->
+      <section id="settings-stage" class="stage-view settings-stage-view" hidden aria-label="设置中心">
+        <div class="settings-stage-layout">
+          <nav class="settings-rail" aria-label="设置中心导航">
+            <button type="button" id="btn-settings-back" class="ghost-sm-btn settings-back-btn">← 返回刚才的对话</button>
+            <div class="settings-rail-title">设置中心</div>
+            <button type="button" class="settings-nav-btn active" data-setsec="models">
+              <strong>1. 模型与用量</strong>
+              <small>本机软件、新模型开关与 Token</small>
+            </button>
+            <button type="button" class="settings-nav-btn" data-setsec="agents">
+              <strong>2. Agents</strong>
+              <small>群主协调与各角色预设</small>
+            </button>
+            <button type="button" class="settings-nav-btn" data-setsec="skills">
+              <strong>3. Skills</strong>
+              <small>本机 SKILL.md 自动发现与自建库</small>
+            </button>
+            <button type="button" class="settings-nav-btn" data-setsec="tools">
+              <strong>4. Tools</strong>
+              <small>前端交互、平台协作与外部软件</small>
+            </button>
+            <button type="button" class="settings-nav-btn" data-setsec="memory">
+              <strong>5. 个人记忆与偏好</strong>
+              <small>全局固定规矩、摘要与历史版本</small>
+            </button>
+            <button type="button" class="settings-nav-btn" data-setsec="notifications">
+              <strong>6. 通知与远程沟通</strong>
+              <small>渠道排序、免打扰与群主直联权限</small>
+            </button>
+            <button type="button" class="settings-nav-btn" data-setsec="system">
+              <strong>7. 通用、备份与诊断</strong>
+              <small>中英语言、深浅色外观、日志与备份</small>
+            </button>
+          </nav>
+
+          <div id="settings-content-scroll" class="settings-content-scroll">
+            <!-- 分区 1：模型与用量（整合软件连接管理 + 一键接口预设 + 窗口余量 + Token 统计 + 模型备注） -->
+            <div id="setsec-models" class="settings-sec-panel">
+              <div class="settings-sec-head">
+                <div>
+                  <h2>模型与用量</h2>
+                  <p class="muted-note">管理本机安装的 AI 软件与兼容接口，查看多维模型评测、分任务偏好度与独立优化提示词文件。</p>
+                </div>
+                <div class="inline-btns">
+                  <button type="button" id="btn-swmgr-rescan" class="ghost-sm-btn icon-start">重新扫描本机</button>
+                  <button type="button" id="btn-swmgr-toggle-add" class="primary-xs-btn">+ 手动添加软件</button>
+                </div>
+              </div>
+
+              <div id="models-subtab-bar" class="models-subtab-bar" role="tablist" aria-label="模型与用量视图切换">
+                <button type="button" class="models-subtab-btn active" role="tab" aria-selected="true" data-models-subtab="sw">软件连接与用量</button>
+                <button type="button" class="models-subtab-btn" role="tab" aria-selected="false" data-models-subtab="profiles">模型档案与优化</button>
+              </div>
+
+              <div id="models-subpanel-sw">
+              <div id="swmgr-manual-form" class="inline-edit-card" hidden>
+                <div class="inline-btns" id="swmgr-api-presets" style="flex-wrap:wrap;margin-bottom:6px">
+                  <span class="mcard-meta">一键填入常用接口与网页工具：</span>
+                  <button type="button" class="qcollab-pill-btn" data-api-preset="anthropic">Anthropic Claude API</button>
+                  <button type="button" class="qcollab-pill-btn" data-api-preset="deepseek_api">DeepSeek API</button>
+                  <button type="button" class="qcollab-pill-btn" data-api-preset="volcengine">豆包 / 火山方舟接口</button>
+                  <button type="button" class="qcollab-pill-btn" data-api-preset="hunyuan">腾讯混元接口</button>
+                  <button type="button" class="qcollab-pill-btn" data-web-preset="google-flow">Google Flow 网页工具</button>
+                  <button type="button" class="qcollab-pill-btn" data-api-preset="xai">xAI Grok API</button>
+                  <button type="button" class="qcollab-pill-btn" data-api-preset="openrouter">OpenRouter</button>
+                  <button type="button" class="qcollab-pill-btn" data-api-preset="lmstudio">LM Studio 本地</button>
+                  <button type="button" class="qcollab-pill-btn" data-api-preset="ollama">Ollama 本地</button>
+                </div>
+                <div class="grid-2col">
+                  <label class="form-field"><span>软件或工具名称</span><input type="text" id="inp-msw-name" placeholder="如：Claude API / DeepSeek / 豆包火山方舟 / 本地 Ollama"></label>
+                  <label class="form-field">
+                    <span>接入方式</span>
+                    <select id="sel-msw-kind">
+                      <option value="openai_api" selected>推理 API 接口（OpenAI 兼容 / Claude 原生）</option>
+                      <option value="web_browser">网页工具（浏览器登录并自动取回生成文件）</option>
+                      <option value="desktop_cdp">连接桌面软件聊天框（本地调试端口）</option>
+                      <option value="custom_cli">本机自定义命令行工具</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="grid-2col">
+                  <label class="form-field"><span>接口地址 / 目标网页网址 / 程序路径</span><input type="text" id="inp-msw-path" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="如 https://api.anthropic.com/v1 或 https://api.deepseek.com/v1"></label>
+                  <label class="form-field">
+                    <span>接口格式（仅推理 API 接口生效）</span>
+                    <select id="sel-msw-api-format">
+                      <option value="auto" selected>自动识别（按地址判断）</option>
+                      <option value="openai">OpenAI 兼容格式（/chat/completions）</option>
+                      <option value="anthropic">Claude 原生格式（/messages）</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="grid-2col">
+                  <label class="form-field">
+                    <span>可用模型名（留空可自动拉取，多个用逗号分隔）</span>
+                    <div class="input-with-btn">
+                      <input type="text" id="inp-msw-models" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="点右侧自动拉取，或填模型名称">
+                      <button type="button" id="btn-msw-fetch-models" class="secondary-xs-btn">拉取模型</button>
+                    </div>
+                  </label>
+                  <label class="form-field"><span>接口密钥（仅需鉴权的接口填写，加密掩码保存在本机）</span><input type="password" id="inp-msw-key" placeholder="sk-ant-... / sk-... / xai-..."></label>
+                </div>
+                <div class="inline-btns">
+                  <button type="button" id="btn-msw-save" class="primary-xs-btn">保存添加</button>
+                  <button type="button" id="btn-msw-cancel" class="ghost-xs-btn">取消</button>
+                </div>
+              </div>
+
+              <div id="swmgr-usage-summary-bar" class="swmgr-usage-summary-bar"></div>
+
+              <div class="swmgr-split settings-swmgr-split">
+                <div id="swmgr-left-list" class="swmgr-left-list"></div>
+                <div id="swmgr-right-detail" class="swmgr-right-detail"></div>
+              </div>
+              </div>
+
+              <div id="models-subpanel-profiles" class="models-profiles-panel" hidden></div>
+            </div>
+
+            <!-- 分区 2：Agents（统一管理群主与各角色 Agent 预设 · S19） -->
+            <div id="setsec-agents" class="settings-sec-panel" hidden>
+              <div class="settings-sec-head">
+                <div>
+                  <h2>Agents</h2>
+                  <p class="muted-note">统一管理群主协调与各分工角色的预设（默认展示平实中文职责，完整支持默认权限、工作目录方式与推荐模型特点）。</p>
+                </div>
+              </div>
+              <div id="tpl-panel-role" class="form-stack settings-tab-panel"></div>
+            </div>
+
+            <!-- 分区 3：Skills（兼容 DeepSeek Harness SKILL.md 自动发现与按需加载 · S19） -->
+            <div id="setsec-skills" class="settings-sec-panel" hidden>
+              <div class="settings-sec-head">
+                <div>
+                  <h2>Skills</h2>
+                  <p class="muted-note">自动发现当前项目与本机 DeepSeek Harness 等标准 SKILL.md 技能目录；由 Agent 先看简短目录、遇到匹配任务自动读取全文，无需逐人手动勾选。</p>
+                </div>
+              </div>
+              <div id="tpl-panel-checklists" class="form-stack settings-tab-panel"></div>
+            </div>
+
+            <!-- 分区 4：Tools（与 Skills 同级管理：前端交互 Tools / 平台协作 Tools / 外部软件 Tools · S15-v0.1） -->
+            <div id="setsec-tools" class="settings-sec-panel" hidden>
+              <div class="settings-sec-head">
+                <div>
+                  <h2>Tools</h2>
+                  <p class="muted-note">按运行位置与风险边界区分三类平台工具：前端交互组件无外部副作用、平台协作工具受角色与规则管控、外部软件工具独立鉴权并按组授权。</p>
+                </div>
+              </div>
+              <div class="tabs-bar" role="tablist" aria-label="Tools 分类">
+                <button type="button" role="tab" id="tooltab-btn-frontend" class="tab-btn active" aria-selected="true" data-tooltab="frontend">前端交互 Tools</button>
+                <button type="button" role="tab" id="tooltab-btn-platform" class="tab-btn" aria-selected="false" data-tooltab="platform">平台协作 Tools</button>
+                <button type="button" role="tab" id="tooltab-btn-external" class="tab-btn" aria-selected="false" data-tooltab="external">外部软件 Tools</button>
+              </div>
+              <div id="tools-panel-frontend" role="tabpanel" class="form-stack settings-tab-panel"></div>
+              <div id="tools-panel-platform" role="tabpanel" class="form-stack settings-tab-panel" hidden></div>
+              <div id="tools-panel-external" role="tabpanel" class="form-stack settings-tab-panel" hidden></div>
+            </div>
+
+            <!-- 分区 5：个人记忆与偏好（S14-v0.2 五区块用户画像与定期整理） -->
+            <div id="setsec-memory" class="settings-sec-panel" hidden>
+              <div class="settings-sec-head">
+                <div>
+                  <h2 id="setsec-memory-heading">个人记忆与偏好</h2>
+                  <p class="muted-note">跨所有协作组生效的禁止事项红线、排斥雷区、做事习惯与客观背景画像，未经你确认不会自动改写。</p>
+                </div>
+              </div>
+              <div id="prefs-body" class="form-stack"></div>
+            </div>
+
+            <!-- 分区 6：通知与远程沟通（S17-v0.1） -->
+            <div id="setsec-notifications" class="settings-sec-panel" hidden>
+              <div class="settings-sec-head">
+                <div>
+                  <h2>通知与远程沟通</h2>
+                  <p class="muted-note">统一管理联系渠道优先顺序、免打扰时段、群主是否允许直接联系，以及最近所有通知与拦截去向。</p>
+                </div>
+              </div>
+              <div id="user-comm-body" class="form-stack"></div>
+            </div>
+
+            <!-- 分区 7：通用、备份与诊断（含中英双语切换） -->
+            <div id="setsec-system" class="settings-sec-panel" hidden>
+              <div class="settings-sec-head">
+                <div>
+                  <h2 id="setsec-system-title">通用、备份与诊断</h2>
+                  <p class="muted-note">设置界面语言（简体中文 / English）、深浅色外观、本机连接运行日志与数据库备份。</p>
+                </div>
+              </div>
+              <div class="tabs-bar" role="tablist" aria-label="系统设置分类">
+                <button type="button" role="tab" class="tab-btn active" aria-selected="true" data-settab="notif">界面与外观</button>
+                <button type="button" role="tab" class="tab-btn" aria-selected="false" data-settab="diag">连接诊断与运行记录</button>
+                <button type="button" role="tab" class="tab-btn" aria-selected="false" data-settab="backup">数据存储与备份</button>
+                <button type="button" role="tab" class="tab-btn" aria-selected="false" data-settab="privacy">隐私说明</button>
+              </div>
+              <div id="set-panel-notif" role="tabpanel" class="form-stack settings-tab-panel"></div>
+              <div id="set-panel-diag" role="tabpanel" class="form-stack settings-tab-panel" hidden></div>
+              <div id="set-panel-backup" role="tabpanel" class="form-stack settings-tab-panel" hidden></div>
+              <div id="set-panel-privacy" role="tabpanel" class="form-stack settings-tab-panel" hidden></div>
+
+              <details id="debug-settings-fold" class="thought-fold debug-settings-fold" style="margin-top:14px" hidden>
+                <summary>
+                  <span>特殊场景演示与核对工具</span>
+                  <span id="debug-mode-badge" class="debug-mode-badge">调试模式</span>
+                </summary>
+                <div class="form-stack" style="margin-top:8px">
+                  <div class="debug-mode-bar">
+                    <span id="debug-mode-source-hint" class="muted-note">当前仅在本次标签页会话开启调试模式；点击演示按钮会向当前协作组注入模拟消息。</span>
+                    <button type="button" id="btn-exit-debug-mode" class="ghost-xs-btn">退出调试模式</button>
+                  </div>
+                  <label class="check-field">
+                    <input type="checkbox" id="chk-debug-card-badges">
+                    <span>显示通用卡片类型小角标（核对用）</span>
+                  </label>
+                  <div class="debug-btn-grid">
+                    <button type="button" id="btn-demo-welcome" class="ghost-xs-btn">打开首次欢迎检查窗</button>
+                    <button type="button" id="btn-welcome-sim-zero" class="ghost-xs-btn">预览全未连接引导</button>
+                    <button type="button" id="btn-demo-approval" class="ghost-xs-btn">触发待批准命令审批条</button>
+                    <button type="button" id="btn-demo-disagree" class="ghost-xs-btn">触发群主代选与文件回滚</button>
+                    <button type="button" id="btn-demo-mismatch" class="ghost-xs-btn">触发关键原话不一致提醒</button>
+                    <button type="button" id="btn-demo-widgets" class="ghost-xs-btn">触发单选确认卡</button>
+                    <button type="button" id="btn-demo-longtask" class="ghost-xs-btn">触发长任务实时进展</button>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 右侧栏拖拽调宽分隔条与居中胶囊手柄（单向避让左侧滚动条 S13-v0.4 X-06） -->
+    <div id="right-resizer" class="right-resizer">
+      <button type="button" id="right-resizer-handle" class="right-resizer-handle" aria-label="调整右侧栏宽度，按左右方向键微调，双击恢复默认宽度" hidden>
+        <span class="resizer-grip-pill" aria-hidden="true"></span>
+      </button>
+      <div id="resizer-live" class="visually-hidden" aria-live="polite"></div>
+    </div>
+
+    <!-- ==================== 右侧侧边栏（管家专属四块 / 协作组三标签） ==================== -->
+    <aside id="right-sidebar" class="right-sidebar" aria-label="右侧详情栏">
+      <!-- A. 全局管家专属右侧栏（四块内容 S02 Ch 8, U-19） -->
+      <div id="right-butler-pane" class="right-pane-inner">
+        <div class="butler-side-card">
+          <h3>1. 等你确认的事</h3>
+          <div id="butler-pending-list" class="side-card-body muted-note">当前没有待确认事项</div>
+        </div>
+        <div class="butler-side-card">
+          <div class="side-card-head-flex">
+            <h3>2. 当前偏好摘要</h3>
+            <div class="inline-btns">
+              <button type="button" id="btn-side-organize-prefs" class="secondary-xs-btn">整理个人偏好</button>
+              <button type="button" id="btn-side-open-prefs" class="ghost-xs-btn">查看全文</button>
+            </div>
+          </div>
+          <div id="butler-pref-summary" class="side-card-body"></div>
+        </div>
+        <div class="butler-side-card">
+          <h3>3. 全局管家能做什么</h3>
+          <ul class="plain-bullet-list">
+            <li>陪你用大白话理清任务主目标，推荐合适的本机 AI 成员阵容并一键建群；</li>
+            <li>查看各协作组实时进展，目标明确时直接向对应群主转达指令，暂停或批量调整前发卡片由你确认；</li>
+            <li>汇总你在各协作组表现出的习惯并维护《我的个人偏好》，支持微信远程查询与确认。</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- B. 协作组三标签右侧栏（文件 / 规划与共识 / 本组设置） -->
+      <div id="right-group-pane" class="right-pane-inner" hidden>
+        <div class="tabs-bar" role="tablist" aria-label="本组侧栏标签">
+          <button type="button" role="tab" id="rtab-btn-files" class="tab-btn active" aria-selected="true" data-rtab="files">文件</button>
+          <button type="button" role="tab" id="rtab-btn-plan" class="tab-btn" aria-selected="false" data-rtab="plan">进度与规划</button>
+          <button type="button" role="tab" id="rtab-btn-gsettings" class="tab-btn" aria-selected="false" data-rtab="gsettings">本组设置</button>
+        </div>
+
+        <!-- 标签一：文件（上下分区独立滚动 + 目录树 + 红绿改动对比 U-15） -->
+        <div id="rtab-files" role="tabpanel" class="rtab-panel">
+          <div class="rtab-files-split">
+            <div id="files-top-pane" class="files-top-pane">
+              <div id="write-lock-banner" class="write-lock-banner" hidden></div>
+              <div class="files-source-bar">
+                <div class="seg-switch">
+                  <button type="button" id="btn-fsrc-group" class="seg-btn active">群里的文件</button>
+                  <button type="button" id="btn-fsrc-tree" class="seg-btn">项目文件夹</button>
+                  <button type="button" id="btn-fsrc-wiki" class="seg-btn" hidden>项目百科</button>
+                  <button type="button" id="btn-fsrc-copies" class="seg-btn">副本合并</button>
+                </div>
+                <button type="button" id="btn-collapse-filelist" class="ghost-xs-btn">收起列表 ▴</button>
+              </div>
+              <div id="folder-path-bar" class="folder-path-bar" hidden>
+                <div class="folder-path-main">
+                  <strong id="lbl-folder-name" class="folder-name-strong"></strong>
+                  <span id="lbl-folder-path" class="folder-path-txt" title=""></span>
+                </div>
+                <div class="folder-path-actions">
+                  <button type="button" id="btn-copy-folder-path" class="ghost-xs-btn" title="复制完整文件夹路径">复制路径</button>
+                  <button type="button" id="btn-collapse-all-dirs" class="ghost-xs-btn">全部收起</button>
+                  <button type="button" id="btn-open-finder" class="ghost-xs-btn">访达打开</button>
+                </div>
+              </div>
+              <div id="files-list-container" class="files-list-scroll"></div>
+            </div>
+
+            <div class="files-bottom-pane">
+              <div class="file-viewer-head">
+                <div class="viewer-fname-wrap">
+                  <strong id="viewer-filename" class="viewer-fname">选择上方文件查看内容</strong>
+                  <span id="viewer-dirty-badge" class="md-dirty-badge" hidden>未保存</span>
+                </div>
+                <div class="viewer-controls">
+                  <div class="seg-switch">
+                    <button type="button" id="btn-vmode-read" class="seg-btn active">阅读</button>
+                    <button type="button" id="btn-vmode-raw" class="seg-btn" hidden>源码</button>
+                    <button type="button" id="btn-vmode-diff" class="seg-btn">改动对比</button>
+                  </div>
+                  <button type="button" id="btn-edit-md-file" class="ghost-xs-btn" hidden>编辑</button>
+                  <button type="button" id="btn-open-wide-reader" class="ghost-xs-btn" hidden data-tip="展开带章节目录的宽屏阅读面板">宽屏阅读</button>
+                  <button type="button" id="btn-restore-snapshot" class="warn-xs-btn" hidden>恢复修改前版本</button>
+                </div>
+              </div>
+              <div id="file-viewer-body" class="file-viewer-scroll">
+                <div class="empty-hint">点击上方任意文件或群聊中的文件标签即可在这里阅读或对比修改前后内容。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 标签二：进度与规划、本组共识、交付文件核对与定时跟进（S19 按查看优先级重排） -->
+        <div id="rtab-plan" role="tabpanel" aria-labelledby="rtab-btn-plan" class="rtab-panel" hidden>
+          <div class="rtab-scroll-inner">
+            <div class="plan-sec-box">
+              <div class="side-card-head-flex">
+                <h3>当前任务规划</h3>
+                <button type="button" id="btn-add-plan-step" class="secondary-xs-btn">+ 新增步骤</button>
+              </div>
+              <p class="muted-note">点击状态标签可切换状态；点步骤右侧编辑可直接修改名称、负责人与验收标准。</p>
+              <div id="plan-steps-list" class="plan-steps-list"></div>
+              <div id="plan-step-editor" class="inline-edit-card" hidden>
+                <input type="hidden" id="inp-step-edit-idx" value="-1">
+                <div class="ai-drafter-bar">
+                  <div class="ai-drafter-head">
+                    <span class="ai-drafter-label">让成员帮你构思填表：</span>
+                    <select id="sel-step-drafter" aria-label="选择帮忙拟定步骤的成员"></select>
+                  </div>
+                  <div class="input-with-btn">
+                    <input type="text" id="inp-step-ai-ask" placeholder="一句话说出想法（如：上线前严格检查并发与边界）">
+                    <button type="button" id="btn-step-ai-draft" class="primary-xs-btn">让它帮我拟定</button>
+                  </div>
+                  <div id="step-ai-reason" class="mcard-meta" hidden></div>
+                  <label id="step-rec-model-wrap" class="check-field" hidden>
+                    <input type="checkbox" id="chk-step-apply-model" checked>
+                    <span id="lbl-step-apply-model">同步将该负责人切换为推荐模型</span>
+                  </label>
+                </div>
+                <label>步骤名称 <input type="text" id="inp-step-title" placeholder="例如：编写接口防重校验与测试"></label>
+                <div class="grid-2col">
+                  <label>插入位置 <select id="sel-step-after"><option value="-1">追加在末尾</option></select></label>
+                  <label>负责成员 <select id="sel-step-owner"></select></label>
+                </div>
+                <label>验收标准（怎样算做完） <input type="text" id="inp-step-criteria" placeholder="写清可逐条核对的验收条件"></label>
+                <div class="inline-btns">
+                  <button type="button" id="btn-save-plan-step" class="primary-xs-btn">确认加入规划</button>
+                  <button type="button" id="btn-cancel-plan-step" class="ghost-xs-btn">取消</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="plan-sec-box" id="ledger-extra-sec-box">
+              <div class="side-card-head-flex">
+                <h3>本组共识与边界</h3>
+                <div class="inline-btns">
+                  <button type="button" id="btn-add-consensus" class="ghost-xs-btn">+ 新增共识</button>
+                  <button type="button" id="btn-edit-ledger-extra" class="ghost-xs-btn">+ 补充边界</button>
+                </div>
+              </div>
+              <div class="consensus-goal-box">
+                <small>本协作组主目标</small>
+                <div id="side-goal-text" class="consensus-goal-val"></div>
+              </div>
+              <div id="consensus-list-box" class="consensus-items-list"></div>
+              <div id="consensus-editor-row" class="inline-edit-card" hidden>
+                <input type="text" id="inp-consensus-text" placeholder="输入本组已敲定的共识或约束规则…">
+                <div class="inline-btns">
+                  <button type="button" id="btn-save-consensus" class="primary-xs-btn">保存</button>
+                  <button type="button" id="btn-cancel-consensus" class="ghost-xs-btn">取消</button>
+                </div>
+              </div>
+              <div id="ledger-extra-editor" class="inline-edit-card" hidden></div>
+              <div id="ledger-extra-box" class="ledger-extra-box muted-note" style="margin-top:6px">可记录明确不做的范围与待核实的疑问，切换成员时不丢背景。</div>
+            </div>
+
+            <div class="plan-sec-box" id="deliverables-sec-box">
+              <div class="side-card-head-flex">
+                <h3>交付文件与核对状态</h3>
+                <button type="button" id="btn-add-deliverable" class="ghost-xs-btn">+ 登记成果</button>
+              </div>
+              <div id="deliverables-list-box" class="deliverables-list-box muted-note">成员修改文件或申报成果后自动列出，标明「初稿 / 作者已自查 / 已由另一位核对 / 用户已接受」。</div>
+            </div>
+
+            <div class="plan-sec-box" id="pm-board-wrap">
+              <div class="side-card-head-flex">
+                <h3>本组进展摘要</h3>
+                <button type="button" id="btn-refresh-pm-board" class="ghost-xs-btn">立即刷新摘要</button>
+              </div>
+              <div id="pm-board-box" class="pm-board-box muted-note">尚未生成进展摘要；当组内设有「项目经理」成员完成跟进或点击右上角按钮后自动更新。</div>
+            </div>
+
+            <div class="plan-sec-box" id="followups-sec-box">
+              <div class="side-card-head-flex">
+                <h3>定时跟进</h3>
+                <button type="button" id="btn-add-followup" class="ghost-xs-btn">+ 新建跟进</button>
+              </div>
+              <div id="followup-editor-box" class="inline-edit-card" hidden></div>
+              <div id="followups-list-box" class="followups-list-box muted-note">暂无活跃的定时跟进任务。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 标签三：本组设置（补齐改群名、换文件夹、额度备用模型等 U-17） -->
+        <div id="rtab-gsettings" role="tabpanel" class="rtab-panel" hidden>
+          <div class="rtab-scroll-inner form-stack">
+            <label class="form-field">
+              <span>协作组名称</span>
+              <input type="text" id="inp-gset-name">
+            </label>
+            <label class="form-field">
+              <span>项目文件夹路径</span>
+              <div class="input-with-btn">
+                <input type="text" id="inp-gset-folder" placeholder="留空使用默认文件夹" autocorrect="off" autocapitalize="none" spellcheck="false">
+                <button type="button" id="btn-gset-finder" class="ghost-xs-btn">打开</button>
+              </div>
+            </label>
+            <label class="form-field">
+              <span>没点名时谁回复</span>
+              <select id="sel-gset-replyto"></select>
+            </label>
+            <label class="form-field">
+              <span title="群主每次总结和检查都会用到额度。任务简单时可给群主选轻量模型或选只在我要求时总结。">群主定期总结频率 ⓘ</span>
+              <select id="sel-gset-sumfreq">
+                <option value="per_step">每完成一步核对（默认）</option>
+                <option value="manual">只在我要求时总结（省额度）</option>
+              </select>
+            </label>
+            <label class="form-field">
+              <span>额度用完时自动切换的备用模型（全自动档生效）</span>
+              <select id="sel-gset-fallback"></select>
+            </label>
+            <label class="check-field">
+              <input type="checkbox" id="chk-gset-orchestrate" checked>
+              <span>由群主编排发给成员的内容（派活附任务简报）</span>
+            </label>
+            <label class="check-field">
+              <input type="checkbox" id="chk-gset-pre-edit-ro">
+              <span>改动前先只读检查（涉及改文件前先排查隐患）</span>
+            </label>
+            <label class="check-field">
+              <input type="checkbox" id="chk-gset-showpayload" checked>
+              <span>在我的消息下方显示「查看实际发出的内容」</span>
+            </label>
+            <label class="form-field">
+              <span>本组公共 System Prompt</span>
+              <textarea id="inp-gset-prompt" rows="3" placeholder="发给本组全体成员的补充规则…"></textarea>
+            </label>
+            <button type="button" id="btn-save-gsettings" class="primary-block-btn">保存本组设置</button>
+            <hr class="subtle-hr">
+            <div class="gset-extra-actions">
+              <button type="button" id="btn-export-group-md" class="ghost-sm-btn">导出聊天与规划为 Markdown</button>
+              <button type="button" id="btn-archive-group" class="warn-sm-btn">归档本协作组</button>
+              <button type="button" id="btn-delete-group-cur" class="danger-sm-btn">删除本协作组…</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 顶部轻提示通知区域与无障碍播报区 -->
+  <div id="toast-stack" class="toast-stack" role="region" aria-label="系统通知"></div>
+  <div id="sr-announcer" class="visually-hidden" aria-live="polite"></div>
+
+  <!-- ==================== 全站语义化 <dialog> 弹窗组（无任何原生简陋 prompt/confirm U-19） ==================== -->
+
+  <!-- 1. 首次打开欢迎检查页（U-10） -->
+  <dialog id="welcome-dialog" closedby="any" aria-labelledby="welcome-title" class="modal-dialog modal-md">
+    <div class="modal-inner">
+      <div class="modal-head">
+        <h2 id="welcome-title">欢迎使用 Unitable</h2>
+        <button type="button" class="ghost-xs-btn" data-close-dialog="welcome-dialog">关闭</button>
+      </div>
+      <p class="muted-note">已自动检查本机安装的 AI 软件与登录状态，无需手动配置即可开始使用：</p>
+      <div id="welcome-sw-list" class="welcome-sw-list"></div>
+      <div id="welcome-zero-guide" class="warn-callout" hidden>
+        <strong>当前还没有连上任何 AI 软件</strong>
+        <p>你可以先打开已安装的客户端完成账号登录，然后点下方「重新检查本机」；或者点击右侧按钮直接手动填入命令行或接口地址。</p>
+        <div class="inline-btns" style="margin-top:6px">
+          <button type="button" id="btn-welcome-manual-sw" class="primary-xs-btn">+ 手动添加软件</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <div class="inline-btns">
+          <button type="button" id="btn-welcome-rescan" class="ghost-sm-btn">重新检查本机</button>
+        </div>
+        <button type="button" id="btn-welcome-start" class="primary-send-btn">开始使用（进入全局管家）</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 2. 新建协作组弹窗（U-11 + D-32 + D-34/D-35） -->
+  <dialog id="new-group-dialog" closedby="any" aria-labelledby="new-group-title" class="modal-dialog modal-xl">
+    <div class="modal-inner">
+      <div class="modal-head">
+        <h2 id="new-group-title">新建协作组</h2>
+        <button type="button" class="ghost-xs-btn" data-close-dialog="new-group-dialog">关闭</button>
+      </div>
+      <div class="form-stack">
+        <div id="ng-zero-sw-guide" class="warn-callout" hidden>
+          <strong>当前尚未连接任何可用 AI 软件</strong>
+          <p>你可以先前往设置中心登录本机软件或添加兼容接口，再回来创建协作组，以免成员无法正常回复。</p>
+          <div class="inline-btns" style="margin-top:6px">
+            <button type="button" id="btn-ng-go-settings" class="primary-xs-btn">前往设置连接软件</button>
+          </div>
+        </div>
+        <div class="grid-2col">
+          <label class="form-field">
+            <span>协作组名称</span>
+            <input type="text" id="inp-ng-name" placeholder="例如：退款防重复改造组">
+          </label>
+          <label class="form-field">
+            <span>初始自动调度档位</span>
+            <select id="sel-ng-dispatch">
+              <option value="plan" selected>按计划执行（推荐）</option>
+              <option value="manual">手动</option>
+              <option value="decide">代做常规决定</option>
+              <option value="full">全自动</option>
+            </select>
+          </label>
+        </div>
+        <label class="form-field">
+          <span>本协作组主目标</span>
+          <input type="text" id="inp-ng-goal" placeholder="一句话写清这个群要达成什么结果…">
+        </label>
+        <div class="grid-2col">
+          <label class="form-field">
+            <span>群主协调预设（默认首位群主采用）</span>
+            <select id="sel-ng-owner-tpl"></select>
+          </label>
+          <label class="form-field">
+            <span>项目文件夹（留空自动创建 Unitable 默认工作目录）</span>
+            <div class="input-with-btn">
+              <input type="text" id="inp-ng-folder" placeholder="留空存文稿可见目录，或从右侧选本机项目" autocorrect="off" autocapitalize="none" spellcheck="false">
+              <select id="sel-ng-local-proj" style="max-width:190px" aria-label="选择本机已有项目">
+                <option value="">选本机已有项目…</option>
+              </select>
+            </div>
+          </label>
+        </div>
+
+        <div class="ng-members-box">
+          <div class="side-card-head-flex">
+            <strong>本组成员阵容配置（首位固定为群主，可自由调整模型、权限或增删成员）</strong>
+            <button type="button" id="btn-ng-add-row" class="ghost-xs-btn">+ 增加一名成员</button>
+          </div>
+          <div class="ng-cols-head" aria-hidden="true">
+            <span>身份</span><span>角色昵称</span><span>一句话职责</span><span>模型与推理强度</span><span>初始权限</span><span>分工类型</span><span>工作目录</span><span>操作</span>
+          </div>
+          <div id="ng-members-rows" class="ng-members-rows"></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="ghost-sm-btn" data-close-dialog="new-group-dialog">取消</button>
+        <button type="button" id="btn-ng-submit" class="primary-send-btn">创建并自动试连成员</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 4. 成员设置弹窗（S02 Ch 3.3, U-13） -->
+  <dialog id="member-settings-dialog" closedby="any" aria-labelledby="mset-title" class="modal-dialog modal-lg">
+    <div class="modal-inner">
+      <div class="modal-head">
+        <h2 id="mset-title">成员设置</h2>
+        <button type="button" class="ghost-xs-btn" data-close-dialog="member-settings-dialog">关闭</button>
+      </div>
+      <div id="mset-body" class="form-stack"></div>
+    </div>
+  </dialog>
+
+  <!-- 5. 中途添加成员弹窗（U-13） -->
+  <dialog id="add-member-dialog" closedby="any" aria-labelledby="addm-title" class="modal-dialog modal-md">
+    <div class="modal-inner">
+      <div class="modal-head">
+        <h2 id="addm-title">向本组添加新成员</h2>
+        <button type="button" class="ghost-xs-btn" data-close-dialog="add-member-dialog">关闭</button>
+      </div>
+      <div class="form-stack">
+        <div class="ai-drafter-bar">
+          <div class="ai-drafter-head">
+            <span class="ai-drafter-label">让本组群主按你的需求自动挑软件、模型与职责（群主专属拉人技能）：</span>
+          </div>
+          <div class="input-with-btn">
+            <input type="text" id="inp-addm-ai-ask" placeholder="一句话说说需要什么帮手（如：加一个专门写测试或检查并发漏洞的成员）">
+            <button type="button" id="btn-addm-ai-draft" class="primary-xs-btn">让群主帮我配好</button>
+          </div>
+          <div id="addm-ai-reason" class="mcard-meta" hidden></div>
+        </div>
+        <div class="grid-2col">
+          <label class="form-field"><span>选择 AI 软件</span><select id="sel-addm-sw"></select></label>
+          <label class="form-field"><span>选择具体模型</span><select id="sel-addm-model"></select></label>
+        </div>
+        <div class="grid-2col">
+          <label class="form-field">
+            <span>推理档位</span>
+            <select id="sel-addm-effort">
+              <option value="low">低（响应快、省额度）</option>
+              <option value="medium" selected>中（均衡）</option>
+              <option value="high">高（深度推理）</option>
+            </select>
+          </label>
+          <label class="form-field">
+            <span>能做什么（初始权限）</span>
+            <select id="sel-addm-perm">
+              <option value="read" selected>只能看（默认安全）</option>
+              <option value="write">能改文件</option>
+              <option value="exec">能执行命令（危险命令仍问我）</option>
+            </select>
+          </label>
+        </div>
+        <div class="grid-2col">
+          <label class="form-field">
+            <span>角色分工类型</span>
+            <select id="sel-addm-rkind">
+              <option value="worker" selected>执行/审查成员</option>
+              <option value="pm">项目经理（专责跟进进度与催办）</option>
+            </select>
+          </label>
+          <label class="form-field">
+            <span>工作目录方式（多写作者并行选独立副本）</span>
+            <select id="sel-addm-wsmode">
+              <option value="shared" selected>共用项目主文件夹</option>
+              <option value="isolated">独立工作副本（并行改文件不互锁）</option>
+            </select>
+          </label>
+        </div>
+        <div class="grid-2col">
+          <label class="form-field"><span>套用 Agent 预设（可选）</span><select id="sel-addm-tpl"></select></label>
+          <label class="form-field"><span>角色昵称（用于 @ 点名）</span><input type="text" id="inp-addm-name" placeholder="如：UIUX分析 / 前端开发，留空按职责自动生成" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
+        </div>
+        <label class="form-field"><span>一句话主要职责（展示在消息头与成员列表）</span><input type="text" id="inp-addm-role" placeholder="如：梳理页面流程与交互体验 / 编写核心代码并自测"></label>
+        <label class="form-field">
+          <span>System Prompt（它在本组负责什么、有什么要求）</span>
+          <textarea id="inp-addm-prompt" rows="3" placeholder="填写该成员的具体职责，留空则由群主根据本组主目标自动起草…"></textarea>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="ghost-sm-btn" data-close-dialog="add-member-dialog">取消</button>
+        <button type="button" id="btn-addm-submit" class="primary-send-btn">自动试连并加入本组</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 6. 查看成员全部对话记录 / 查看实际发出的四部分内容弹窗 -->
+  <dialog id="payload-inspect-dialog" closedby="any" aria-labelledby="pinspect-title" class="modal-dialog modal-lg">
+    <div class="modal-inner">
+      <div class="modal-head">
+        <h2 id="pinspect-title">查看实际发出的内容</h2>
+        <button type="button" class="ghost-xs-btn" data-close-dialog="payload-inspect-dialog">关闭</button>
+      </div>
+      <div id="pinspect-body" class="inspect-scroll-body"></div>
+    </div>
+  </dialog>
+
+  <!-- 10. 全局搜索弹窗（S02 Ch 9.1） -->
+  <dialog id="search-dialog" closedby="any" aria-labelledby="search-modal-title" class="modal-dialog modal-md">
+    <div class="modal-inner">
+      <div class="modal-head">
+        <h2 id="search-modal-title">全局搜索</h2>
+        <button type="button" class="ghost-xs-btn" data-close-dialog="search-dialog">关闭</button>
+      </div>
+      <search role="search" class="search-form-wrap">
+        <input type="search" id="inp-global-search" aria-label="全局搜索关键词" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="输入关键词，跨所有协作组（含已归档）、文件名和全局管家对话搜索…">
+      </search>
+      <div id="search-results-box" class="inspect-scroll-body">
+        <div class="empty-hint">输入关键词立即搜索</div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 11. 撤回群主代做决定并勾选回滚文件弹窗（S03 Ch 8） -->
+  <dialog id="undo-decision-dialog" closedby="any" aria-labelledby="undo-dec-title" class="modal-dialog modal-md">
+    <div class="modal-inner">
+      <div class="modal-head">
+        <h2 id="undo-dec-title">撤回群主代做的决定</h2>
+        <button type="button" class="ghost-xs-btn" data-close-dialog="undo-decision-dialog">关闭</button>
+      </div>
+      <div id="undo-decision-body" class="form-stack"></div>
+      <div class="modal-foot">
+        <button type="button" class="ghost-sm-btn" data-close-dialog="undo-decision-dialog">取消</button>
+        <button type="button" id="btn-confirm-undo-decision" class="warn-sm-btn">确认撤回并回滚所选文件</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 12. 通用页内确认/输入小对话框（彻底替代 window.confirm / window.prompt U-19） -->
+  <dialog id="inline-action-dialog" closedby="any" aria-labelledby="iact-title" class="modal-dialog modal-sm">
+    <div class="modal-inner">
+      <div class="modal-head">
+        <h2 id="iact-title">请确认</h2>
+        <button type="button" class="ghost-xs-btn" data-close-dialog="inline-action-dialog">关闭</button>
+      </div>
+      <div id="iact-body" class="form-stack"></div>
+      <div class="modal-foot" id="iact-foot"></div>
+    </div>
+  </dialog>
+
+  <!-- 13. 彻底删除协作组与对应文件夹确认对话框（S08 Ch 4, D-40） -->
+  <dialog id="delete-group-dialog" closedby="any" aria-labelledby="del-grp-title" class="modal-dialog modal-md">
+    <div class="modal-inner">
+      <div class="modal-head">
+        <h2 id="del-grp-title">删除协作组</h2>
+        <button type="button" class="ghost-xs-btn" data-close-dialog="delete-group-dialog">关闭</button>
+      </div>
+      <div class="form-stack">
+        <p id="del-grp-desc" class="muted-note"></p>
+        <div class="consensus-goal-box">
+          <small>绑定的项目文件夹路径</small>
+          <div class="consensus-goal-val"><code id="del-grp-folder-txt"></code></div>
+        </div>
+        <label class="check-field">
+          <input type="checkbox" id="chk-del-grp-folder" checked>
+          <span id="lbl-del-grp-folder">同时删除对应项目文件夹及其内部全部文件</span>
+        </label>
+        <p id="del-grp-folder-hint" class="muted-note"></p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="secondary-xs-btn" data-close-dialog="delete-group-dialog" autofocus>取消</button>
+        <button type="button" id="btn-confirm-delete-group" class="danger-solid-btn">确认彻底删除</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 12. 宽屏文档与代码沉浸阅读面板（含章节目录大纲与悬停批注 D-44） -->
+  <dialog id="wide-doc-dialog" closedby="any" aria-labelledby="wide-doc-title" class="modal-dialog modal-wide-reader">
+    <div class="modal-inner wide-reader-inner">
+      <div class="modal-head">
+        <div class="inline-btns">
+          <h2 id="wide-doc-title">文档阅读</h2>
+          <span id="wide-doc-dirty-badge" class="md-dirty-badge" hidden>未保存</span>
+          <div class="seg-switch" id="wide-doc-mode-switch">
+            <button type="button" id="btn-wdoc-read" class="seg-btn active">排版</button>
+            <button type="button" id="btn-wdoc-raw" class="seg-btn">源码</button>
+            <button type="button" id="btn-wdoc-diff" class="seg-btn">改动对比</button>
+          </div>
+        </div>
+        <div class="inline-btns">
+          <button type="button" id="btn-wdoc-edit" class="ghost-xs-btn" hidden>编辑</button>
+          <button type="button" id="btn-wdoc-close" class="ghost-xs-btn">关闭</button>
+        </div>
+      </div>
+      <div class="wide-reader-grid">
+        <nav id="wide-doc-toc" class="wide-doc-toc" aria-label="文档章节目录"></nav>
+        <div id="wide-doc-body" class="wide-doc-body"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 13. 聊天与附件图片大图预览窗（D-44） -->
+  <dialog id="image-lightbox-dialog" closedby="any" aria-label="图片大图预览" class="modal-dialog image-lightbox-dialog">
+    <div class="lightbox-inner">
+      <div class="lightbox-head">
+        <span id="lightbox-caption" class="mcard-meta"></span>
+        <button type="button" class="ghost-xs-btn" data-close-dialog="image-lightbox-dialog">关闭</button>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightbox-img" src="" alt="附件预览大图">
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 14. 悬停小提示窗（WCAG 1.4.13 D-44）、多图悬停预览浮窗与段落行内批注浮层 -->
+  <div id="siliu-hover-tooltip" popover="manual" role="tooltip" class="siliu-hover-tooltip" hidden></div>
+  <div id="siliu-media-hovercard" popover="manual" role="tooltip" class="siliu-media-hovercard" hidden></div>
+  <div id="inline-comment-popover" popover="auto" class="anchored-popover inline-comment-popover"></div>
+
+  <!-- 15. 访问口令验证遮罩层（开启 --auth-token 时弹出） -->
+  <div id="unitable-auth-overlay" class="auth-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title" hidden>
+    <form id="unitable-auth-form" class="auth-gate-card">
+      <div class="auth-gate-brand">Unitable</div>
+      <h2 id="auth-gate-title">需要输入访问口令</h2>
+      <p id="auth-gate-desc" class="muted-note">当前服务已启用访问令牌保护，请输入启动服务时设置的访问口令以继续使用工作台。</p>
+      <label class="form-field">
+        <span id="auth-gate-label">访问口令</span>
+        <input type="password" id="inp-auth-token" autocomplete="current-password" placeholder="粘贴或输入访问口令…" required>
+      </label>
+      <div id="auth-gate-error" class="wx-err-note" hidden></div>
+      <div class="auth-gate-actions">
+        <button type="submit" id="btn-auth-submit" class="primary-send-btn">验证并进入工作台</button>
+      </div>
+    </form>
+  </div>
+
+  <script src="/i18n.js?v=5.0.50"></script>
+  <script src="/qr_local.js?v=5.0.50"></script>
+  <script src="/app.js?v=5.0.50"></script>
+  <script src="/v4_workbench.js?v=5.0.50"></script>
+</body>
+</html>
