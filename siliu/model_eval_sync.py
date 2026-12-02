@@ -84,7 +84,7 @@ def _score_from_pct(pct: Any) -> int | None:
 def _http_fetch_json(url: str, *, headers: dict[str, str] | None = None, timeout: float = 8.0) -> Any:
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "Unitable/5.0 (model-eval-sync)", "Accept": "application/json", **(headers or {})},
+        headers={"User-Agent": "UniTable/5.0 (model-eval-sync)", "Accept": "application/json", **(headers or {})},
         method="GET",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:

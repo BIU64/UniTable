@@ -1,6 +1,6 @@
 # Troubleshooting Guide
 
-This guide covers common setup, connectivity, security, and cross-platform issues in **Unitable**.
+This guide covers common setup, connectivity, security, and cross-platform issues in **UniTable**.
 
 ---
 
@@ -18,8 +18,8 @@ This guide covers common setup, connectivity, security, and cross-platform issue
 - Enter the token in the browser login prompt, or open `http://127.0.0.1:8768/?token=<your-token>` (the UI saves it in `sessionStorage` and removes it from the URL).
 
 ### `403 Forbidden` (Host / Origin rejected)
-- By default, Unitable binds to `127.0.0.1` and only accepts loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`) and same-origin browser requests.
-- If you intend to access Unitable over a LAN IP or custom hostname, start with an explicit `--host` **and** `--auth-token`:
+- By default, UniTable binds to `127.0.0.1` and only accepts loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`) and same-origin browser requests.
+- If you intend to access UniTable over a LAN IP or custom hostname, start with an explicit `--host` **and** `--auth-token`:
   ```bash
   python3 server.py --host 0.0.0.0 --auth-token your-strong-token
   ```
@@ -31,14 +31,14 @@ This guide covers common setup, connectivity, security, and cross-platform issue
 ### Zero local AI tools detected after clicking "Scan"
 - Verify the tool CLI is installed and reachable on your `PATH` (for example `which codex`, `which claude`, `which dsh`, or `where codex` on Windows).
 - Run the tool once in a normal terminal to make sure its login session is active (for example `claude auth status` or `codex login`).
-- If you do not use local CLI clients, you can run Unitable purely with **Ollama**, **LM Studio**, or any **OpenAI / Anthropic-compatible API** under **Settings -> 1. Models & Usage -> Add Compatible API**.
+- If you do not use local CLI clients, you can run UniTable purely with **Ollama**, **LM Studio**, or any **OpenAI / Anthropic-compatible API** under **Settings -> 1. Models & Usage -> Add Compatible API**.
 
 ### Local Ollama / LM Studio not showing models
 - Confirm the local server is running (`http://127.0.0.1:11434/v1/models` for Ollama, `http://127.0.0.1:1234/v1/models` for LM Studio).
 - Make sure at least one model is pulled/loaded in Ollama (`ollama list`) or LM Studio before rescanning.
 
 ### Direct API member returns `400` on tool calls
-- Some lightweight or local models do not support OpenAI/Anthropic function-calling `tools`. Unitable automatically retries without `tools` when a provider rejects tool definitions, or you can switch the member to a tool-capable model.
+- Some lightweight or local models do not support OpenAI/Anthropic function-calling `tools`. UniTable automatically retries without `tools` when a provider rejects tool definitions, or you can switch the member to a tool-capable model.
 
 ### A member appears stuck during a long turn
 - Check the member's progress strip and **Settings -> Diagnostics** for stderr output and timeout records.
@@ -65,7 +65,7 @@ This guide covers common setup, connectivity, security, and cross-platform issue
 
 ### Backing up or migrating your data
 - Stop the server and copy your `--data-dir` (default `./.siliu_data/`).
-- You can also create and restore backups directly inside **Settings -> General & Backup**. Before restoring a backup, Unitable creates a safety copy of the current database and verifies SQLite integrity.
+- You can also create and restore backups directly inside **Settings -> General & Backup**. Before restoring a backup, UniTable creates a safety copy of the current database and verifies SQLite integrity.
 
 ### Testing with a clean state
 - Launch with a temporary directory instead of deleting `.siliu_data/`:

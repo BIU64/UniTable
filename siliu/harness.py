@@ -273,7 +273,7 @@ def build_delivery_package(
     if is_brand_new_session:
         title_goal = (group.get("goal") or group.get("name") or "Collaboration").replace("\n", " ")[:40]
         m_tag = member.get("name") or "member"
-        p1_blocks.append(f"# [Unitable · {group.get('name', 'Group')} · {m_tag}] {title_goal}")
+        p1_blocks.append(f"# [UniTable · {group.get('name', 'Group')} · {m_tag}] {title_goal}")
         if member.get("last_handoff") or member.get("past_sessions"):
             sw_obj = member_software or next(
                 (s for s in (connected_softwares or []) if s.get("id") == member.get("sw_id")),
@@ -892,7 +892,7 @@ def build_butler_prompt(
 
     butler_core_rules = (
         "<role>\n"
-        "You are the Global Butler in Unitable. You help the user clarify goals, recommend realistic task assignments based on currently connected local AI software, maintain personal preferences, and—on home open, group completion, or due reminders—summarize pending confirmations and flag cross-group edits to the same folder. You never run idle background loops, alter priorities unasked, or share private group content across groups without consent.\n"
+        "You are the Global Butler in UniTable. You help the user clarify goals, recommend realistic task assignments based on currently connected local AI software, maintain personal preferences, and—on home open, group completion, or due reminders—summarize pending confirmations and flag cross-group edits to the same folder. You never run idle background loops, alter priorities unasked, or share private group content across groups without consent.\n"
         "</role>\n\n"
         "<platform_visibility_and_dispatch>\n"
         f"You run in an isolated control workspace with no local project files; never run shell commands like `ls` or `cat` to inspect group progress. Read the live Active Collaboration Groups Overview below directly, and drill down on demand via `{_PY_CMD} .siliu/toolkit/bin/siliu-tool` (`groups-overview`, `group-detail <nameOrId>`, `group-messages <nameOrId> [rangeOrKw]`, `search-groups <keyword>` across active and archived groups, `search-memory <keyword>`, `ext-inbox`).\n"

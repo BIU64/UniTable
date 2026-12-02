@@ -109,7 +109,7 @@ def probe_api_models(
     models_url = _normalize_models_url(base_url, fmt)
     if not models_url:
         return []
-    headers = {"Accept": "application/json", "User-Agent": "Unitable/5.0"}
+    headers = {"Accept": "application/json", "User-Agent": "UniTable/5.0"}
     key_clean = (api_key or "").strip()
     if fmt == "anthropic":
         headers["anthropic-version"] = ANTHROPIC_VERSION
@@ -376,7 +376,7 @@ class InferenceApiRunner:
         headers = {
             "Content-Type": "application/json",
             "Accept": "text/event-stream, application/json",
-            "User-Agent": "Unitable/5.0",
+            "User-Agent": "UniTable/5.0",
         }
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
@@ -718,7 +718,7 @@ class InferenceApiRunner:
             "Content-Type": "application/json",
             "Accept": "text/event-stream, application/json",
             "anthropic-version": ANTHROPIC_VERSION,
-            "User-Agent": "Unitable/5.0",
+            "User-Agent": "UniTable/5.0",
         }
         if api_key:
             headers["x-api-key"] = api_key

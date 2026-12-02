@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <script>try{document.querySelector('meta[name="color-scheme"]').content=localStorage.getItem("color-scheme")??"light dark";}catch{}</script>
-  <title>Unitable</title>
+  <title>UniTable</title>
   <link rel="stylesheet" href="/styles.css?v=5.0.50">
 </head>
 <body>
@@ -786,7 +786,7 @@
   <dialog id="welcome-dialog" closedby="any" aria-labelledby="welcome-title" class="modal-dialog modal-md">
     <div class="modal-inner">
       <div class="modal-head">
-        <h2 id="welcome-title">欢迎使用 Unitable</h2>
+        <h2 id="welcome-title">欢迎使用 UniTable</h2>
         <button type="button" class="ghost-xs-btn" data-close-dialog="welcome-dialog">关闭</button>
       </div>
       <p class="muted-note">已自动检查本机安装的 AI 软件与登录状态，无需手动配置即可开始使用：</p>
@@ -847,7 +847,7 @@
             <select id="sel-ng-owner-tpl"></select>
           </label>
           <label class="form-field">
-            <span>项目文件夹（留空自动创建 Unitable 默认工作目录）</span>
+            <span>项目文件夹（留空自动创建 UniTable 默认工作目录）</span>
             <div class="input-with-btn">
               <input type="text" id="inp-ng-folder" placeholder="留空存文稿可见目录，或从右侧选本机项目" autocorrect="off" autocapitalize="none" spellcheck="false">
               <select id="sel-ng-local-proj" style="max-width:190px" aria-label="选择本机已有项目">
@@ -1085,7 +1085,7 @@
   <!-- 15. 访问口令验证遮罩层（开启 --auth-token 时弹出） -->
   <div id="unitable-auth-overlay" class="auth-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title" hidden>
     <form id="unitable-auth-form" class="auth-gate-card">
-      <div class="auth-gate-brand">Unitable</div>
+      <div class="auth-gate-brand">UniTable</div>
       <h2 id="auth-gate-title">需要输入访问口令</h2>
       <p id="auth-gate-desc" class="muted-note">当前服务已启用访问令牌保护，请输入启动服务时设置的访问口令以继续使用工作台。</p>
       <label class="form-field">

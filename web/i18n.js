@@ -1,4 +1,4 @@
-/* Unitable Bilingual Interface Engine (`zh-CN` / `en` · Lossless Bidirectional UI Translation) */
+/* UniTable Bilingual Interface Engine (`zh-CN` / `en` · Lossless Bidirectional UI Translation) */
 (() => {
   "use strict";
 
@@ -7,8 +7,8 @@
 
   const EXACT_ZH_TO_EN = {
     /* Core Brand, Navigation & Sidebar */
-    "Unitable": "Unitable",
-    "思流协作平台": "Unitable",
+    "UniTable": "UniTable",
+    "思流协作平台": "UniTable",
     "搜索消息、文件或管家对话": "Search messages, files, or Butler",
     "全局管家": "Global Butler",
     "梳理目标 · 推荐组队 · 维护偏好": "Clarify goals · Assemble Agents · Manage preferences",
@@ -95,7 +95,7 @@
     "本机桌面通知": "Local Desktop Notifications",
     "在当前思流工作台弹窗、顶栏红标提醒与浏览器通知":
       "In-app alerts, top-bar review badges, and desktop browser notifications",
-    "在当前 Unitable 工作台弹窗、顶栏红标提醒与浏览器通知":
+    "在当前 UniTable 工作台弹窗、顶栏红标提醒与浏览器通知":
       "In-app alerts, top-bar review badges, and desktop browser notifications",
     "微信（OpenClaw 官方通道）": "WeChat (Official OpenClaw Channel)",
     "通过已绑定的微信双向通道远程收发提醒、简报与短编号审批":
@@ -476,8 +476,8 @@
     "该协作组已被删除": "This group has been deleted",
 
     /* Modals: Welcome, New Group, Member Settings, Add Member, Search, Undo, Inspect */
-    "欢迎使用 Unitable": "Welcome to Unitable",
-    "欢迎使用思流协作平台": "Welcome to Unitable",
+    "欢迎使用 UniTable": "Welcome to UniTable",
+    "欢迎使用思流协作平台": "Welcome to UniTable",
     "已自动检查本机安装的 AI 软件与登录状态，无需手动配置即可开始使用：":
       "Local AI apps and login states were checked automatically—ready to start without manual setup:",
     "当前还没有连上任何 AI 软件": "No AI software connected yet",
@@ -491,10 +491,10 @@
     "套用团队预设（可选仅创建群主，进群后按需让群主拉人）":
       "Team Preset (or start with Lead only and recruit Agents as needed)",
     "自定义自由搭配": "Custom Lineup",
-    "项目文件夹（留空自动创建 Unitable 默认工作目录）":
-      "Workspace Folder (leave blank to auto-create a default Unitable workspace)",
+    "项目文件夹（留空自动创建 UniTable 默认工作目录）":
+      "Workspace Folder (leave blank to auto-create a default UniTable workspace)",
     "项目文件夹（留空自动存到 ~/Documents/SiLiu-Workspaces/）":
-      "Workspace Folder (leave blank to auto-create a default Unitable workspace)",
+      "Workspace Folder (leave blank to auto-create a default UniTable workspace)",
     "项目文件夹（留空自动建默认目录）": "Workspace Folder (blank = auto-create default)",
     "选本机已有项目…": "Pick local project…",
     "本组成员阵容配置（首位固定为群主，可自由调整模型、权限或增删成员）":
@@ -932,10 +932,10 @@
     "清理 7 天前旧文件快照": "Clean Snapshots Older Than 7 Days",
     "恢复此备份": "Restore Backup",
     "本地与第三方软件数据传输说明": "Local Storage & Third-Party Data Transfer Notice",
-    "Unitable 本身将所有群聊、个人偏好、模板与文件快照保存在你本机目录，不上传平台云端。当你把某 AI 软件加入协作组并发言时，发给该成员的四部分上下文及其按权限读取的项目文件，会通过本机软件发往你所登录的对应模型服务商。":
-      "Unitable stores all chats, personal preferences, presets, and file snapshots strictly on your local machine—nothing is uploaded to any Unitable cloud. When an AI software participates in a group, its structured context and permitted project files are sent through that local client to the model provider you signed in with.",
+    "UniTable 本身将所有群聊、个人偏好、模板与文件快照保存在你本机目录，不上传平台云端。当你把某 AI 软件加入协作组并发言时，发给该成员的四部分上下文及其按权限读取的项目文件，会通过本机软件发往你所登录的对应模型服务商。":
+      "UniTable stores all chats, personal preferences, presets, and file snapshots strictly on your local machine—nothing is uploaded to any UniTable cloud. When an AI software participates in a group, its structured context and permitted project files are sent through that local client to the model provider you signed in with.",
     "思流协作平台本身将所有群聊、个人偏好、模板与文件快照保存在你本机目录，不上传平台云端。当你把某 AI 软件加入协作组并发言时，发给该成员的四部分上下文及其按权限读取的项目文件，会通过本机软件发往你所登录的对应模型服务商。":
-      "Unitable stores all chats, personal preferences, presets, and file snapshots strictly on your local machine—nothing is uploaded to any Unitable cloud. When an AI software participates in a group, its structured context and permitted project files are sent through that local client to the model provider you signed in with.",
+      "UniTable stores all chats, personal preferences, presets, and file snapshots strictly on your local machine—nothing is uploaded to any UniTable cloud. When an AI software participates in a group, its structured context and permitted project files are sent through that local client to the model provider you signed in with.",
     "项目文件夹访问记录": "Workspace Folder Access History",
     "暂无文件夹访问记录": "No folder access records yet",
     "只读": "Read-Only",
@@ -1745,7 +1745,7 @@
     "已更新本组不做边界与待查问题": "Updated group boundaries & open questions",
     "当前项目目录": "Current Project",
     "本机 DeepSeek 与通用目录": "Local DeepSeek & Shared",
-    "Unitable 自建与导入": "Custom & Imported",
+    "UniTable 自建与导入": "Custom & Imported",
     "思流自建与导入": "Custom & Imported",
     "本机插件": "Local Plugins",
     "+ 导入外部开源 Skill": "+ Import External Skill",
@@ -1804,9 +1804,9 @@
     "适用性参考": "Suggested Use Cases",
     "硬性边界": "Hard Boundaries",
     "更新开关失败": "Failed to update toggle",
-    "平台协作 Tools（操作 Unitable 内部状态与知识，按角色分权）": "Platform Collaboration & Knowledge Tools (Internal State · Role-Gated)",
-    "由 Unitable 本地后端内核执行。除标明的「硬性边界」由底层代码强制拦截外，其余适用性说明均为参考建议，Agent 可按实际任务自由组合。":
-      "Executed locally by Unitable's backend engine. Only Hard Boundaries are enforced in code; applicability notes are advisory.",
+    "平台协作 Tools（操作 UniTable 内部状态与知识，按角色分权）": "Platform Collaboration & Knowledge Tools (Internal State · Role-Gated)",
+    "由 UniTable 本地后端内核执行。除标明的「硬性边界」由底层代码强制拦截外，其余适用性说明均为参考建议，Agent 可按实际任务自由组合。":
+      "Executed locally by UniTable's backend engine. Only Hard Boundaries are enforced in code; applicability notes are advisory.",
     "前往「6. 通知与远程沟通」设置渠道与权限 →": "Configure in '6. Notifications & Remote Channels' →",
     "已扫码，请在手机微信上点击「确认登录」…": "Scanned! Tap Confirm on your phone WeChat…",
     "二维码已过期，请点击重新生成。": "QR code expired. Click Refresh to generate a new one.",
@@ -1828,10 +1828,10 @@
     "提示：请先在手机微信给该机器人发任意一条消息，即可建立回复令牌":
       "Send one message from WeChat to activate outbound replies",
     "最近拉取：": "Last poll: ",
-    "复用微信官方面向 OpenClaw 开放的扫码绑定与长轮询收发接口：既可给 Unitable 发指令与远程确认卡片，也可用于接收和响应其他外部来信。":
+    "复用微信官方面向 OpenClaw 开放的扫码绑定与长轮询收发接口：既可给 UniTable 发指令与远程确认卡片，也可用于接收和响应其他外部来信。":
       "Uses official WeChat OpenClaw QR binding & long-polling for remote commands, approvals, and external inbox.",
-    "检测到本机存在 ~/.openclaw 目录：建议直接在 Unitable 页面单独扫码绑定一条专用连接，避免与外部运行中的 OpenClaw 争抢同一条拉取游标。":
-      "Local ~/.openclaw detected. Scan a dedicated QR inside Unitable so two processes don't share one polling cursor.",
+    "检测到本机存在 ~/.openclaw 目录：建议直接在 UniTable 页面单独扫码绑定一条专用连接，避免与外部运行中的 OpenClaw 争抢同一条拉取游标。":
+      "Local ~/.openclaw detected. Scan a dedicated QR inside UniTable so two processes don't share one polling cursor.",
     "开启微信消息后台接收与自动响应": "Enable background WeChat receiving & auto-reply",
     "授权「全局管家」按需调用微信 Tools（读取收件箱与发送/起草消息）": "Authorize Global Butler to use WeChat Tools",
     "主动提醒顺序、免打扰时段与群主直联规则已统一归入「6. 通知与远程沟通」管理。":
@@ -1953,7 +1953,7 @@
     "我给这个模型的补充提醒（选填）": "My Additional Reminders for This Model (Optional)",
     "保存补充提醒": "Save Reminder",
     "提示：如需查看或编辑完整 .md 源码、切换加载方式或核对实际发给模型的原文，请使用 --debug 参数启动服务以开启调试模式。":
-      "Need to edit raw .md source, change load mode, or inspect exact outbound prompts? Start the Unitable server with --debug to unlock Debug Mode.",
+      "Need to edit raw .md source, change load mode, or inspect exact outbound prompts? Start the UniTable server with --debug to unlock Debug Mode.",
     "按擅长筛选：不限": "Filter by Strength: Any",
     "代码强": "Strong Coding",
     "推理强": "Strong Reasoning",
@@ -2221,7 +2221,7 @@
     [/^·\s*原因：(.+)$/, "· Reason: $1"],
     [/^默认发给 (.+)$/, "Default to $1"],
     [/^(.+?)\s*·\s*(Codex|Claude|Antigravity|Cursor|VS Code|Windsurf|Trae)\s*项目$/, "$1 · $2 Project"],
-    [/^(.+?)\s*·\s*(?:Unitable|思流)目录$/, "$1 · Unitable Workspace"],
+    [/^(.+?)\s*·\s*(?:UniTable|思流)目录$/, "$1 · UniTable Workspace"],
     [/^(.+?)\s*·\s*本机项目$/, "$1 · Local Project"],
     [/^(v[\d.]+)\s+管家确认更新$/, "$1 Butler-confirmed update"],
     [/^(v[\d.]+)\s+初始版本$/, "$1 Initial version"],
@@ -2347,7 +2347,7 @@
     const isEn = lang === "en";
     document.documentElement.lang = isEn ? "en" : "zh-CN";
     if (typeof document.title === "string") {
-      document.title = "Unitable";
+      document.title = "UniTable";
     }
     const btn = document.getElementById("btn-lang-toggle");
     if (btn) {

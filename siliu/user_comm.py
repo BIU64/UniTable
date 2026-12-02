@@ -43,7 +43,7 @@ CHANNEL_META: dict[str, dict[str, str]] = {
         "id": "desktop",
         "name": "本机桌面通知",
         "kind": "local",
-        "desc": "在当前 Unitable 工作台弹窗、顶栏红标提醒与浏览器通知",
+        "desc": "在当前 UniTable 工作台弹窗、顶栏红标提醒与浏览器通知",
     },
     "wechat_openclaw": {
         "id": "wechat_openclaw",
@@ -645,7 +645,7 @@ class UserCommManager:
         tier_lbl = TIER_LABELS_ZH.get(tier, tier)
         scope_tag = group_name or caller_name or "全局管家"
         code_tag = f" [{short_code}]" if short_code else ""
-        lines = [f"【Unitable · {tier_lbl} · {scope_tag}】{code_tag}", f"{title}"]
+        lines = [f"【UniTable · {tier_lbl} · {scope_tag}】{code_tag}", f"{title}"]
         clean_body = (body or "").strip()
         if clean_body and clean_body != title.strip():
             lines.append(clean_body[:360])
@@ -1125,7 +1125,7 @@ class UserCommManager:
         # Only pop native OS banner if browser tab hasn't sent a recent active presence ping within 45s
         if self._last_desktop_presence_at and (time.time() - self._last_desktop_presence_at) < 45.0:
             return
-        clean_t = " ".join((title or "Unitable Reminder").splitlines()).strip()[:80]
+        clean_t = " ".join((title or "UniTable Reminder").splitlines()).strip()[:80]
         clean_b = " ".join((body or "").splitlines()).strip()[:140]
 
         try:
@@ -1136,7 +1136,7 @@ class UserCommManager:
                 asyncio.create_task(self._run_os_notif_quiet(["osascript", "-e", script]))
             elif sys.platform.startswith("linux"):
                 if shutil.which("notify-send"):
-                    asyncio.create_task(self._run_os_notif_quiet(["notify-send", "--app-name=Unitable", clean_t, clean_b]))
+                    asyncio.create_task(self._run_os_notif_quiet(["notify-send", "--app-name=UniTable", clean_t, clean_b]))
             elif sys.platform == "win32":
                 ps_bin = shutil.which("powershell") or shutil.which("pwsh")
                 if ps_bin:
@@ -1295,7 +1295,7 @@ class UserCommManager:
                     {
                         "type": "system_notif",
                         "category": "cards",
-                        "title": "Unitable 桌面通道测试",
+                        "title": "UniTable 桌面通道测试",
                         "body": "本机桌面通知连通正常。",
                         "group_id": "",
                         "tier": "L2",
@@ -1305,6 +1305,6 @@ class UserCommManager:
         if cid == "wechat_openclaw":
             if not self._external_tools:
                 return {"ok": False, "channel_id": cid, "error": "微信通道模块未初始化"}
-            res = await self._external_tools.send_wechat_test("【Unitable · 通道测试】微信远程联系通道连通正常。")
+            res = await self._external_tools.send_wechat_test("【UniTable · 通道测试】微信远程联系通道连通正常。")
             return {"ok": bool(res.get("ok")), "channel_id": cid, "message": res.get("summary") or "已发送微信测试消息", "error": res.get("error") or ""}
         return {"ok": False, "channel_id": cid, "error": f"不支持的通道：{cid}"}

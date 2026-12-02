@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unitable Cross-AI Cowork Platform — Pure Stdlib Async HTTP + WebSocket Server."""
+"""UniTable Cross-AI Cowork Platform — Pure Stdlib Async HTTP + WebSocket Server."""
 
 from __future__ import annotations
 
@@ -2380,7 +2380,7 @@ class V5AppServer:
         allowed_roots: list[pathlib.Path] = [
             self.db.data_dir.expanduser().resolve(),
             self.db.workspaces_dir.expanduser().resolve(),
-            (pathlib.Path.home() / "Documents" / "Unitable-Workspaces").resolve(),
+            (pathlib.Path.home() / "Documents" / "UniTable-Workspaces").resolve(),
             (pathlib.Path.home() / "Documents" / "SiLiu-Workspaces").resolve(),
         ]
         try:
@@ -2821,7 +2821,7 @@ async def run_server(
     gw_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
     app.set_local_gateway_endpoint(f"http://{gw_host}:{bound_port}")
     debug_tag = " [DEBUG MODE]" if debug_mode else ""
-    print(f"[Unitable]{debug_tag} Listening on http://{host}:{bound_port}  (data: {data_dir})", flush=True)
+    print(f"[UniTable]{debug_tag} Listening on http://{host}:{bound_port}  (data: {data_dir})", flush=True)
     try:
         async with srv:
             await srv.serve_forever()
@@ -2831,7 +2831,7 @@ async def run_server(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Unitable — Local Multi-AI Collaboration Server")
+    parser = argparse.ArgumentParser(description="UniTable — Local Multi-AI Collaboration Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8768)
     parser.add_argument("--data-dir", default=str(ROOT_DIR / ".siliu_data"))

@@ -593,7 +593,7 @@ global.document.body = {{
 }};
 
 window.SiLiuI18n.setLang("en", {{ silent: true }});
-assert(global.document.title === "Unitable", "Document title switched to EN");
+assert(global.document.title === "UniTable", "Document title switched to EN");
 assert(proseNode.nodeValue === "这是用户原文不要翻译", "Protected prose must remain untouched");
 assert(cardBtnTxt.nodeValue === "Confirm Roles & Start", "Card button inside bubble must translate");
 assert(
@@ -613,7 +613,7 @@ assert(cardBtnTxt.nodeValue === "Saving…", "Dynamic Chinese text update in EN 
 
 // Lossless roundtrip back to zh-CN
 window.SiLiuI18n.setLang("zh-CN", {{ silent: true }});
-assert(global.document.title === "Unitable", "Document title remains unified Unitable brand in ZH");
+assert(global.document.title === "UniTable", "Document title remains unified UniTable brand in ZH");
 assert(cardBtnTxt.nodeValue === "保存中…", "Roundtrip back to ZH restores latest original Chinese");
 assert(
   taAttrs.placeholder === "输入消息… 可直接粘贴截图、拖入文件，敲 @ 实时选人",

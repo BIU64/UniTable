@@ -1,6 +1,6 @@
-# Contributing to Unitable
+# Contributing to UniTable
 
-Thank you for your interest in contributing to **Unitable**!
+Thank you for your interest in contributing to **UniTable**!
 
 ## Core Principles
 
@@ -25,8 +25,8 @@ Thank you for your interest in contributing to **Unitable**!
 ## Development Setup
 
 ```bash
-git clone https://github.com/BIU64/Unitable.git
-cd Unitable
+git clone https://github.com/BIU64/UniTable.git
+cd UniTable
 
 # Start the local workbench (default: http://127.0.0.1:8768)
 python3 server.py --skip-boot-scan

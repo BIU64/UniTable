@@ -10,7 +10,7 @@ readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
 authors = [
-  { name = "Unitable Contributors" }
+  { name = "UniTable Contributors" }
 ]
 keywords = [
   "ai",
@@ -42,9 +42,9 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/BIU64/Unitable"
-Repository = "https://github.com/BIU64/Unitable"
-Issues = "https://github.com/BIU64/Unitable/issues"
+Homepage = "https://github.com/BIU64/UniTable"
+Repository = "https://github.com/BIU64/UniTable"
+Issues = "https://github.com/BIU64/UniTable/issues"
 
 [project.scripts]
 unitable = "server:main"

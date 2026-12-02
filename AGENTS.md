@@ -1,4 +1,4 @@
-# Unitable Contributor & Agent Collaboration Guidelines
+# UniTable Contributor & Agent Collaboration Guidelines
 
 This repository follows clear, plain-language engineering and writing rules for both human contributors and coding agents.
 

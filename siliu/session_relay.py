@@ -47,7 +47,7 @@ def archive_member_turn_to_workspace(
     if not fpath.exists():
         header = (
             f"# 成员本地会话记录档案：{member_name}（会话编号：`{ext_session_id or 'local'}`）\n\n"
-            "> 本文件由 Unitable 平台在每轮结束后自动归档；换开新会话后可按会话编号或消息编号随时检索查阅。\n\n---\n\n"
+            "> 本文件由 UniTable 平台在每轮结束后自动归档；换开新会话后可按会话编号或消息编号随时检索查阅。\n\n---\n\n"
         )
         fpath.write_text(header, encoding="utf-8")
 

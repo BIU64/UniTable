@@ -31,7 +31,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "深度推理型",
         "default_perm": "read",
         "license": "MIT",
-        "source_note": "Unitable 官方内置（参考 OWASP ASVS 路径与凭据核查条目整理）",
+        "source_note": "UniTable 官方内置（参考 OWASP ASVS 路径与凭据核查条目整理）",
         "steps": [
             "逐处排查文件读写和外部命令入口，确认先解析真实绝对路径再用层级归属校验（如 is_relative_to）核对是否落在工作区内。",
             "检查全部返回给浏览器或外部调用方的接口数据，确认密钥与令牌字段已剥离或打码。",
@@ -71,7 +71,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "深度推理型",
         "default_perm": "read",
         "license": "MIT",
-        "source_note": "Unitable 官方内置",
+        "source_note": "UniTable 官方内置",
         "steps": [
             "保持只读权限，通读拟修改文件及所有涉及改动的函数、接口与数据结构的上下游调用点。",
             "查明现有测试的准确运行命令，并排查对已有本地数据库或旧配置文件的兼容风险。",
@@ -111,7 +111,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "均衡代码型",
         "default_perm": "write",
         "license": "MIT",
-        "source_note": "Unitable 官方内置",
+        "source_note": "UniTable 官方内置",
         "steps": [
             "动工前先运行一次现有自动化测试，记录通过基线。",
             "调整数据库表结构时使用幂等建表或带安全默认值的新增列，确保老用户存量库启动即平滑升级。",
@@ -153,7 +153,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "均衡代码型",
         "default_perm": "read",
         "license": "MIT",
-        "source_note": "Unitable 官方内置",
+        "source_note": "UniTable 官方内置",
         "steps": [
             "逐一核对前端请求的方法、接口路径、请求参数、返回字段与后端注册路由是否完全一致。",
             "检查空列表、缺参、无权限与超时场景，确认页面给出清晰的平实中文提示且及时恢复按钮可点状态。",
@@ -193,7 +193,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "深度推理型",
         "default_perm": "read",
         "license": "CC0-1.0",
-        "source_note": "Unitable 官方内置（支持纯文本打包分析）",
+        "source_note": "UniTable 官方内置（支持纯文本打包分析）",
         "steps": [
             "用统一四项维度横向评估全部候选方案：实际效果、改动复杂度、长期维护成本、具体风险。",
             "为每个方案写出成立前提，以及至少 1 个会失效或体验变差的具体反例场景。",
@@ -233,7 +233,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "深度推理型",
         "default_perm": "read",
         "license": "MIT",
-        "source_note": "Unitable 官方内置",
+        "source_note": "UniTable 官方内置",
         "steps": [
             "逐条打开报告引用的源文件，核实文件路径、行号范围、函数真实行为与配置项是否与现状一致。",
             "严格区分“带出处的已查实事实”和“作者推断建议”，纠正把猜测写成既定事实的表述。",
@@ -275,7 +275,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "快速整理型",
         "default_perm": "read",
         "license": "CC0-1.0",
-        "source_note": "Unitable 官方内置（对齐项目平实中文硬性规范）",
+        "source_note": "UniTable 官方内置（对齐项目平实中文硬性规范）",
         "steps": [
             "删掉生造词、黑话与比喻，全换日常中文；统一写 Token（禁用 字元）。",
             "产品正文只讲点哪里、看什么变化、得什么结果；表名、字段与命令行移至技术附录。",
@@ -315,7 +315,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "均衡推理型",
         "default_perm": "read",
         "license": "CC0-1.0",
-        "source_note": "Unitable 官方内置",
+        "source_note": "UniTable 官方内置",
         "steps": [
             "先区分决定大方向的阻塞分歧与可随时微调的次要细节：次要细节用一句话说明合理默认做法直接推进，不打断用户。",
             "把必须拍板的阻塞问题压缩在 2～3 条以内，在同一轮或单张选择卡中给出每条的 2～3 个直白选项、各自利弊与推荐项。",
@@ -357,7 +357,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "均衡代码型",
         "default_perm": "read",
         "license": "MIT",
-        "source_note": "Unitable 官方内置（对齐 S07 视觉设计规范）",
+        "source_note": "UniTable 官方内置（对齐 S07 视觉设计规范）",
         "steps": [
             "窄屏与宽屏下核查中间阅读区宽度、中文按钮不竖折换行、宽表格与代码块横向滚动不撑破页面。",
             "弹窗底部统一左取消、右唯一实心主按钮，全部采用应用内弹窗。",
@@ -399,7 +399,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "均衡代码型",
         "default_perm": "exec",
         "license": "MIT",
-        "source_note": "Unitable 官方内置",
+        "source_note": "UniTable 官方内置",
         "steps": [
             "全部测试数据库与工作区文件隔离在临时目录中，不读取或改写用户真实运行数据。",
             "对每条安全限制或校验规则，成对编写“合规放行”与“违规拦截”正反断言，涉及表结构改动时补旧库兼容测试。",
@@ -441,7 +441,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "快速整理型",
         "default_perm": "read",
         "license": "MIT",
-        "source_note": "Unitable 官方内置（对齐 R09 专题 E）",
+        "source_note": "UniTable 官方内置（对齐 R09 专题 E）",
         "steps": [
             "登记持续跟进：间隔不少于 30 秒、有限次数上限（1～48）、合法本地探针（只读成员禁配命令探针）与清晰预期动作。",
             "登记后立即结束本轮释放连接，禁止在终端休眠空等。",
@@ -483,7 +483,7 @@ BUILTIN_CHECKLISTS: list[dict[str, Any]] = [
         "recommended_model_trait": "均衡推理型",
         "default_perm": "read",
         "license": "CC0-1.0",
-        "source_note": "Unitable 官方内置核心规范",
+        "source_note": "UniTable 官方内置核心规范",
         "steps": [
             "按具体事项直白命名角色（如“负责北美短信退订合规核查”），零虚衔。",
             "说明控制在 120 英文词 / 300 中文字内，只写：输入与产出、2～3 个反例禁区、通过条件。",
@@ -677,7 +677,7 @@ DEFAULT_SOFTWARE_TIPS: dict[str, list[str]] = {
         "单进程可同时跑多个独立会话且互不串话；常规修改用低或中档响应更快，复杂结构挑错建议切到高推理档。",
     ],
     "deepseek": [
-        "擅长长篇逻辑推演、方案对比挑错与严谨中文整理；Unitable 底层默认以只读锁启动，并按成员权限动态代批读写请求。",
+        "擅长长篇逻辑推演、方案对比挑错与严谨中文整理；UniTable 底层默认以只读锁启动，并按成员权限动态代批读写请求。",
         "多步工具调用会在回合末尾集中输出正文，适合担任多方独立对比、换人只读核对与复杂问题拆解角色。",
     ],
     "antigravity": [
@@ -695,7 +695,7 @@ DEFAULT_SOFTWARE_TIPS_EN: dict[str, list[str]] = {
         "Supports multiple independent concurrent threads in one process without context bleed; use low/medium effort for routine edits and switch to high effort for complex architecture or risk audits.",
     ],
     "deepseek": [
-        "Strong at step-by-step reasoning, design trade-off critiques, and disciplined Chinese synthesis; Unitable launches it under a read-only lock and mediates write/exec requests per member permission.",
+        "Strong at step-by-step reasoning, design trade-off critiques, and disciplined Chinese synthesis; UniTable launches it under a read-only lock and mediates write/exec requests per member permission.",
         "Multi-step tool use consolidates into the final response at turn end, making it well suited for isolated option comparisons, independent read-only verification, and complex problem breakdown.",
     ],
     "antigravity": [

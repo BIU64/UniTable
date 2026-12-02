@@ -7524,7 +7524,7 @@ class V5Orchestrator:
                 managed_roots = [
                     self.db.workspaces_dir.resolve(),
                     (home / "Documents" / "SiLiu-Workspaces").resolve(),
-                    (home / "Documents" / "Unitable-Workspaces").resolve(),
+                    (home / "Documents" / "UniTable-Workspaces").resolve(),
                 ]
                 in_managed_ws = any(
                     norm_target != mr and norm_target.is_relative_to(mr) for mr in managed_roots

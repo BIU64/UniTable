@@ -63,7 +63,7 @@ class TestS03AntigravityAndButlerReuse(unittest.TestCase):
 
     def test_01_docs_physical_isolation_s03_v12(self) -> None:
         docs_dir = ROOT / "docs"
-        # Public Unitable release keeps only pure-English public docs
+        # Public UniTable release keeps only pure-English public docs
         for name in ("QUICKSTART.md", "ARCHITECTURE.md", "TROUBLESHOOTING.md"):
             self.assertTrue((docs_dir / name).exists(), f"Missing public doc: docs/{name}")
         for excluded in ("v5.0", "QUICKSTART_zh.md", "PROMPT-REFERENCE.md"):

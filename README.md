@@ -1,4 +1,4 @@
-# Unitable
+# UniTable
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
@@ -8,7 +8,7 @@
 
 ---
 
-## Why Unitable
+## Why UniTable
 
 Single-step AI coding and writing tools are already strong, yet complex work—cross-module engineering, deep research, architecture review, and long-form writing—still bottlenecks on human attention and judgment:
 
@@ -17,7 +17,7 @@ Single-step AI coding and writing tools are already strong, yet complex work—c
 - **Context loss across tools and sessions**: Boundaries, rejected options, and working preferences scatter across isolated tool chats whenever you switch models or resume days later.
 - **Signal buried in tool logs**: Raw tool output, intermediate thoughts, and key decisions mix together, making it hard to see what is blocked and what needs your approval right now.
 
-**Unitable** does not replace your editors or local AI clients. Instead, it sits above your installed AI tools and model APIs as a shared collaboration layer—keeping progress visible, evidence linked, permissions bounded, edits reversible, and tools interchangeable.
+**UniTable** does not replace your editors or local AI clients. Instead, it sits above your installed AI tools and model APIs as a shared collaboration layer—keeping progress visible, evidence linked, permissions bounded, edits reversible, and tools interchangeable.
 
 ---
 
@@ -71,8 +71,8 @@ Single-step AI coding and writing tools are already strong, yet complex work—c
 ### Clone & Launch the Workbench
 
 ```bash
-git clone https://github.com/BIU64/Unitable.git
-cd Unitable
+git clone https://github.com/BIU64/UniTable.git
+cd UniTable
 
 # Default start on http://127.0.0.1:8768
 python3 server.py

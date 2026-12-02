@@ -1,6 +1,6 @@
-# Unitable Quick Start Guide
+# UniTable Quick Start Guide
 
-This guide walks you through installing, launching, connecting your first AI tool or API, and running your first collaboration group in **Unitable** on **macOS, Linux, or Windows**.
+This guide walks you through installing, launching, connecting your first AI tool or API, and running your first collaboration group in **UniTable** on **macOS, Linux, or Windows**.
 
 ---
 
@@ -13,17 +13,17 @@ This guide walks you through installing, launching, connecting your first AI too
   - A local model server (`Ollama` on `127.0.0.1:11434/v1` or `LM Studio` on `127.0.0.1:1234/v1`), **or**
   - An API key for `OpenAI`, `Anthropic`, `DeepSeek`, `OpenRouter`, `xAI`, `Volcengine / Doubao`, `Tencent Hunyuan`, or any OpenAI/Anthropic-compatible endpoint.
 
-Unitable has **zero third-party runtime dependencies**, so no `pip install -r requirements.txt` or `npm install` step is needed.
+UniTable has **zero third-party runtime dependencies**, so no `pip install -r requirements.txt` or `npm install` step is needed.
 
 ---
 
-## 2. Start Unitable
+## 2. Start UniTable
 
 Clone the repository and run the server:
 
 ```bash
-git clone https://github.com/BIU64/Unitable.git
-cd Unitable
+git clone https://github.com/BIU64/UniTable.git
+cd UniTable
 
 # macOS / Linux
 python3 server.py
@@ -32,7 +32,7 @@ python3 server.py
 py -3 server.py
 ```
 
-By default, Unitable listens on **`http://127.0.0.1:8768`** and stores local data in `./.siliu_data/`.
+By default, UniTable listens on **`http://127.0.0.1:8768`** and stores local data in `./.siliu_data/`.
 
 ### Optional: Install the `unitable` Command
 ```bash
@@ -47,7 +47,7 @@ If you share the machine or bind to a non-loopback address (`--host 0.0.0.0`), e
 python3 server.py --auth-token my-strong-token
 ```
 
-Open `http://127.0.0.1:8768` in your browser. Unitable will prompt you for the access token (or you can open `http://127.0.0.1:8768/?token=my-strong-token`, which saves the token to `sessionStorage` and clears it from the address bar).
+Open `http://127.0.0.1:8768` in your browser. UniTable will prompt you for the access token (or you can open `http://127.0.0.1:8768/?token=my-strong-token`, which saves the token to `sessionStorage` and clears it from the address bar).
 
 You can also pass the token via environment variable `UNITABLE_AUTH_TOKEN` (or `SILIU_AUTH_TOKEN`).
 

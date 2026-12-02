@@ -1,4 +1,4 @@
-"""Unitable Release Readiness & Security Regression Suite."""
+"""UniTable Release Readiness & Security Regression Suite."""
 
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ def _ws_handshake(port: int, path: str = "/ws", extra_headers: dict[str, str] | 
     return status, status_line, body
 
 
-class TestUnitableReleaseReadiness(unittest.TestCase):
+class TestUniTableReleaseReadiness(unittest.TestCase):
     def test_01_loopback_host_origin_security_headers_and_debug_gate(self) -> None:
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmp:

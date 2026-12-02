@@ -1451,13 +1451,13 @@ class ExternalToolsManager:
         if s in ("/帮助", "/help", "帮助"):
             if not is_owner:
                 return (
-                    "Unitable 微信助手说明：\n"
+                    "UniTable 微信助手说明：\n"
                     "• 直接发送消息即可与已授权的对话对象沟通\n"
                     "• 切群、查看协作组列表与远程审批指令仅限已绑定的本人账号使用",
                     "system",
                 )
             return (
-                "Unitable 微信快捷指令：\n"
+                "UniTable 微信快捷指令：\n"
                 "• 直接发消息：交给当前默认对话（全局管家或已切换的协作组）\n"
                 "• /列表：查看活跃协作组与待处理事项\n"
                 "• /切 协作组名：切换到指定协作组对话\n"

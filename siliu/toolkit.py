@@ -1354,7 +1354,7 @@ def summarize_message_for_fold(msg: dict[str, Any]) -> str:
 # ==============================================================================
 
 _SILIU_TOOL_CLI_SOURCE = '''#!/usr/bin/env python3
-"""Unitable Local Workspace Capability Lookup, Message Reader & Widget Validator CLI."""
+"""UniTable Local Workspace Capability Lookup, Message Reader & Widget Validator CLI."""
 import json
 import os
 import pathlib

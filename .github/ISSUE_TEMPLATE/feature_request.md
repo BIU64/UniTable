@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest an improvement or new integration for Unitable
+about: Suggest an improvement or new integration for UniTable
 title: "[Feature]: "
 labels: enhancement
 assignees: ""

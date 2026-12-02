@@ -1,12 +1,12 @@
-# Unitable Architecture & Security Boundaries
+# UniTable Architecture & Security Boundaries
 
-This document describes Unitable's high-level system structure, core modules, data storage layout, and security boundaries for developers and security reviewers.
+This document describes UniTable's high-level system structure, core modules, data storage layout, and security boundaries for developers and security reviewers.
 
 ---
 
 ## 1. High-Level Architecture
 
-Unitable runs as a single local Python process serving both the REST/WebSocket API and the static browser workbench:
+UniTable runs as a single local Python process serving both the REST/WebSocket API and the static browser workbench:
 
 ```mermaid
 flowchart LR
@@ -55,7 +55,7 @@ All runtime state lives under `--data-dir` (default `./.siliu_data/`, git-ignore
 - `butler_attachments/`: Uploaded attachments for Global Butler turns.
 - `runtime_scopes/`: Scoped runtime state for active local tool tokens.
 
-Project-level collaboration artifacts stored inside a bound project folder live under `<project>/.siliu/` (and Unitable ensures `.siliu/` is added to the project's `.gitignore` when appropriate).
+Project-level collaboration artifacts stored inside a bound project folder live under `<project>/.siliu/` (and UniTable ensures `.siliu/` is added to the project's `.gitignore` when appropriate).
 
 ---
 

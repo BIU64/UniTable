@@ -515,8 +515,8 @@ def _builtin_or_custom_to_skill_dict(item: dict[str, Any], *, is_builtin: bool) 
         "requires_permission": req_perm,
         "default_perm": req_perm,
         "source_group": "builtin" if is_builtin else "custom",
-        "source_label": "Unitable 官方内置" if is_builtin else "Unitable 自建 / 导入",
-        "source_note": str(item.get("source_note") or ("Unitable 官方内置" if is_builtin else "Unitable 自建 Skill")),
+        "source_label": "UniTable 官方内置" if is_builtin else "UniTable 自建 / 导入",
+        "source_note": str(item.get("source_note") or ("UniTable 官方内置" if is_builtin else "UniTable 自建 Skill")),
         "resources": list(item.get("resources") or []),
         "entry_shape": "bundle",
         "rank": 600 if is_builtin else 310,
@@ -568,7 +568,7 @@ def discover_all_skills(
 
         # 2. SiLiu data_dir custom `SKILL.md` folder + DB custom_assets (rank 300..310)
         if ddir:
-            candidates.extend(_scan_single_skill_root(ddir / "skills", source_group="custom", source_label="Unitable 自建 Skills", rank=300, editable=True))
+            candidates.extend(_scan_single_skill_root(ddir / "skills", source_group="custom", source_label="UniTable 自建 Skills", rank=300, editable=True))
         for cust in custom_checklists or []:
             if cust.get("kind", "checklist") == "checklist":
                 candidates.append(_builtin_or_custom_to_skill_dict(cust, is_builtin=False))

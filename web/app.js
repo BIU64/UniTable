@@ -1,4 +1,4 @@
-/* Unitable Production Client (Plain Language, Zero Native Alert/Prompt, Live WS) */
+/* UniTable Production Client (Plain Language, Zero Native Alert/Prompt, Live WS) */
 (() => {
   "use strict";
 
@@ -15793,7 +15793,7 @@
     $("#set-panel-privacy").innerHTML = `
       <div class="consensus-row">
         <strong>本地与第三方软件数据传输说明</strong>
-        <p class="muted-note" style="margin-top:4px">Unitable 本身将所有群聊、个人偏好、模板与文件快照保存在你本机目录，不上传平台云端。当你把某 AI 软件加入协作组并发言时，发给该成员的四部分上下文及其按权限读取的项目文件，会通过本机软件发往你所登录的对应模型服务商。</p>
+        <p class="muted-note" style="margin-top:4px">UniTable 本身将所有群聊、个人偏好、模板与文件快照保存在你本机目录，不上传平台云端。当你把某 AI 软件加入协作组并发言时，发给该成员的四部分上下文及其按权限读取的项目文件，会通过本机软件发往你所登录的对应模型服务商。</p>
       </div>
       <strong>项目文件夹访问记录</strong>
       ${

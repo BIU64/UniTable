@@ -505,7 +505,7 @@ class TestS19ConsolidationAndDshSkills(unittest.TestCase):
         ):
             for bw in banned:
                 self.assertNotIn(bw, content, f"Banned buzzword '{bw}' found in {label}")
-        self.assertIn("Unitable", arch_doc)
+        self.assertIn("UniTable", arch_doc)
         self.assertFalse((ROOT / "docs" / "v5.0").exists())
 
 

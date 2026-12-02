@@ -86,7 +86,7 @@ _LEGACY_PREF_V1_SUMMARY = (
 )
 
 DEFAULT_BUTLER_WELCOME_TEXT = (
-    "你好！我是常驻在左上角的 Unitable **全局管家**。\n\n"
+    "你好！我是常驻在左上角的 UniTable **全局管家**。\n\n"
     "你可以直接用日常大白话告诉我接下来想做什么：如果是简单问答、查一处资料或单文件小改动，"
     "我会直接帮你解答，或安排 1 位合适的本机 AI 成员直接办完，不用专门建群折腾；"
     "如果是复杂多步任务或需要多角度对比方案，我会先帮你理清主目标，再推荐精简阵容，你点确认就能一键建群开工。\n\n"
@@ -94,7 +94,7 @@ DEFAULT_BUTLER_WELCOME_TEXT = (
 )
 
 DEFAULT_BUTLER_WELCOME_TEXT_EN = (
-    "Hello! I am the **Global Butler** in Unitable.\n\n"
+    "Hello! I am the **Global Butler** in UniTable.\n\n"
     "Tell me in plain language what you want to get done: for quick questions, lookups, or single-file edits, "
     "I can answer directly or hand it off to one local AI member right away without spinning up a full group. "
     "For multi-step projects or side-by-side design comparisons, I will help clarify the goal and suggest a lean lineup you can start with one click.\n\n"
@@ -266,7 +266,7 @@ def _chmod_0600_quiet(path: pathlib.Path) -> None:
 
 
 class SiLiuV5DB:
-    """Thread-safe SQLite WAL store for Unitable softwares, groups, members, messages, snapshots, preferences, templates."""
+    """Thread-safe SQLite WAL store for UniTable softwares, groups, members, messages, snapshots, preferences, templates."""
 
     def __init__(self, data_dir: str | pathlib.Path):
         self.data_dir = pathlib.Path(data_dir).expanduser().resolve()

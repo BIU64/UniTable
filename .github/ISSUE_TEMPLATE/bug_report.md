@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a reproducible bug in Unitable
+about: Report a reproducible bug in UniTable
 title: "[Bug]: "
 labels: bug
 assignees: ""
@@ -10,7 +10,7 @@ assignees: ""
 A clear and concise description of what went wrong.
 
 ## Steps to reproduce
-1. Start Unitable with `python3 server.py ...`
+1. Start UniTable with `python3 server.py ...`
 2. Open `...` and click `...`
 3. Observe `...`
 

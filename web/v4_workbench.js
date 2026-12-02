@@ -1,4 +1,4 @@
-/* Unitable Workbench Module — Plain Language, Zero Native Alert/Prompt */
+/* UniTable Workbench Module — Plain Language, Zero Native Alert/Prompt */
 (() => {
   "use strict";
 
@@ -1372,7 +1372,7 @@
       { id: "all", zh: "全部", en: "All" },
       { id: "project", zh: "当前项目目录", en: "Project (.dsh/.agents)" },
       { id: "user_dsh", zh: "本机 DeepSeek 与通用目录", en: "User (~/.dsh/~/.agents)" },
-      { id: "custom", zh: "Unitable 自建与导入", en: "Custom & Imported" },
+      { id: "custom", zh: "UniTable 自建与导入", en: "Custom & Imported" },
       { id: "builtin", zh: "官方内置", en: "Built-in" },
       { id: "plugin", zh: "本机插件", en: "Local Plugins" },
     ];
@@ -2071,11 +2071,11 @@
       const items = cat.platform_collab || [];
       pPlat.innerHTML = `
         <div class="tools-cat-banner">
-          <strong>${isEn ? "Platform Collaboration & Knowledge Tools (Internal State · Role-Gated)" : "平台协作 Tools（操作 Unitable 内部状态与知识，按角色分权）"}</strong>
+          <strong>${isEn ? "Platform Collaboration & Knowledge Tools (Internal State · Role-Gated)" : "平台协作 Tools（操作 UniTable 内部状态与知识，按角色分权）"}</strong>
           <div class="muted-note">${
             isEn
-              ? "Executed locally by Unitable's backend engine. Examples under applicability are advisory; only items marked as Hard Boundaries are strictly enforced by platform code."
-              : "由 Unitable 本地后端内核执行。除标明的「硬性边界」由底层代码强制拦截外，其余适用性说明均为参考建议，Agent 可按实际任务自由组合。"
+              ? "Executed locally by UniTable's backend engine. Examples under applicability are advisory; only items marked as Hard Boundaries are strictly enforced by platform code."
+              : "由 UniTable 本地后端内核执行。除标明的「硬性边界」由底层代码强制拦截外，其余适用性说明均为参考建议，Agent 可按实际任务自由组合。"
           }</div>
         </div>
         <div class="tools-cards-grid">
@@ -2221,15 +2221,15 @@
                   }${wx.last_poll_at ? ` · ${isEn ? "Last poll: " : "最近拉取："}${esc(wx.last_poll_at)}` : ""}`
                 : isEn
                   ? "Follows Tencent's official OpenClaw WeChat QR binding and long-polling interface to receive and respond to messages or push alerts."
-                  : "复用微信官方面向 OpenClaw 开放的扫码绑定与长轮询收发接口：既可给 Unitable 发指令与远程确认卡片，也可用于接收和响应其他外部来信。"
+                  : "复用微信官方面向 OpenClaw 开放的扫码绑定与长轮询收发接口：既可给 UniTable 发指令与远程确认卡片，也可用于接收和响应其他外部来信。"
             }
           </div>
           ${
             wx.local_openclaw_detected
               ? `<div class="wx-tip-note">${
                   isEn
-                    ? "Local ~/.openclaw directory detected. Scanning a dedicated QR inside Unitable is recommended so two processes do not compete for the same polling cursor."
-                    : "检测到本机存在 ~/.openclaw 目录：建议直接在 Unitable 页面单独扫码绑定一条专用连接，避免与外部运行中的 OpenClaw 争抢同一条拉取游标。"
+                    ? "Local ~/.openclaw directory detected. Scanning a dedicated QR inside UniTable is recommended so two processes do not compete for the same polling cursor."
+                    : "检测到本机存在 ~/.openclaw 目录：建议直接在 UniTable 页面单独扫码绑定一条专用连接，避免与外部运行中的 OpenClaw 争抢同一条拉取游标。"
                 }</div>`
               : ""
           }
@@ -3167,7 +3167,7 @@
 
           ${
             !isDebug
-              ? `<div class="mp-debug-hint">${isEn ? "Need to edit raw .md source, change load mode, or inspect exact outbound prompts? Start the Unitable server with --debug to unlock Debug Mode." : "提示：如需查看或编辑完整 .md 源码、切换加载方式或核对实际发给模型的原文，请使用 --debug 参数启动服务以开启调试模式。"}</div>`
+              ? `<div class="mp-debug-hint">${isEn ? "Need to edit raw .md source, change load mode, or inspect exact outbound prompts? Start the UniTable server with --debug to unlock Debug Mode." : "提示：如需查看或编辑完整 .md 源码、切换加载方式或核对实际发给模型的原文，请使用 --debug 参数启动服务以开启调试模式。"}</div>`
               : ""
           }
         </div>

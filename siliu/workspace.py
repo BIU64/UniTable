@@ -1163,7 +1163,7 @@ class WorkspaceManager:
 
     @staticmethod
     def is_protected_system_path(folder_path: str) -> bool:
-        """Guard top-level OS / user home / credential / Unitable source directories against accidental whole-directory deletion."""
+        """Guard top-level OS / user home / credential / UniTable source directories against accidental whole-directory deletion."""
         if not folder_path:
             return True
         p = pathlib.Path(folder_path).expanduser().resolve()
@@ -1199,8 +1199,8 @@ class WorkspaceManager:
             home / ".config",
             home / "Documents" / "SiLiu-Workspaces",
             home / "Documents" / "SiLiu-Workspaces" / "Isolated-Copies",
-            home / "Documents" / "Unitable-Workspaces",
-            home / "Documents" / "Unitable-Workspaces" / "Isolated-Copies",
+            home / "Documents" / "UniTable-Workspaces",
+            home / "Documents" / "UniTable-Workspaces" / "Isolated-Copies",
             app_root,
             outer_repo,
         }
