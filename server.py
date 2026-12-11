@@ -33,6 +33,7 @@ from unitable.integrations import (
     WEB_TOOL_PRESETS,
     SoftwareRegistry,
     probe_openai_compatible_models,
+    sanitize_process_environment,
 )
 from unitable.db import DEFAULT_BUTLER_WELCOME_TEXT, DEFAULT_BUTLER_WELCOME_TEXT_EN, UniTableDB, now_hm, now_iso
 from unitable.external_tools import ExternalToolsManager
@@ -2959,6 +2960,9 @@ async def run_server(
 ) -> None:
     if host not in LOOPBACK_HOSTS and not (auth_token or "").strip():
         raise ValueError("安全限制：监听非本机回环地址时必须通过 --auth-token 或环境变量 UNITABLE_AUTH_TOKEN 设置访问令牌。")
+    stripped_env = sanitize_process_environment()
+    if stripped_env:
+        print(f"[UniTable] Cleared {len(stripped_env)} stale host/proxy environment variable(s) on startup.", flush=True)
     dir_lock = DataDirLock(data_dir, host=host, port=port)
     dir_lock.acquire()
     app: V5AppServer | None = None

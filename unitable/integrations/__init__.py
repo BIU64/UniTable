@@ -46,6 +46,8 @@ from .providers import (
     find_local_chrome_binary,
     probe_openai_compatible_models,
     resolve_macos_app_executable,
+    sanitize_process_environment,
+    sanitize_subprocess_env,
 )
 from .pty_runner import PtyInteractiveRunner, strip_ansi
 from .registry import BUILTIN_SOFTWARE_LABELS, SoftwareRegistry
@@ -109,6 +111,8 @@ __all__ = [
     "pick_best_page_target",
     "probe_openai_compatible_models",
     "resolve_macos_app_executable",
+    "sanitize_process_environment",
+    "sanitize_subprocess_env",
     "snapshot_workspace_files",
     "strip_ansi",
 ]

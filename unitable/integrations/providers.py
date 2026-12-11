@@ -7,7 +7,9 @@ import os
 import pathlib
 import plistlib
 import shutil
+import socket
 import sys
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -20,23 +22,96 @@ _PROGRAM_FILES_X86 = pathlib.Path(os.environ.get("ProgramFiles(x86)") or "C:/Pro
 
 _HOST_AGENT_ENV_PREFIXES = ("ANTIGRAVITY_", "AGY_REQUIRE_")
 _HOST_AGENT_ENV_EXACT = frozenset({"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"})
+_PROXY_ENV_KEYS = frozenset({"http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"})
+_CA_BUNDLE_ENV_KEYS = frozenset(
+    {
+        "SSL_CERT_FILE",
+        "CURL_CA_BUNDLE",
+        "REQUESTS_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+        "GIT_SSL_CAINFO",
+        "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH",
+        "AWS_CA_BUNDLE",
+        "PIP_CERT",
+        "npm_config_cafile",
+    }
+)
+_LOOPBACK_PROXY_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _is_dead_local_proxy(raw_url: str, *, timeout: float = 0.2) -> bool:
+    """Return True when a proxy env var points to a loopback host:port that is not listening."""
+    val = (raw_url or "").strip()
+    if not val:
+        return False
+    probe_url = val if "://" in val else f"http://{val}"
+    try:
+        parsed = urllib.parse.urlparse(probe_url)
+        host = (parsed.hostname or "").strip().lower()
+        port = parsed.port
+    except Exception:
+        return False
+    if host not in _LOOPBACK_PROXY_HOSTS or not port:
+        return False
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return False
+    except OSError:
+        return True
+
+
+def _is_stale_ca_bundle(raw_path: str, *, dead_local_proxy_detected: bool = False) -> bool:
+    """Return True when a CA bundle env var points to a missing file or a dead ephemeral proxy cert."""
+    val = (raw_path or "").strip()
+    if not val:
+        return False
+    p = pathlib.Path(val).expanduser()
+    if not p.is_file():
+        return True
+    if dead_local_proxy_detected and "proxy_cert" in p.name.lower():
+        return True
+    return False
 
 
 def sanitize_subprocess_env(
     base_env: dict[str, str] | None = None,
     extra: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Return a clean subprocess env stripped of nested host-agent control variables."""
+    """Return a clean subprocess env stripped of nested host-agent vars, dead local proxies, and dangling CA certs."""
     src = os.environ if base_env is None else base_env
-    cleaned = {
-        k: v
-        for k, v in src.items()
-        if k not in _HOST_AGENT_ENV_EXACT
-        and not any(k.startswith(pfx) for pfx in _HOST_AGENT_ENV_PREFIXES)
-    }
+    dead_proxy_cache: dict[str, bool] = {}
+    dead_local_proxy_found = False
+
+    for k in _PROXY_ENV_KEYS:
+        v = src.get(k)
+        if v:
+            if v not in dead_proxy_cache:
+                dead_proxy_cache[v] = _is_dead_local_proxy(v)
+            if dead_proxy_cache[v]:
+                dead_local_proxy_found = True
+
+    cleaned: dict[str, str] = {}
+    for k, v in src.items():
+        if k in _HOST_AGENT_ENV_EXACT or any(k.startswith(pfx) for pfx in _HOST_AGENT_ENV_PREFIXES):
+            continue
+        if k in _PROXY_ENV_KEYS and dead_proxy_cache.get(v, False):
+            continue
+        if k in _CA_BUNDLE_ENV_KEYS and _is_stale_ca_bundle(v, dead_local_proxy_detected=dead_local_proxy_found):
+            continue
+        cleaned[k] = v
+
     if extra:
         cleaned.update(extra)
     return cleaned
+
+
+def sanitize_process_environment() -> list[str]:
+    """Strip dead local proxies, dangling CA bundles, and nested host-agent vars from the server process itself."""
+    cleaned = sanitize_subprocess_env(base_env=dict(os.environ))
+    removed = sorted(k for k in list(os.environ.keys()) if k not in cleaned)
+    for k in removed:
+        os.environ.pop(k, None)
+    return removed
 
 
 def _cli_candidates(bin_name: str, extra: list[pathlib.Path] | None = None) -> list[pathlib.Path]:

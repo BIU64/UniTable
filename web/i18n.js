@@ -1255,6 +1255,11 @@
     "已让全局管家重新执行本轮回复": "Asked Global Butler to retry this turn",
     "已重置全局管家连接并重新发起回复": "Reset Butler connection and restarted reply",
     "已安装，需要登录": "Installed · Sign-in required",
+    "检测超时（本机网络或代理暂时不可达，非账号掉线）":
+      "Probe timed out (network or proxy unreachable; sign-in intact)",
+    "网络连接异常（请检查网络或代理设置后重新检测）":
+      "Network error (check network or proxy settings, then recheck)",
+    "检测异常（请点击重新检测连接）": "Probe failed (click Recheck Connection)",
     "已安装，需要登录 ChatGPT 账号": "Installed · Sign in to ChatGPT account",
     "已安装，请在终端运行 claude auth login 或在设置填入密钥":
       "Installed · Run `claude auth login` in Terminal or add an API key",

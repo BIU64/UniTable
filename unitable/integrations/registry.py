@@ -602,6 +602,14 @@ class SoftwareRegistry:
                     "default_model": (prev_agy or {}).get("default_model") or "gemini-2.5-flash",
                     "quota": {"supported": False}, "sort_order": 1,
                 }
+            prev_models = [m for m in ((prev_agy or {}).get("models") or []) if m]
+            fallback_models = prev_models or ["gemini-2.5-flash", "gemini-2.5-pro"]
+            fallback_default = (
+                (prev_agy or {}).get("default_model")
+                if (prev_agy or {}).get("default_model") in fallback_models
+                else ("gemini-2.5-flash" if "gemini-2.5-flash" in fallback_models else fallback_models[0])
+            )
+            failure_detail = "已安装，需要登录"
             try:
                 agy_env = _merge_non_interactive_env()
                 cur_gd = agy_env.get("GODEBUG", "").strip()
@@ -612,7 +620,7 @@ class SoftwareRegistry:
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
-                    timeout=10,
+                    timeout=15,
                     env=agy_env,
                 )
                 lines = [
@@ -628,12 +636,22 @@ class SoftwareRegistry:
                         "status_detail": f"已连接，可用模型 {len(lines)} 个", "models": lines, "default_model": pref_default,
                         "quota": {"supported": False}, "sort_order": 1,
                     }
+                err_out = f"{res.stderr or ''}\n{res.stdout or ''}".lower()
+                if any(
+                    tok in err_out
+                    for tok in ("connection refused", "timed out", "timeout", "proxy", "dial tcp", "tls", "certificate", "no such host", "network is unreachable")
+                ):
+                    failure_detail = "网络连接异常（请检查网络或代理设置后重新检测）"
+            except subprocess.TimeoutExpired as e:
+                failure_detail = "检测超时（本机网络或代理暂时不可达，非账号掉线）"
+                self.db.log_diagnostic("Antigravity 检查异常", str(e), level="warn", sw_id="antigravity")
             except Exception as e:
+                failure_detail = "检测异常（请点击重新检测连接）"
                 self.db.log_diagnostic("Antigravity 检查异常", str(e), level="warn", sw_id="antigravity")
             return {
                 "id": "antigravity", "name": "Antigravity", "icon_text": "Ag", "icon_bg": "#e0e7ff", "icon_fg": "#3730a3",
-                "kind": "acp", "binary_path": agy_bin, "status": "needs_login", "status_detail": "已安装，需要登录",
-                "models": ["gemini-2.5-flash", "gemini-2.5-pro"], "default_model": "gemini-2.5-flash",
+                "kind": "acp", "binary_path": agy_bin, "status": "needs_login", "status_detail": failure_detail,
+                "models": fallback_models, "default_model": fallback_default,
                 "quota": {"supported": False}, "sort_order": 1,
             }
 

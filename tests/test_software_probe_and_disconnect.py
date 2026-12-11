@@ -362,6 +362,91 @@ class TestSoftwareProbeAndDisconnect(unittest.TestCase):
             finally:
                 db.close()
 
+    def test_07_stale_local_proxy_cleanup_and_probe_timeout_honesty(self) -> None:
+        import socket
+        import subprocess
+        from unitable.integrations.providers import sanitize_subprocess_env
+
+        # 1. Dead loopback proxy + missing CA cert + ephemeral proxy_cert are stripped,
+        #    while an actually listening local proxy and real CA file are preserved.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            real_ca = tmp_path / "corp-ca.pem"
+            real_ca.write_text("FAKE-CA", encoding="utf-8")
+            ephemeral_ca = tmp_path / "proxy_cert_12345.pem"
+            ephemeral_ca.write_text("EPHEMERAL-CA", encoding="utf-8")
+
+            # Reserve a guaranteed closed port and an open listening port
+            closed_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            closed_sock.bind(("127.0.0.1", 0))
+            dead_port = closed_sock.getsockname()[1]
+            closed_sock.close()
+
+            live_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            live_srv.bind(("127.0.0.1", 0))
+            live_srv.listen(1)
+            live_port = live_srv.getsockname()[1]
+            try:
+                cleaned_dead = sanitize_subprocess_env(
+                    base_env={
+                        "PATH": "/usr/bin",
+                        "http_proxy": f"http://127.0.0.1:{dead_port}",
+                        "HTTPS_PROXY": f"http://127.0.0.1:{dead_port}",
+                        "SSL_CERT_FILE": str(tmp_path / "missing.pem"),
+                        "REQUESTS_CA_BUNDLE": str(ephemeral_ca),
+                        "CURL_CA_BUNDLE": str(real_ca),
+                    }
+                )
+                self.assertNotIn("http_proxy", cleaned_dead)
+                self.assertNotIn("HTTPS_PROXY", cleaned_dead)
+                self.assertNotIn("SSL_CERT_FILE", cleaned_dead)
+                self.assertNotIn("REQUESTS_CA_BUNDLE", cleaned_dead)
+                self.assertEqual(cleaned_dead.get("CURL_CA_BUNDLE"), str(real_ca))
+
+                cleaned_live = sanitize_subprocess_env(
+                    base_env={
+                        "PATH": "/usr/bin",
+                        "https_proxy": f"http://127.0.0.1:{live_port}",
+                        "SSL_CERT_FILE": str(real_ca),
+                    }
+                )
+                self.assertEqual(cleaned_live.get("https_proxy"), f"http://127.0.0.1:{live_port}")
+                self.assertEqual(cleaned_live.get("SSL_CERT_FILE"), str(real_ca))
+            finally:
+                live_srv.close()
+
+        # 2. Timeout during Antigravity probe reports timeout honestly and preserves previously discovered models
+        with tempfile.TemporaryDirectory() as tmp:
+            db = UniTableDB(pathlib.Path(tmp))
+            try:
+                reg = SoftwareRegistry(db)
+                db.upsert_software(
+                    {
+                        "id": "antigravity",
+                        "name": "Antigravity",
+                        "kind": "acp",
+                        "binary_path": "/usr/local/bin/agy",
+                        "status": "connected",
+                        "status_detail": "已连接，可用模型 3 个",
+                        "models": ["gemini-2.5-flash", "gemini-2.5-pro", "custom-model-x"],
+                        "default_model": "custom-model-x",
+                        "sort_order": 1,
+                    }
+                )
+                with (
+                    mock.patch("unitable.integrations.registry._find_exec", side_effect=lambda _c, b: "/usr/local/bin/agy" if b == "agy" else ""),
+                    mock.patch("unitable.integrations.registry.subprocess.run", side_effect=subprocess.TimeoutExpired(["agy", "models"], 15)),
+                ):
+                    reg.scan_single_software("antigravity")
+                    agy = db.get_software("antigravity")
+                    assert agy is not None
+                    self.assertIn("超时", agy["status_detail"])
+                    self.assertNotEqual(agy["status_detail"], "已安装，需要登录")
+                    self.assertIn("custom-model-x", agy["models"])
+                    self.assertEqual(agy["default_model"], "custom-model-x")
+            finally:
+                db.close()
+
 
 if __name__ == "__main__":
     unittest.main()
