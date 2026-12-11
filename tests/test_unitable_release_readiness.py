@@ -552,7 +552,8 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
         # Generic personal home-path guard (never embeds any real local username)
         priv_re = re.compile(
             r"(/Users/(?!demo\b|user\b|example\b|yourname\b|<)[A-Za-z0-9._-]+/"
-            r"|file:///Users/"
+            r"|file://"
+            r"/Users/"
             r"|C:\\\\Users\\\\(?!demo\b|user\b|example\b|yourname\b|<)[A-Za-z0-9._-]+\\\\)",
             re.I,
         )
