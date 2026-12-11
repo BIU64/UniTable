@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unitable"
-version = "1.0.0"
+version = "1.1.0"
 description = "Local-first multi-AI collaboration and human decision workbench with zero runtime dependencies."
 readme = "README.md"
 license = { text = "Apache-2.0" }

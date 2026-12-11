@@ -514,23 +514,25 @@ EXTERNAL_TOOL_SPECS: list[dict[str, Any]] = [
         "file": "tools/external-wechat.md",
         "title": "WeChat (OpenClaw official channel)",
         "title_zh": "微信（OpenClaw 官方通道）",
-        "summary": "Read recent authorized WeChat inbox messages (`siliu-tool ext-inbox`) or send WeChat notices/replies (`wechat_send_message`, approval-gated).",
-        "capability_zh": "通过微信官方 OpenClaw 扫码通道接收并响应外部微信消息，同时供已授权的全局管家或协作组 Agent 读取近期微信收件箱、向本人推送进度提醒或起草微信回复。",
-        "capability_en": "Receive and respond to WeChat messages via the official OpenClaw QR channel, and let authorized Agents read recent inbox summaries or send/draft WeChat messages.",
-        "applicability_zh": "适用性参考（非强制）：离开电脑时推送长任务完成/卡点提醒、在手机微信里远程派活或回复编号审批、或把外部微信来信汇总整理并起草回复时按需使用。",
-        "applicability_en": "Advisory (not mandatory): Use for mobile progress alerts, remote dispatch/approval from WeChat, or summarizing and drafting replies to external WeChat messages.",
-        "hard_constraints_zh": "仅对明确授权的全局管家或协作组开放；凭证隔离存放在本机受保护文件内不暴露给 Agent；陌生联系人来信自动拦截至待批准列表；发给非免确认对象的消息一律先弹确认卡经用户核对后才发出。",
-        "hard_constraints_en": "Only exposed to explicitly authorized scopes; credentials stay isolated on host and never enter prompts; unknown senders require manual approval; non-whitelisted sends require user confirmation.",
+        "summary": "Read recent authorized WeChat inbox messages (`siliu-tool ext-inbox`) or send WeChat text/file/image messages (`wechat_send_message`, approval-gated).",
+        "capability_zh": "通过微信官方 OpenClaw 扫码通道接收并响应外部微信消息，同时供已授权的全局管家或协作组 Agent 读取近期微信收件箱、向本人推送文字进展或本地文件/图片附件，或起草微信回复。",
+        "capability_en": "Receive and respond to WeChat messages via the official OpenClaw QR channel, and let authorized Agents read recent inbox summaries or send/draft WeChat text, files, and images.",
+        "applicability_zh": "适用性参考（非强制）：离开电脑时推送长任务完成/卡点提醒、把协作组产出的报告文档或图片直接发到手机微信、在手机微信里远程派活或回复编号审批、或把外部微信来信汇总整理并起草回复时按需使用。",
+        "applicability_en": "Advisory (not mandatory): Use for mobile progress alerts, sending deliverable reports/files/images to WeChat, remote dispatch/approval from WeChat, or summarizing and drafting replies to external WeChat messages.",
+        "hard_constraints_zh": "仅对明确授权的全局管家或协作组开放；凭证隔离存放在本机受保护文件内不暴露给 Agent；单群成员仅可发本组目录内文件，全局管家可附带 `sourceGroup` 只读发送协作组目录内文件（严禁跨目录或发送内部凭据/草稿文件）；陌生联系人来信自动拦截至待批准列表；发给非免确认对象的消息一律先弹确认卡经用户核对后才发出。",
+        "hard_constraints_en": "Only exposed to explicitly authorized scopes; credentials stay isolated on host and never enter prompts; group members may only send files within their own workspace, while Global Butler may pass `sourceGroup` to send files from a registered group workspace (internal `.siliu/` and secret files are always blocked); unknown senders require manual approval; non-whitelisted sends require user confirmation.",
         "status_stage": "phase1_live",
         "doc": """# External Software Tool: WeChat via OpenClaw Official Channel (`wechat_openclaw`)
 
 - **Category**: External Software Tool (real external side effects; strictly scoped to authorized groups/Butler).
 - **Capability**:
   1. **Read recent WeChat inbox (read-only)**: Run `python3 .siliu/toolkit/bin/siliu-tool ext-inbox [limit] [keyword]` to inspect sanitized recent messages received via the bound WeChat channel.
-  2. **Send or draft a WeChat message (`wechat_send_message`)**: Send a progress notice to the bound owner (`target: "owner"`) or propose a reply to an approved WeChat contact (`target: "<sender_id>"`).
-- **Applicability (advisory, not a hard restriction)**: Use whenever checking recent incoming WeChat messages, sending a concise completion/blocker alert to the user's phone, or drafting a response to an external message helps the collaboration.
+  2. **Send or draft a WeChat text, file, or image message (`wechat_send_message`)**: Send a text notice and/or local file/image attachment (`.md`, `.pdf`, `.docx`, `.xlsx`, `.png`, `.jpg`, etc., up to 50 MB) to the bound owner (`target: "owner"`) or propose sending to an approved WeChat contact (`target: "<sender_id>"`).
+- **Applicability (advisory, not a hard restriction)**: Use whenever checking recent incoming WeChat messages, sending a concise completion/blocker alert or deliverable report file to the user's phone, or drafting a response to an external message helps the collaboration.
 - **Hard boundaries**:
   - Only available when the user has bound WeChat AND authorized this group (or Global Butler) in Settings -> Tools -> External Software Tools.
+  - At least one of `text` or `filePath` must be provided.
+  - File boundary: single-group roles may only send files inside their own workspace; Global Butler may send files from any registered collaboration group by specifying `sourceGroup` (group ID or exact name) and `filePath` (relative path inside that group, verified via `group-files`). Internal `.siliu/` folders, blind drafts, databases, and secret files are always blocked.
   - Sending to `"owner"` executes directly only when the user enabled direct owner notices; otherwise, and for all other contacts, the platform intercepts the call and shows an interactive confirmation card so the user can edit or cancel before anything leaves the machine.
   - The WeChat official protocol requires a cached conversation `context_token` from the recipient's recent message; if none exists yet, the platform reports that clearly without retrying in a loop.
   - Write `text` and `reason` in plain everyday Chinese.
@@ -539,9 +541,24 @@ EXTERNAL_TOOL_SPECS: list[dict[str, Any]] = [
 - `python3 .siliu/toolkit/bin/siliu-tool ext-inbox 10`
 - `python3 .siliu/toolkit/bin/siliu-tool ext-inbox 10 <keyword>`
 
-## 2. Send / Propose a WeChat Message (`wechat_send_message`)
+## 2. Send / Propose a WeChat Message or File (`wechat_send_message`)
+- Text message:
 ```siliu-action
 {"type":"wechat_send_message","target":"owner","text":"协作组已完成本轮核查，共有 1 处待确认改动，请回来查看。","reason":"向用户手机同步关键进展"}
+```
+- Global Butler sending a collaboration group's report file (first check exact path via `siliu-tool group-files <groupId>`):
+```siliu-action
+{"type":"wechat_send_message","target":"owner","sourceGroup":"grp-7ac91949","filePath":"南京雨花石收藏现状调研报告.md","text":"这是协作组整理好的雨花石调研报告原文件，请查收。","reason":"按用户要求将协作组报告文件发送到微信"}
+```
+- Single-group member sending a file from its own workspace (`sourceGroup` omitted):
+```siliu-action
+{"type":"wechat_send_message","target":"owner","filePath":"reports/summary.pdf","text":"最新整理好的摘要 PDF 已发到你微信。","reason":"发送本组交付文件"}
+```
+
+## 3. Bind, Rebind, Disconnect or Test WeChat in Global Butler Chat (`butler_wechat_card`, Global Butler Only)
+When the user asks Global Butler to bind, rebind, switch WeChat accounts, disconnect credentials, or troubleshoot WeChat notifications, **do NOT say you cannot help**—emit the inline `butler_wechat_card` so the user can scan the QR code, disconnect old credentials, or send a test notice right inside Global Butler chat:
+```siliu-action
+{"type":"butler_wechat_card","title":"微信（OpenClaw 官方通道）绑定与换绑","subtitle":"可直接在下方重新扫码换绑、先断开旧凭证或发送测试消息。","showNotificationsJump":true}
 ```
 """,
     },
@@ -961,8 +978,9 @@ def build_tools_catalog_payload(
     *,
     disabled_ui_tools: list[str] | None = None,
     external_connectors: list[dict[str, Any]] | None = None,
+    workflow_skills: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Return the unified 3-category Tools catalog for Settings Center (`S15-v0.2`)."""
+    """Return the unified 4-category Tools catalog for Settings Center (`S15-v0.2` + Workflow Skills)."""
     disabled_set = {str(x).strip() for x in (disabled_ui_tools or []) if str(x).strip()}
     role_cn_map = {
         ("owner", "pm", "worker"): "全员可用",
@@ -1044,6 +1062,7 @@ def build_tools_catalog_payload(
         "frontend_ui": frontend_items,
         "platform_collab": platform_items,
         "external_apps": ext_live,
+        "workflow_skills": list(workflow_skills or []),
     }
 
 
@@ -1392,7 +1411,7 @@ WIDGET_REQUIRED = {
     "create_temp_member": ["swId", "roleTitle", "rolePrompt"],
     "declare_deliverables": ["items"],
     "propose_save_asset": ["title", "steps"],
-    "wechat_send_message": ["text"],
+    "wechat_send_message": [],
     "action_confirm_card": ["title"],
     "diff_review_card": ["title", "hunks"],
     "resource_picker_card": ["title"],
@@ -1412,6 +1431,9 @@ def validate_obj(obj):
     missing = [k for k in WIDGET_REQUIRED[t] if k not in obj or obj[k] in (None, "", [])]
     if missing:
         return False, f"{t} 缺少必填字段: {', '.join(missing)}"
+    if t == "wechat_send_message":
+        if not str(obj.get("text") or "").strip() and not str(obj.get("filePath") or obj.get("file_path") or "").strip():
+            return False, "wechat_send_message 至少需要填写 text（文字正文）或 filePath（待发送文件路径）其中之一"
     if t == "update_plan" and obj.get("status") == "done" and not obj.get("evidenceMsgNo"):
         return False, "update_plan 标记为 done 时必须提供真实交付所在的消息编号 evidenceMsgNo"
     if t == "schedule_followup":
@@ -1561,7 +1583,8 @@ def _call_gateway(tool_name: str, arguments: dict):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         if data.get("ok"):
             print(data.get("text", ""))
@@ -1622,6 +1645,52 @@ def cmd_search_groups(args) -> int:
     if handled:
         return code
     print("当前未连接到实时平台网关，无法跨协作组搜索。", file=sys.stderr)
+    return 1
+
+def cmd_group_files(args) -> int:
+    if not args:
+        print("用法: siliu-tool group-files <群名或编号> [子目录]", file=sys.stderr)
+        return 1
+    ref = args[0].strip()
+    subdir = " ".join(args[1:]).strip()
+    payload = {"group_ref": ref}
+    if subdir:
+        payload["subdir"] = subdir
+    handled, code = _call_gateway("group_files", payload)
+    if handled:
+        return code
+    print("当前未连接到实时平台网关，无法列出协作组文件。", file=sys.stderr)
+    return 1
+
+def cmd_read_group_file(args) -> int:
+    if len(args) < 2:
+        print("用法: siliu-tool read-group-file <群名或编号> <相对路径> [--sheet 表名] [--start 起始行] [--limit 行数]", file=sys.stderr)
+        return 1
+    ref = args[0].strip()
+    rel_p = args[1].strip()
+    sheet = ""
+    start = 0
+    limit = 120
+    i = 2
+    while i < len(args):
+        if args[i] == "--sheet" and i + 1 < len(args):
+            sheet = args[i + 1]
+            i += 2
+        elif args[i] == "--start" and i + 1 < len(args):
+            start = max(0, int(args[i + 1]))
+            i += 2
+        elif args[i] == "--limit" and i + 1 < len(args):
+            limit = max(1, min(300, int(args[i + 1])))
+            i += 2
+        else:
+            i += 1
+    handled, code = _call_gateway(
+        "read_group_file",
+        {"group_ref": ref, "rel_path": rel_p, "sheet": sheet, "start": start, "limit": limit},
+    )
+    if handled:
+        return code
+    print("当前未连接到实时平台网关，无法只读查看协作组文件。", file=sys.stderr)
     return 1
 
 def cmd_ext_inbox(args) -> int:
@@ -1868,6 +1937,10 @@ def main() -> int:
         return cmd_group_messages(args[1:])
     if sub == "search-groups":
         return cmd_search_groups(args[1:])
+    if sub == "group-files":
+        return cmd_group_files(args[1:])
+    if sub == "read-group-file":
+        return cmd_read_group_file(args[1:])
     if sub == "ext-inbox":
         return cmd_ext_inbox(args[1:])
     if sub == "extract-doc":
@@ -1910,7 +1983,7 @@ def main() -> int:
         else:
             print("JSON 格式校验通过。")
         return 0
-    print("支持的子命令: list | spec <名称> | models | assets [关键词] | read-asset <编号> | read-messages <编号范围> | search-history <关键词> | groups-overview [--all] | group-detail <群名或ID> | group-messages <群名或ID> [范围或关键词] | search-groups <关键词> | ext-inbox | extract-doc | calc | calc-col | snapshot-list | search-memory | validate '<json>' | emit '<json>'", file=sys.stderr)
+    print("支持的子命令: list | spec <名称> | models | assets [关键词] | read-asset <编号> | read-messages <编号范围> | search-history <关键词> | groups-overview [--all] | group-detail <群名或ID> | group-messages <群名或ID> [范围或关键词] | search-groups <关键词> | group-files <群名或ID> [子目录] | read-group-file <群名或ID> <相对路径> | ext-inbox | extract-doc | calc | calc-col | snapshot-list | search-memory | validate '<json>' | emit '<json>'", file=sys.stderr)
     return 1
 
 if __name__ == "__main__":
@@ -1961,6 +2034,8 @@ def build_toolkit_index_markdown(
         "- `python3 .siliu/toolkit/bin/siliu-tool group-detail <groupNameOrId>` — live plan steps, PM board, pending cards, members, deliverables, consensus & wiki index (wakes no member).\n"
         "- `python3 .siliu/toolkit/bin/siliu-tool group-messages <groupNameOrId> [rangeOrKw]` — verbatim message slice from active or archived group.\n"
         "- `python3 .siliu/toolkit/bin/siliu-tool search-groups <keyword>` — search across active and archived groups.\n"
+        "- `python3 .siliu/toolkit/bin/siliu-tool group-files <groupNameOrId> [subdir]` — list deliverables and readable files inside a collaboration group (read-only).\n"
+        "- `python3 .siliu/toolkit/bin/siliu-tool read-group-file <groupNameOrId> <relPath> [--start 0] [--limit 120]` — read a deliverable or workspace file in paginated chunks without truncation (read-only).\n"
         "- Cross-group confirmed actions (`send_message` | `pause_all` | `resume`): emit a `butler_dispatch_card` block so the user confirms before execution.\n"
         "- Clear, unambiguous direct relay or inquiry to a specific Group Owner (group-visible audit trail, max 2 turns, auto-queued if owner busy): emit a `butler_message_owner` block (`{\"type\":\"butler_message_owner\",\"targetGroup\":\"群名或ID\",\"intent\":\"relay\"|\"query\"|\"confirm\",\"text\":\"转达或询问内容\"}`).\n"
         if scope_kind == "global_control"
@@ -2559,6 +2634,10 @@ ACTION_REQUIRED_FIELDS: dict[str, list[str]] = {
     "butler_dispatch_card": ["targetGroup"],
     "butler_message_owner": ["targetGroup", "text"],
     "pref_confirm_card": ["items"],
+    "butler_scan_card": [],
+    "butler_api_key_card": [],
+    "butler_wechat_card": [],
+    "butler_settings_jump_card": [],
     "opening_card": ["plan"],
     "dispatch_step": ["targetMember", "brief"],
     "stop_member": ["targetMember"],
@@ -2578,13 +2657,22 @@ ACTION_REQUIRED_FIELDS: dict[str, list[str]] = {
     "create_temp_member": ["swId", "roleTitle", "rolePrompt"],
     "declare_deliverables": ["items"],
     "propose_save_asset": ["title", "steps"],
-    "wechat_send_message": ["text"],
+    "wechat_send_message": [],
     "create_snapshot": ["label"],
     "record_memory": ["scope", "text"],
     "contact_user": ["tier", "title", "body", "actionType"],
 }
 
-_BUTLER_ONLY_ACTIONS = {"butler_group_card", "butler_dispatch_card", "butler_message_owner", "pref_confirm_card"}
+_BUTLER_ONLY_ACTIONS = {
+    "butler_group_card",
+    "butler_dispatch_card",
+    "butler_message_owner",
+    "pref_confirm_card",
+    "butler_scan_card",
+    "butler_api_key_card",
+    "butler_wechat_card",
+    "butler_settings_jump_card",
+}
 _OWNER_ONLY_ACTIONS = {
     "propose_add_member",
     "update_member",
@@ -2657,6 +2745,45 @@ _BUTLER_SPEC_DOCS: dict[str, str] = {
   - `summary_after` (optional): concise updated preference summary
   - `items` (required): non-empty list of `{topic, before, after, reason}`
 """,
+    "butler_scan_card": """# Butler Action: Local AI Scan & Connection Result Card (`butler_scan_card`)
+
+- **Scope**: Global Butler (`global_control`) only.
+- **Fields**:
+  - `type` (required): `"butler_scan_card"`
+  - `title` (optional): short plain Chinese heading
+  - `subtitle` (optional): concise explanation
+  - `autoScan` (optional): boolean; if `true`, triggers a fresh local scan when displayed
+  - `showApiShortcut` (optional): boolean (default `true`); shows a quick switch to the local API key form
+  - `showWechatShortcut` (optional): boolean (default `false`); shows a quick switch to WeChat binding
+""",
+    "butler_api_key_card": """# Butler Action: Encrypted Local API Quick-Add Card (`butler_api_key_card`)
+
+- **Scope**: Global Butler (`global_control`) only. API keys are submitted directly from the browser to the local server and NEVER enter chat text or LLM prompts.
+- **Fields**:
+  - `type` (required): `"butler_api_key_card"`
+  - `title` (optional): short plain Chinese heading
+  - `subtitle` (optional): concise explanation
+  - `preset` (optional): one of `"deepseek_api" | "anthropic" | "volcengine" | "hunyuan" | "xai" | "openrouter" | "lmstudio" | "ollama" | ""`
+""",
+    "butler_wechat_card": """# Butler Action: Inline WeChat QR Bind / Rebind & Test Card (`butler_wechat_card`)
+
+- **Scope**: Global Butler (`global_control`) only.
+- **Fields**:
+  - `type` (required): `"butler_wechat_card"`
+  - `title` (optional): short plain Chinese heading
+  - `subtitle` (optional): concise explanation
+  - `showNotificationsJump` (optional): boolean (default `true`); includes a jump button to Notifications & Remote Channels
+""",
+    "butler_settings_jump_card": """# Butler Action: Jump & Highlight Settings Target (`butler_settings_jump_card`)
+
+- **Scope**: Global Butler (`global_control`) only.
+- **Fields**:
+  - `type` (required): `"butler_settings_jump_card"`
+  - `title` (optional): short plain Chinese heading
+  - `subtitle` (optional): concise explanation
+  - `targets` (optional): list of `{label, section ("models"|"agents"|"skills"|"tools"|"memory"|"notifications"|"system"), subtab?, highlightSelector?}`
+  - Shorthand when jumping to one section: `section`, `subtab`, `label`, `highlightSelector`
+""",
 }
 
 
@@ -2694,6 +2821,9 @@ def validate_action_payload(
         recs = obj.get("recommendedMembers")
         if not isinstance(recs, list) or not any(isinstance(x, dict) for x in recs):
             return False, "butler_group_card 的 recommendedMembers 必须是非空成员配置列表"
+    elif t == "wechat_send_message":
+        if not str(obj.get("text") or "").strip() and not str(obj.get("filePath") or obj.get("file_path") or "").strip():
+            return False, "wechat_send_message 至少需要填写 text（文字正文）或 filePath（待发送文件路径）其中之一"
     elif t == "update_plan" and obj.get("status") == "done" and not obj.get("evidenceMsgNo"):
         return False, "update_plan 标记为 done 时必须提供真实交付所在的消息编号 evidenceMsgNo"
     elif t == "schedule_followup":

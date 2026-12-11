@@ -941,7 +941,6 @@ class SiLiuV5DB:
 
     def _seed_defaults(self) -> None:
         default_settings = {
-            "ui_lang": "en",
             "welcome_done": False,
             "butler_sw_id": "",
             "butler_model": "",
@@ -1355,6 +1354,26 @@ class SiLiuV5DB:
             )
             self._conn.commit()
 
+    def get_dismissed_softwares(self) -> list[str]:
+        raw = self.get_settings().get("dismissed_builtin_softwares")
+        if not isinstance(raw, list):
+            return []
+        return list(dict.fromkeys(str(x).strip() for x in raw if str(x).strip()))
+
+    def dismiss_software(self, sw_id: str) -> list[str]:
+        sid = str(sw_id or "").strip()
+        cur = self.get_dismissed_softwares()
+        if sid and sid not in cur:
+            cur.append(sid)
+            self.set_setting("dismissed_builtin_softwares", cur)
+        return cur
+
+    def restore_dismissed_software(self, sw_id: str) -> list[str]:
+        sid = str(sw_id or "").strip()
+        cur = [x for x in self.get_dismissed_softwares() if x != sid]
+        self.set_setting("dismissed_builtin_softwares", cur)
+        return cur
+
     # -------------------- Softwares --------------------
     def upsert_software(self, sw: dict[str, Any]) -> list[str]:
         """Insert or update software metadata while auto-enabling brand-new upstream models (`S12-v0.2` Ch 4)."""
@@ -1403,6 +1422,33 @@ class SiLiuV5DB:
                         if k == "api_key" and not v and prev_extra.get("api_key"):
                             continue
                         merged_extra[k] = v
+
+                prev_status = str(existing["status"] or "").strip()
+                next_status = str(sw.get("status", prev_status) or "").strip()
+                explicit_alert = (
+                    sw["extra"].get("disconnected_alert")
+                    if isinstance(sw.get("extra"), dict) and "disconnected_alert" in sw["extra"]
+                    else None
+                )
+                if next_status == "connected":
+                    merged_extra["ever_connected"] = True
+                    merged_extra["disconnected_alert"] = False
+                    merged_extra["disconnected_reason"] = ""
+                    merged_extra["disconnected_at"] = 0
+                elif prev_status == "connected" and next_status != "connected":
+                    merged_extra["ever_connected"] = True
+                    if explicit_alert is None:
+                        merged_extra["disconnected_alert"] = True
+                    if not merged_extra.get("disconnected_reason"):
+                        merged_extra["disconnected_reason"] = str(
+                            sw.get("status_detail") or "连接已断开，请重新登录或检查配置"
+                        )[:160]
+                    merged_extra["disconnected_at"] = round(now_ts, 2)
+                else:
+                    if prev_extra.get("ever_connected"):
+                        merged_extra["ever_connected"] = True
+                    if explicit_alert is None and "disconnected_alert" in prev_extra:
+                        merged_extra["disconnected_alert"] = bool(prev_extra.get("disconnected_alert"))
 
                 merged_extra["known_models"] = list(dict.fromkeys([*prev_known, *models]))
                 merged_extra["disabled_models"] = [m for m in merged_extra["known_models"] if m in disabled_set]
@@ -1462,6 +1508,11 @@ class SiLiuV5DB:
                 )
                 default_model = sw.get("default_model") or (enabled[0] if enabled else (models[0] if models else ""))
                 init_extra = dict(sw.get("extra") or {})
+                if str(sw.get("status") or "").strip() == "connected":
+                    init_extra["ever_connected"] = True
+                    init_extra["disconnected_alert"] = False
+                    init_extra["disconnected_reason"] = ""
+                    init_extra["disconnected_at"] = 0
                 init_extra["known_models"] = list(models)
                 init_extra["disabled_models"] = [m for m in models if m not in enabled]
                 init_extra.setdefault("newly_discovered_models", [])
@@ -1528,6 +1579,9 @@ class SiLiuV5DB:
                 new_key = str(patch.get("api_key") or "").strip()
                 if new_key or patch.get("clear_api_key"):
                     cur_extra["api_key"] = new_key
+            if patch.get("dismiss_disconnect_alert"):
+                cur_extra["disconnected_alert"] = False
+                cur_extra["disconnected_reason"] = ""
             prev_known = cur_extra.get("known_models") or []
             cur_extra["known_models"] = list(dict.fromkeys([*prev_known, *models]))
             if "enabled_models" in patch or "models" in patch:

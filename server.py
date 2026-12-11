@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import webbrowser
 from typing import Any
 
 from siliu.asset_registry import (
@@ -24,7 +25,15 @@ from siliu.asset_registry import (
     build_model_intelligence_report,
     clean_and_scan_external_asset,
 )
-from siliu.integrations import COMPATIBLE_API_PRESETS, WEB_TOOL_PRESETS, SoftwareRegistry, probe_openai_compatible_models
+from siliu.data_lock import DataDirLock, DataDirLockError
+from siliu.workflow_skills import list_workflow_skills, set_workflow_skill_state
+from siliu.integrations import (
+    BUILTIN_SOFTWARE_LABELS,
+    COMPATIBLE_API_PRESETS,
+    WEB_TOOL_PRESETS,
+    SoftwareRegistry,
+    probe_openai_compatible_models,
+)
 from siliu.db import DEFAULT_BUTLER_WELCOME_TEXT, DEFAULT_BUTLER_WELCOME_TEXT_EN, SiLiuV5DB, now_hm, now_iso
 from siliu.external_tools import ExternalToolsManager
 from siliu.followup_engine import validate_followup_spec
@@ -178,16 +187,25 @@ class V5AppServer:
             desktop_online_fn=lambda: len(self._ws_clients) > 0,
         )
         if auto_scan_on_boot and not self.db.list_softwares():
-            self.registry.scan_local_softwares()
+            self.registry.scan_local_softwares(mode="bootstrap")
 
     def set_local_gateway_endpoint(self, url: str) -> None:
         self.tool_gateway.set_gateway_url(url)
 
     def _build_tools_catalog(self) -> dict[str, Any]:
         settings = self.db.get_settings()
+        wx_list = self.external_tools.list_connectors_for_catalog()
+        wx_status = wx_list[0] if wx_list else self.external_tools.get_wechat_status()
+        wf_items = list_workflow_skills(
+            self.db,
+            softwares=self.db.list_softwares(),
+            wechat_status=wx_status,
+            groups=self.db.list_groups(),
+        )
         return build_tools_catalog_payload(
             disabled_ui_tools=list(settings.get("disabled_ui_tools") or []),
-            external_connectors=self.external_tools.list_connectors_for_catalog(),
+            external_connectors=wx_list,
+            workflow_skills=wf_items,
         )
 
     def start_background_model_discovery(self, interval_sec: float = 21600.0) -> None:
@@ -200,9 +218,29 @@ class V5AppServer:
             while True:
                 try:
                     loop = asyncio.get_running_loop()
-                    await loop.run_in_executor(None, self.registry.scan_local_softwares)
+                    # Background discovery ONLY refreshes softwares already connected in UniTable
+                    # so unconnected local CLIs (e.g. Gemini CLI) are never spawned repeatedly.
+                    await loop.run_in_executor(None, lambda: self.registry.scan_local_softwares(mode="periodic"))
                     new_map = dict(self.registry.last_new_models or {})
-                    self.broadcast_ws({"type": "software_updated", "softwares": self._softwares_with_members()})
+                    disconn_list = list(self.registry.last_disconnected_softwares or [])
+                    sw_payload = self._softwares_with_members()
+                    self.broadcast_ws(
+                        {
+                            "type": "software_updated",
+                            "softwares": sw_payload,
+                            "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
+                        }
+                    )
+                    if disconn_list:
+                        names = "、".join(str(x.get("name") or x.get("id")) for x in disconn_list[:3])
+                        self.broadcast_ws(
+                            {
+                                "type": "software_disconnected",
+                                "disconnected": disconn_list,
+                                "softwares": sw_payload,
+                                "summary": f"{names} 已掉线，请前往软件管理检查并重新连接",
+                            }
+                        )
                     if new_map:
                         parts = [f"{sw_n} ({', '.join(ms[:3])}{'…' if len(ms) > 3 else ''})" for sw_n, ms in new_map.items()]
                         self.broadcast_ws(
@@ -659,6 +697,7 @@ class V5AppServer:
                 "debug_mode": self._debug_mode,
                 "settings": safe_set,
                 "softwares": self._softwares_with_members(),
+                "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
                 "groups": groups,
                 "folder_conflicts": self.orch.detect_folder_conflicts(),
                 "butler_messages": butler_msgs,
@@ -796,6 +835,43 @@ class V5AppServer:
             cat = self._build_tools_catalog()
             self.broadcast_ws({"type": "tools_catalog_updated", "tools_catalog": cat})
             return 200, {"ok": True, "tools_catalog": cat}
+
+        if method == "POST" and path == "/api/tools/workflow-toggle":
+            wf_id = str(body.get("workflow_id") or "").strip()
+            enabled = bool(body.get("enabled", True))
+            if not wf_id:
+                return 400, {"ok": False, "error": "缺少流程编号 workflow_id"}
+            try:
+                set_workflow_skill_state(self.db, wf_id, enabled=enabled)
+            except ValueError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+            cat = self._build_tools_catalog()
+            self.broadcast_ws({"type": "tools_catalog_updated", "tools_catalog": cat})
+            return 200, {"ok": True, "tools_catalog": cat}
+
+        if method == "POST" and path == "/api/tools/workflow-state":
+            wf_id = str(body.get("workflow_id") or "").strip()
+            status = str(body.get("status") or "").strip()
+            if not wf_id or not status:
+                return 400, {"ok": False, "error": "缺少 workflow_id 或 status"}
+            try:
+                set_workflow_skill_state(self.db, wf_id, status=status)
+            except ValueError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+            cat = self._build_tools_catalog()
+            self.broadcast_ws({"type": "tools_catalog_updated", "tools_catalog": cat})
+            return 200, {"ok": True, "tools_catalog": cat}
+
+        if len(segs) == 4 and segs[1] == "workflows" and segs[3] == "run" and method == "POST":
+            wf_id = segs[2]
+            auto_triggered = bool(body.get("auto_triggered", False))
+            try:
+                res_wf = self.orch.launch_workflow_skill(wf_id, auto_triggered=auto_triggered)
+            except ValueError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+            cat = self._build_tools_catalog()
+            self.broadcast_ws({"type": "tools_catalog_updated", "tools_catalog": cat})
+            return 200, {**res_wf, "tools_catalog": cat}
 
         if method == "GET" and path == "/api/external-tools/wechat/status":
             return 200, {"ok": True, "wechat": self.external_tools.get_wechat_status()}
@@ -1146,11 +1222,17 @@ class V5AppServer:
         # Softwares
         if method == "POST" and path == "/api/softwares/scan":
             loop = asyncio.get_running_loop()
-            await loop.run_in_executor(None, self.registry.scan_local_softwares)
+            target_id = str(body.get("sw_id") or "").strip()
+            if target_id:
+                await loop.run_in_executor(None, self.registry.scan_single_software, target_id)
+            else:
+                await loop.run_in_executor(None, lambda: self.registry.scan_local_softwares(mode="manual"))
             return 200, {
                 "ok": True,
                 "softwares": self._softwares_with_members(),
+                "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
                 "new_models": dict(self.registry.last_new_models or {}),
+                "disconnected": list(self.registry.last_disconnected_softwares or []),
                 "settings": self._safe_settings(),
             }
 
@@ -1168,7 +1250,11 @@ class V5AppServer:
             return 200, {"ok": True, "models": probed}
 
         if method == "GET" and path == "/api/softwares":
-            return 200, {"ok": True, "softwares": self._softwares_with_members()}
+            return 200, {
+                "ok": True,
+                "softwares": self._softwares_with_members(),
+                "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
+            }
 
         if method == "POST" and path == "/api/softwares/manual":
             sw_id = body.get("id") or f"custom-{int(time.time())}"
@@ -1231,8 +1317,12 @@ class V5AppServer:
             )
             if kind in ("web_browser", "desktop_cdp"):
                 loop = asyncio.get_running_loop()
-                await loop.run_in_executor(None, self.registry.scan_local_softwares)
-            return 200, {"ok": True, "softwares": self._softwares_with_members()}
+                await loop.run_in_executor(None, self.registry.scan_single_software, sw_id)
+            return 200, {
+                "ok": True,
+                "softwares": self._softwares_with_members(),
+                "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
+            }
 
         if len(segs) == 3 and segs[1] == "softwares":
             sw_id = segs[2]
@@ -1242,8 +1332,12 @@ class V5AppServer:
                 self.db.update_software_config(sw_id, body)
                 if any(k in body for k in ("preferred_mode", "browser_host", "cdp_port", "target_url", "api_format", "base_url")):
                     loop = asyncio.get_running_loop()
-                    await loop.run_in_executor(None, self.registry.scan_local_softwares)
-                return 200, {"ok": True, "softwares": self._softwares_with_members()}
+                    await loop.run_in_executor(None, self.registry.scan_single_software, sw_id)
+                return 200, {
+                    "ok": True,
+                    "softwares": self._softwares_with_members(),
+                    "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
+                }
             if method == "DELETE":
                 m_action = query.get("member_action", "pause")
                 affected = self.db.list_members(sw_id=sw_id)
@@ -1253,7 +1347,10 @@ class V5AppServer:
                     else:
                         self.db.update_member(m["id"], {"state": "paused", "action_text": "已暂停"})
                         self.orch.recompute_group_status(m["group_id"])
+                self.registry.close_runners_for_software(sw_id)
                 self.db.delete_software(sw_id)
+                if sw_id in BUILTIN_SOFTWARE_LABELS:
+                    self.db.dismiss_software(sw_id)
                 cur_set = self.db.get_settings()
                 if cur_set.get("butler_sw_id") == sw_id:
                     rem_conn = [s for s in self.db.list_softwares() if s["status"] == "connected"]
@@ -1262,12 +1359,60 @@ class V5AppServer:
                         self.db.set_setting("butler_model", rem_conn[0]["default_model"])
                     else:
                         self.db.set_setting("butler_sw_id", "")
-                return 200, {"ok": True, "softwares": self._softwares_with_members(), "settings": self._safe_settings()}
+                return 200, {
+                    "ok": True,
+                    "softwares": self._softwares_with_members(),
+                    "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
+                    "settings": self._safe_settings(),
+                }
+
+        if len(segs) == 4 and segs[1] == "softwares" and segs[3] == "check" and method == "POST":
+            sw_id = segs[2]
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, self.registry.scan_single_software, sw_id)
+            all_sw = self._softwares_with_members()
+            checked = next((s for s in all_sw if s["id"] == sw_id), None)
+            return 200, {
+                "ok": True,
+                "software": checked,
+                "softwares": all_sw,
+                "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
+                "disconnected": list(self.registry.last_disconnected_softwares or []),
+                "settings": self._safe_settings(),
+            }
+
+        if len(segs) == 4 and segs[1] == "softwares" and segs[3] == "restore" and method == "POST":
+            sw_id = segs[2]
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, self.registry.scan_single_software, sw_id)
+            all_sw = self._softwares_with_members()
+            restored = next((s for s in all_sw if s["id"] == sw_id), None)
+            return 200, {
+                "ok": True,
+                "software": restored,
+                "softwares": all_sw,
+                "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
+                "settings": self._safe_settings(),
+            }
+
+        if len(segs) == 4 and segs[1] == "softwares" and segs[3] == "dismiss-alert" and method == "POST":
+            sw_id = segs[2]
+            if sw_id == "all":
+                for s in self.db.list_softwares():
+                    if (s.get("extra") or {}).get("disconnected_alert"):
+                        self.db.update_software_config(s["id"], {"dismiss_disconnect_alert": True})
+            else:
+                self.db.update_software_config(sw_id, {"dismiss_disconnect_alert": True})
+            return 200, {
+                "ok": True,
+                "softwares": self._softwares_with_members(),
+                "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
+            }
 
         if len(segs) == 4 and segs[1] == "softwares" and segs[3] == "login" and method == "POST":
             sw_id = segs[2]
             sw = self.db.get_software(sw_id)
-            hint = "请在对应软件客户端或终端完成登录后点击「重新扫描本机」。"
+            hint = "请在对应软件客户端或终端完成登录后点击「测试并连接」。"
             if sw and sw.get("kind") in ("desktop_cdp", "web_browser", "pty_cli"):
                 loop = asyncio.get_running_loop()
                 launch_res = await loop.run_in_executor(None, self.registry.launch_or_connect_software, sw, "")
@@ -1276,31 +1421,37 @@ class V5AppServer:
                     "ok": bool(launch_res.get("ok", True)),
                     "hint": hint,
                     "softwares": self._softwares_with_members(),
+                    "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
                 }
             if sw_id == "deepseek":
                 if _open_macos_app_if_available("DeepSeek Harness"):
-                    hint = "已为你打开 DeepSeek Harness 桌面客户端，登录账号后点「重新扫描本机」即可自动连上。"
+                    hint = "已为你打开 DeepSeek Harness 桌面客户端，登录账号后点「测试并连接」即可连上。"
                 else:
-                    hint = "请手动打开 DeepSeek Harness 桌面客户端完成登录，或通过 API 方式接入后点「重新扫描本机」。"
+                    hint = "请手动打开 DeepSeek Harness 桌面客户端完成登录，然后点「测试并连接」。"
             elif sw_id == "codex":
                 if _open_macos_app_if_available("ChatGPT"):
-                    hint = "已为你打开 ChatGPT 客户端，登录完成后点「重新扫描本机」。"
+                    hint = "已为你打开 ChatGPT 客户端，登录完成后点「测试并连接」。"
                 else:
-                    hint = "请在终端运行 `codex login` 或打开 ChatGPT 客户端完成登录后点「重新扫描本机」。"
+                    hint = "请在终端运行 `codex login` 或打开 ChatGPT 客户端完成登录后点「测试并连接」。"
             elif sw_id == "workbuddy":
                 if _open_macos_app_if_available("WorkBuddy"):
-                    hint = "已尝试打开 WorkBuddy 桌面端；也可在终端配置 codebuddy 后点「重新扫描本机」。"
+                    hint = "已尝试打开 WorkBuddy 桌面端；也可在终端配置 codebuddy 后点「测试并连接」。"
                 else:
-                    hint = "请手动打开 WorkBuddy 桌面端或在终端配置 codebuddy 后点「重新扫描本机」。"
+                    hint = "请手动打开 WorkBuddy 桌面端或在终端配置 codebuddy 后点「测试并连接」。"
             elif sw_id == "gemini-cli" and sw and sw.get("binary_path"):
-                hint = f"请在终端运行 `{sw['binary_path']}` 完成首次谷歌账号登录，完成后点「重新扫描本机」。"
+                hint = "Gemini CLI 个人账号通道已停服，请在下方填入开发者 API 密钥后点「保存密钥并连接」（或直接使用 Antigravity）。"
             elif sw_id == "claude-code" and sw and sw.get("binary_path"):
-                hint = f"请在终端运行 `{sw['binary_path']} auth login` 完成登录，或在下方直接填入密钥后保存。"
+                hint = f"请在终端运行 `{sw['binary_path']} auth login` 完成登录，或在下方直接填入密钥后点「保存密钥并连接」。"
             elif sw_id == "hermes" and sw and sw.get("binary_path"):
-                hint = f"请在终端运行 `{sw['binary_path']} setup` 配置模型服务商后点「重新扫描本机」。"
+                hint = f"请在终端运行 `{sw['binary_path']} setup` 配置模型服务商后点「测试并连接」。"
             elif sw_id == "grok" and sw and sw.get("binary_path"):
-                hint = f"请在终端运行 `{sw['binary_path']} login` 或在设置中填入 xAI 密钥后点「重新扫描本机」。"
-            return 200, {"ok": True, "hint": hint, "softwares": self._softwares_with_members()}
+                hint = f"请在终端运行 `{sw['binary_path']} login` 或在设置中填入 xAI 密钥后点「保存密钥并连接」。"
+            return 200, {
+                "ok": True,
+                "hint": hint,
+                "softwares": self._softwares_with_members(),
+                "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
+            }
 
         # Global Butler
         if method == "POST" and path == "/api/butler/attachments":
@@ -2802,44 +2953,66 @@ async def run_server(
     auto_scan: bool = True,
     auth_token: str = "",
     debug_mode: bool = False,
+    open_browser: bool = False,
 ) -> None:
     if host not in LOOPBACK_HOSTS and not (auth_token or "").strip():
         raise ValueError("安全限制：监听非本机回环地址时必须通过 --auth-token 或环境变量 UNITABLE_AUTH_TOKEN / SILIU_AUTH_TOKEN 设置访问令牌。")
-    app = V5AppServer(
-        data_dir=data_dir,
-        auto_scan_on_boot=auto_scan,
-        auth_token=auth_token,
-        debug_mode=debug_mode,
-        listen_host=host,
-    )
-    app.orch.start_background_monitor()
-    app.external_tools.start_background_polling()
-    if auto_scan:
-        app.start_background_model_discovery()
-    srv = await asyncio.start_server(app.handle_connection, host, port)
-    bound_port = srv.sockets[0].getsockname()[1] if srv.sockets else port
-    gw_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
-    app.set_local_gateway_endpoint(f"http://{gw_host}:{bound_port}")
-    debug_tag = " [DEBUG MODE]" if debug_mode else ""
-    print(f"[UniTable]{debug_tag} Listening on http://{host}:{bound_port}  (data: {data_dir})", flush=True)
+    dir_lock = DataDirLock(data_dir, host=host, port=port)
+    dir_lock.acquire()
+    app: V5AppServer | None = None
     try:
+        app = V5AppServer(
+            data_dir=data_dir,
+            auto_scan_on_boot=auto_scan,
+            auth_token=auth_token,
+            debug_mode=debug_mode,
+            listen_host=host,
+        )
+        app.orch.start_background_monitor()
+        app.external_tools.start_background_polling()
+        if auto_scan:
+            app.start_background_model_discovery()
+        srv = await asyncio.start_server(app.handle_connection, host, port)
+        bound_port = srv.sockets[0].getsockname()[1] if srv.sockets else port
+        dir_lock.update_port(bound_port)
+        gw_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+        endpoint_url = f"http://{gw_host}:{bound_port}"
+        app.set_local_gateway_endpoint(endpoint_url)
+        debug_tag = " [DEBUG MODE]" if debug_mode else ""
+        print(f"[UniTable]{debug_tag} Listening on http://{host}:{bound_port}  (data: {data_dir})", flush=True)
+        if open_browser:
+            try:
+                webbrowser.open(endpoint_url)
+            except Exception:
+                pass
         async with srv:
             await srv.serve_forever()
     finally:
-        await app.shutdown()
-        app.db.close()
+        if app is not None:
+            await app.shutdown()
+            app.db.close()
+        dir_lock.release()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="UniTable — Local Multi-AI Collaboration Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8768)
-    parser.add_argument("--data-dir", default=str(ROOT_DIR / ".siliu_data"))
+    parser.add_argument(
+        "--data-dir",
+        default=os.environ.get("UNITABLE_DATA_DIR", str(ROOT_DIR / ".siliu_data")),
+    )
     parser.add_argument(
         "--auth-token",
         default=os.environ.get("UNITABLE_AUTH_TOKEN", os.environ.get("SILIU_AUTH_TOKEN", "")),
     )
     parser.add_argument("--skip-boot-scan", action="store_true")
+    parser.add_argument(
+        "--open",
+        dest="open_browser",
+        action="store_true",
+        help="启动完成后自动在默认浏览器中打开 UniTable 页面",
+    )
     parser.add_argument(
         "--debug",
         action="store_true",
@@ -2847,16 +3020,21 @@ def main() -> None:
         help="开启调试模式（在设置中心展示特殊场景演示与核对工具）",
     )
     args = parser.parse_args()
-    asyncio.run(
-        run_server(
-            args.host,
-            args.port,
-            pathlib.Path(args.data_dir),
-            auto_scan=not args.skip_boot_scan,
-            auth_token=args.auth_token,
-            debug_mode=args.debug,
+    try:
+        asyncio.run(
+            run_server(
+                args.host,
+                args.port,
+                pathlib.Path(args.data_dir),
+                auto_scan=not args.skip_boot_scan,
+                auth_token=args.auth_token,
+                debug_mode=args.debug,
+                open_browser=args.open_browser,
+            )
         )
-    )
+    except DataDirLockError as exc:
+        print(f"[UniTable] 启动已阻止：{exc}", file=sys.stderr, flush=True)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

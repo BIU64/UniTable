@@ -43,7 +43,7 @@ Single-step AI coding and writing tools are already strong, yet complex work—c
 ### 5. Safe Parallel Edits, Global Butler & Multi-Channel Notifications
 - **Three-Tier Permissions**: Assign each member `read`, `write`, or `exec` permissions with workspace boundary checks, dangerous-command approval prompts, pre-write snapshots, and diff/rollback.
 - **Isolated Working Copies**: Multiple writers can modify the same project in parallel isolated copies, then compare diffs and merge changes from the right-hand panel.
-- **Global Butler & Notifications**: Track status across groups, forward clear cross-group instructions with audit trails, and receive desktop notifications or optional WeChat (OpenClaw official channel) alerts with short-code reply routing.
+- **Global Butler & Notifications**: Track status across groups, inspect group deliverables/files read-only, forward clear cross-group instructions with audit trails, and receive desktop notifications or optional WeChat (OpenClaw official channel) text/file/image delivery with short-code reply routing.
 
 ### 6. Vendor-Neutral Three-Layer Memory
 - Separates memory into a **Global User Profile** (five structured sections, confirmed before saving), **Project Folder Wiki**, and **Group Consensus**, with optional scheduled idle cleanup.
@@ -74,11 +74,35 @@ Single-step AI coding and writing tools are already strong, yet complex work—c
 git clone https://github.com/BIU64/UniTable.git
 cd UniTable
 
-# Default start on http://127.0.0.1:8768
-python3 server.py
+# One-step launch (stores user data in ~/UniTableData and opens your browser automatically)
+# macOS: double-click start.command or run:
+./start.command
+
+# Linux / macOS shell:
+./start.sh
+
+# Windows: double-click start.bat or run:
+start.bat
 ```
 
-On Windows, use `py -3 server.py` (or `python server.py`).
+Or run the Python server directly:
+
+```bash
+# Default start on http://127.0.0.1:8768
+python3 server.py --open
+```
+
+On Windows, use `py -3 server.py --open` (or `python server.py --open`).
+
+> **Single-instance data lock**: UniTable creates an exclusive `.server.lock` inside the active `--data-dir` so two server processes cannot accidentally write to the same SQLite database or poll the same WeChat channel at the same time.
+
+### First Launch (3 Steps)
+
+1. **Open the workbench**: Run `./start.command` (macOS), `./start.sh` (Linux), `start.bat` (Windows), or `python3 server.py --open`. Your browser opens `http://127.0.0.1:8768` automatically and stores local data under `~/UniTableData` (no external packages or database setup needed).
+2. **Verify or connect at least one AI**: Open **Settings → Connected Software** in the bottom-left corner. Installed local AI CLIs and `Ollama` / `LM Studio` are detected automatically; otherwise click **Add Endpoint** to add an OpenAI- or Anthropic-compatible API key.
+3. **Start collaborating**: Ask **Global Butler** on the home screen to break down a goal and recommend a team, or click **New Group** to choose a project folder and members directly. *(Optional)* To chat or receive report files via WeChat, scan the QR code under **Settings → Tools → External Software Tools**, then send any first message to the bot in WeChat to activate delivery.
+
+For full setup tips and troubleshooting, see [Quick Start Guide](./docs/QUICKSTART.md).
 
 You can also install the CLI entry point locally:
 
@@ -93,7 +117,8 @@ unitable
 | :--- | :--- | :--- |
 | `--host` | `127.0.0.1` | Bind address (always pair non-loopback hosts with `--auth-token`) |
 | `--port` | `8768` | HTTP & WebSocket listening port |
-| `--data-dir` | `./.siliu_data` | Local SQLite database, backups, memory, and secrets directory |
+| `--data-dir` (`UNITABLE_DATA_DIR`) | `./.siliu_data` (`~/UniTableData` via `start.*`) | Local SQLite database, backups, memory, and secrets directory |
+| `--open` | `false` | Automatically open the workbench in your default browser once listening |
 | `--auth-token` (`UNITABLE_AUTH_TOKEN` / `SILIU_AUTH_TOKEN`) | *(empty)* | Enable token login for `/api/*` and `/ws` |
 | `--skip-boot-scan` | `false` | Skip automatic local AI software discovery on startup |
 | `--debug` (`SILIU_DEBUG=1`) | `false` | Enable debug/demo tools in Settings |

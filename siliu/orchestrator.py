@@ -61,6 +61,12 @@ from .platform_tools_p2 import (
     create_workspace_checkpoint,
     record_memory_note,
 )
+from .workflow_skills import (
+    build_butler_workflow_skills_prompt_block,
+    build_instant_workflow_card,
+    get_matched_enabled_workflow,
+    set_workflow_skill_state,
+)
 from .policy import (
     MANAGED_RUNNER_KINDS,
     NATIVE_RUNNER_KINDS,
@@ -1041,9 +1047,18 @@ class V5Orchestrator:
                 settings = self.db.get_settings()
                 prefs = self.db.get_current_preferences()
                 history = [m for m in self.db.list_butler_messages() if m["id"] != bid]
-                ext_sid = settings.get(f"butler_sid_{sw['id']}", "")
-                prev_b_hash = settings.get(f"butler_hash_{sw['id']}", "")
-                butler_cwd = str(self.db.workspaces_dir / "_butler")
+                ext_sid = str(settings.get(f"butler_sid_{sw['id']}", "") or "")
+                prev_b_hash = str(settings.get(f"butler_hash_{sw['id']}", "") or "")
+                butler_dir = (self.db.workspaces_dir / "_butler").expanduser().resolve()
+                butler_dir.mkdir(parents=True, exist_ok=True)
+                butler_cwd = str(butler_dir)
+                prev_b_cwd = str(settings.get(f"butler_cwd_{sw['id']}", "") or "")
+                if ext_sid and (not prev_b_cwd or prev_b_cwd != butler_cwd):
+                    ext_sid = ""
+                    prev_b_hash = ""
+                    self.db.set_setting(f"butler_sid_{sw['id']}", "")
+                    self.db.set_setting(f"butler_hash_{sw['id']}", "")
+                    self.db.set_setting(f"butler_cwd_{sw['id']}", butler_cwd)
                 butler_ma = self.resolve_member_model_adaptation(
                     sw=sw,
                     model_id=use_model,
@@ -1060,6 +1075,16 @@ class V5Orchestrator:
                     active_groups_brief, _ = build_active_groups_index_for_butler(self.db)
                 except Exception:
                     active_groups_brief = ""
+                try:
+                    wx_st_now = self.external_tools.get_wechat_status() if self.external_tools else None
+                    workflow_skills_block = build_butler_workflow_skills_prompt_block(
+                        self.db,
+                        user_text=user_text,
+                        softwares=softwares,
+                        wechat_status=wx_st_now,
+                    )
+                except Exception:
+                    workflow_skills_block = ""
                 prompt, new_b_hash = build_butler_prompt(
                     user_text=user_text,
                     recent_history=history,
@@ -1071,6 +1096,7 @@ class V5Orchestrator:
                     model_adaptation=butler_ma,
                     model_profiles_brief=butler_mp_brief,
                     active_groups_brief=active_groups_brief,
+                    workflow_skills_block=workflow_skills_block,
                 )
                 att_sum, butler_imgs = self._prepare_attachments_for_turn(str(self.db.data_dir), file_list)
                 if att_sum:
@@ -1088,6 +1114,7 @@ class V5Orchestrator:
                         model_adaptation=butler_ma,
                         model_profiles_brief=butler_mp_brief,
                         active_groups_brief=active_groups_brief,
+                        workflow_skills_block=workflow_skills_block,
                     )
                     if att_sum:
                         fresh_p = f"{fresh_p}\n\n### 用户随消息附带的图片或文件\n{att_sum}"
@@ -1127,6 +1154,7 @@ class V5Orchestrator:
                             model_adaptation=butler_ma,
                             model_profiles_brief=butler_mp_brief,
                             active_groups_brief=active_groups_brief,
+                            workflow_skills_block=workflow_skills_block,
                         )
                         butler_api_system = (
                             raw_sys.split("[User Message]", 1)[0].strip()
@@ -1134,7 +1162,7 @@ class V5Orchestrator:
                             + "You are running over a direct inference API without local shell or file access. "
                             + "Ignore references to reading `.siliu/toolkit/` files or running `python3 .siliu/toolkit/bin/siliu-tool` in a terminal; "
                             + "instead call the attached unified platform tools directly:\n"
-                            + "- Live data: `groups_overview`, `group_detail`, `group_messages`, `search_groups`, `search_memory`, `ext_inbox`.\n"
+                            + "- Live data: `groups_overview`, `group_detail`, `group_messages`, `search_groups`, `group_files`, `read_group_file`, `search_memory`, `ext_inbox`.\n"
                             + "- Unified toolkit: `toolkit_list` (browse enabled frontend UI widgets & platform tools), "
                             + "`toolkit_spec` (read exact camelCase fields for any widget/action such as `choice_card`, `form_card`, `matrix_card`, `butler_group_card`, `butler_dispatch_card`, `contact_user`), "
                             + "`toolkit_assets` / `toolkit_read_asset` (browse/read Skills), and "
@@ -1222,6 +1250,7 @@ class V5Orchestrator:
                     if res.get("ext_session_id"):
                         self.db.set_setting(f"butler_sid_{sw['id']}", res["ext_session_id"])
                         self.db.set_setting(f"butler_hash_{sw['id']}", new_b_hash)
+                        self.db.set_setting(f"butler_cwd_{sw['id']}", butler_cwd)
                     self.db.add_software_usage(
                         sw["id"],
                         int(res.get("tokens", 40)),
@@ -1324,6 +1353,8 @@ class V5Orchestrator:
                         target=str(act.get("target") or "owner"),
                         text=str(act.get("text") or ""),
                         reason=str(act.get("reason") or ""),
+                        file_path=str(act.get("filePath") or act.get("file_path") or ""),
+                        source_group=str(act.get("sourceGroup") or act.get("source_group") or act.get("groupId") or ""),
                     )
                     if wx_res.get("mode") == "needs_confirm":
                         card_obj = wx_res.get("card")
@@ -1345,6 +1376,66 @@ class V5Orchestrator:
                         clean_text = (clean_text + f"\n\n（已投递一条个人偏好笔记至{rec_res.get('destination','待整理队列')}）").strip()
                     except Exception as exc:
                         clean_text = (clean_text + f"\n\n（记忆笔记投递未完成：{exc}）").strip()
+                elif atype == "butler_scan_card":
+                    card_obj = {
+                        "card_kind": "butler_scan_card",
+                        "status": "active",
+                        "title": str(act.get("title") or "本机 AI 软件扫描与连接状态"),
+                        "subtitle": str(act.get("subtitle") or "可直接重新扫描本机软件、登录已有客户端，或快捷添加云端 API 接口。"),
+                        "auto_scan": bool(act.get("autoScan") or act.get("auto_scan")),
+                        "show_api_shortcut": bool(act.get("showApiShortcut", act.get("show_api_shortcut", True))),
+                        "show_wechat_shortcut": bool(act.get("showWechatShortcut", act.get("show_wechat_shortcut", False))),
+                        "workflow_id": str(act.get("workflowId") or act.get("workflow_id") or ""),
+                    }
+                elif atype == "butler_api_key_card":
+                    card_obj = {
+                        "card_kind": "butler_api_key_card",
+                        "status": "active",
+                        "title": str(act.get("title") or "安全接入兼容 API 接口"),
+                        "subtitle": str(act.get("subtitle") or "密钥由页面直连本机加密保存，绝不会写入聊天记录或传给任何 AI 模型。"),
+                        "preset": str(act.get("preset") or ""),
+                        "workflow_id": str(act.get("workflowId") or act.get("workflow_id") or ""),
+                    }
+                elif atype == "butler_wechat_card":
+                    card_obj = {
+                        "card_kind": "butler_wechat_card",
+                        "status": "active",
+                        "title": str(act.get("title") or "微信（OpenClaw 官方通道）绑定与管理"),
+                        "subtitle": str(act.get("subtitle") or "二维码在本地浏览器生成；支持首次绑定、重新扫码换绑、断开重连与测试发送。"),
+                        "show_notifications_jump": bool(act.get("showNotificationsJump", act.get("show_notifications_jump", True))),
+                        "workflow_id": str(act.get("workflowId") or act.get("workflow_id") or ""),
+                    }
+                elif atype == "butler_settings_jump_card":
+                    raw_targets = act.get("targets") if isinstance(act.get("targets"), list) else []
+                    norm_targets = []
+                    for tg in raw_targets:
+                        if isinstance(tg, dict) and str(tg.get("section") or "").strip():
+                            norm_targets.append(
+                                {
+                                    "label": str(tg.get("label") or "前往对应设置 →"),
+                                    "section": str(tg.get("section") or "").strip(),
+                                    "subtab": str(tg.get("subtab") or "").strip(),
+                                    "highlightSelector": str(tg.get("highlightSelector") or tg.get("highlight_selector") or "").strip(),
+                                }
+                            )
+                    if not norm_targets and str(act.get("section") or "").strip():
+                        norm_targets.append(
+                            {
+                                "label": str(act.get("label") or "前往对应设置 →"),
+                                "section": str(act.get("section") or "").strip(),
+                                "subtab": str(act.get("subtab") or "").strip(),
+                                "highlightSelector": str(act.get("highlightSelector") or act.get("highlight_selector") or "").strip(),
+                            }
+                        )
+                    if norm_targets:
+                        card_obj = {
+                            "card_kind": "butler_settings_jump_card",
+                            "status": "active",
+                            "title": str(act.get("title") or "直达对应设置项"),
+                            "subtitle": str(act.get("subtitle") or "点击下方按钮将自动打开设置中心并高亮定位到目标区域。"),
+                            "targets": norm_targets,
+                            "workflow_id": str(act.get("workflowId") or act.get("workflow_id") or ""),
+                        }
                 elif atype in UI_WIDGET_TYPES:
                     w_built = build_normalized_widget_card(act, sender_name="全局管家")
                     if w_built:
@@ -1361,6 +1452,21 @@ class V5Orchestrator:
                     clean_text
                     + "\n\n（系统提示：本轮卡片内容格式解析未通过，已记录诊断日志；你可以直接回复「重发卡片」让我重新生成。）"
                 ).strip()
+
+            if mode == "chat" and not card_obj and not was_user_interrupted and not was_timed_out and not turn_err:
+                try:
+                    wx_st_fb = self.external_tools.get_wechat_status() if self.external_tools else None
+                    matched_wf = get_matched_enabled_workflow(
+                        self.db, user_text, softwares=softwares, wechat_status=wx_st_fb
+                    )
+                    if matched_wf and matched_wf.get("default_opening_card"):
+                        _, fb_card = build_instant_workflow_card(
+                            matched_wf["id"], softwares=softwares, wechat_status=wx_st_fb
+                        )
+                        if fb_card:
+                            card_obj = fb_card
+                except Exception:
+                    pass
 
             if mode == "organize_prefs" and not card_obj and not was_user_interrupted and not was_timed_out and not turn_err:
                 notes = prefs.get("pending_notes") or []
@@ -1581,6 +1687,30 @@ class V5Orchestrator:
         self.emit("butler_message", {"message": msg})
         return msg
 
+    def launch_workflow_skill(self, wf_id: str, *, auto_triggered: bool = False) -> dict[str, Any]:
+        """Launch a built-in Workflow Skill immediately inside Global Butler chat with its opening interactive card."""
+        softwares = self.db.list_softwares()
+        wx_status = self.external_tools.get_wechat_status() if self.external_tools else None
+        text, card = build_instant_workflow_card(wf_id, softwares=softwares, wechat_status=wx_status)
+        wf_state = set_workflow_skill_state(self.db, wf_id, status="in_progress", increment_runs=True)
+        msg = self.db.add_butler_message(
+            {
+                "sender": "butler",
+                "text": text,
+                "sw_id": "workflow_skill",
+                "model_label": "Workflow Skill 引导",
+                "card": card,
+                "exec_meta": {
+                    "workflow_id": wf_id,
+                    "auto_triggered": bool(auto_triggered),
+                    "active": False,
+                    "phase": "流程引导已就绪",
+                },
+            }
+        )
+        self.emit("butler_message", {"message": msg})
+        return {"ok": True, "message": msg, "workflow_state": wf_state}
+
     async def submit_butler_card_action(self, bmsg_id: str, action_payload: dict[str, Any]) -> dict[str, Any]:
         bmsg = self.db.get_butler_message(bmsg_id)
         if not bmsg or not bmsg.get("card"):
@@ -1749,14 +1879,16 @@ class V5Orchestrator:
             return {"ok": True, "message": updated}
 
         if kind == "external_send_card":
-            edited_text = str(action_payload.get("text") or card.get("text") or "").strip()
+            edited_text = str(action_payload.get("text") if "text" in action_payload else (card.get("text") or "")).strip()
             if self.external_tools:
                 sent = await self.external_tools.execute_confirmed_wechat_send(card, edited_text=edited_text, actor="butler_confirmed")
                 if not sent.get("ok"):
                     return {"ok": False, "error": sent.get("error") or "微信发送失败"}
             card["status"] = "confirmed"
             card["text"] = edited_text
-            card["user_summary"] = f"已确认通过微信发给「{card.get('target_label','对象')}」：{edited_text[:60]}"
+            fname_note = f"文件「{card['file_name']}」" if card.get("file_name") else ""
+            text_note = f"：{edited_text[:60]}" if edited_text else ""
+            card["user_summary"] = f"已确认通过微信发给「{card.get('target_label','对象')}」{fname_note}{text_note}"
             updated = self.db.update_butler_message(bmsg_id, {"card": card})
             self.emit("butler_message_updated", {"message": updated})
             return {"ok": True, "message": updated}
@@ -4357,12 +4489,65 @@ class V5Orchestrator:
                 return False
             return any(t in low_e for t in ("429", "rate limit", "rate_limit", "too many requests"))
 
+        def _maybe_mark_software_disconnected(err_obj: Exception) -> None:
+            if is_user_interrupted and is_user_interrupted():
+                return
+            raw_msg = str(err_obj or "").strip()
+            low_e = raw_msg.lower()
+            if not raw_msg:
+                return
+            auth_hits = (
+                "401", "403", "unauthorized", "unauthenticated", "authentication",
+                "invalid_api_key", "invalid api key", "not logged in", "login required",
+                "session expired", "token expired", "re-authenticate", "reauthenticate",
+                "auth_required", "needs_login", "需要登录", "未登录", "登录已失效",
+                "登录失效", "密钥无效", "鉴权失败", "认证失败",
+            )
+            shutdown_hits = ("no longer supported", "个人账号通道已停服")
+            local_down_hits = (
+                "no such file or directory", "cannot find the file", "未找到可执行",
+                "调试端口", "connection refused", "econnrefused",
+            )
+            sw_kind = str(sw.get("kind") or "")
+            is_shutdown = any(tok in low_e for tok in shutdown_hits)
+            is_auth = any(tok in low_e for tok in auth_hits)
+            is_local_down = (
+                sw_kind in ("desktop_cdp", "web_browser")
+                or str((sw.get("extra") or {}).get("base_url") or "").startswith(("http://127.0.0.1", "http://localhost"))
+            ) and any(tok in low_e for tok in local_down_hits)
+            if not (is_shutdown or is_auth or is_local_down):
+                return
+            next_status = "unavailable" if is_shutdown else "needs_login"
+            if is_shutdown:
+                reason = "账号通道已停服，请更换其他软件或在设置中填入开发者密钥"
+            elif is_local_down:
+                reason = f"本地软件或调试端口未响应（{raw_msg[:56]}）"
+            else:
+                reason = f"登录或密钥已失效，请重新登录（{raw_msg[:56]}）"
+            updated_sw = self.registry.mark_software_disconnected(sw["id"], reason, status=next_status)
+            if updated_sw:
+                self._emit_software_with_members(sw["id"])
+                self.emit(
+                    "software_disconnected",
+                    {
+                        "disconnected": [
+                            {
+                                "id": sw["id"],
+                                "name": updated_sw.get("name") or sw.get("name") or sw["id"],
+                                "status": next_status,
+                                "reason": reason,
+                            }
+                        ],
+                        "summary": f"{updated_sw.get('name') or sw['id']} 已掉线：{reason}",
+                    },
+                )
+
         try:
             if sw["kind"] in MANAGED_RUNNER_KINDS:
                 while True:
                     auto_reconnect_requested = False
-                    runner = self.registry.get_or_create_runner(runner_key, sw, target_cwd)
                     try:
+                        runner = self.registry.get_or_create_runner(runner_key, sw, target_cwd)
                         res = await runner.run_turn(
                             prompt_text=prompt_text,
                             ext_session_id=get_ext_session_id(),
@@ -4395,6 +4580,7 @@ class V5Orchestrator:
                             await asyncio.sleep(rl_delay_sec)
                             continue
                         else:
+                            _maybe_mark_software_disconnected(run_exc)
                             raise
 
                     if (
@@ -4453,6 +4639,7 @@ class V5Orchestrator:
                             )
                             await asyncio.sleep(rl_delay_sec)
                             continue
+                        _maybe_mark_software_disconnected(api_exc)
                         raise
         finally:
             for bg_t in (watcher_task, health_task):
@@ -5280,6 +5467,8 @@ class V5Orchestrator:
                         target=str(act.get("target") or "owner"),
                         text=str(act.get("text") or ""),
                         reason=str(act.get("reason") or ""),
+                        file_path=str(act.get("filePath") or act.get("file_path") or ""),
+                        source_group=str(act.get("sourceGroup") or act.get("source_group") or ""),
                     )
                 if wx_res.get("mode") == "sent":
                     n_msg = self.db.add_message(
@@ -7250,7 +7439,7 @@ class V5Orchestrator:
             return {"ok": True, "message": upd}
 
         if card.get("card_kind") == "external_send_card":
-            edited_text = str(payload.get("text") or card.get("text") or "").strip()
+            edited_text = str(payload.get("text") if "text" in payload else (card.get("text") or "")).strip()
             if self.external_tools:
                 sent = await self.external_tools.execute_confirmed_wechat_send(
                     card, edited_text=edited_text, actor="user_confirmed"
@@ -7260,7 +7449,9 @@ class V5Orchestrator:
             card["status"] = "confirmed"
             card["text"] = edited_text
             card["submission"] = payload
-            card["user_summary"] = f"已确认通过微信发送给「{card.get('target_label','对象')}」：{edited_text[:60]}"
+            fname_note = f"文件「{card['file_name']}」" if card.get("file_name") else ""
+            text_note = f"：{edited_text[:60]}" if edited_text else ""
+            card["user_summary"] = f"已确认通过微信发送给「{card.get('target_label','对象')}」{fname_note}{text_note}"
             upd = self.db.update_message(msg_id, {"card": card, "needs_me": False})
             self.emit("message_updated", {"group_id": group_id, "message": upd})
             self.recompute_group_status(group_id)

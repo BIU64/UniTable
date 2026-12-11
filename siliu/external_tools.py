@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import pathlib
@@ -20,11 +21,209 @@ import uuid
 from typing import Any, Callable
 
 from .db import SiLiuV5DB, now_iso
+from .policy import is_within_allowed_roots
 
 DEFAULT_WECHAT_ILINK_BASE = "https://ilinkai.weixin.qq.com"
+DEFAULT_WECHAT_CDN_BASE = "https://novac2c.cdn.weixin.qq.com/c2c"
 WECHAT_CONNECTOR_ID = "wechat_openclaw"
 WECHAT_CHANNEL_VERSION = "1.0.2"
 _ALLOWED_WECHAT_HOSTS = ("ilinkai.weixin.qq.com",)
+MAX_WECHAT_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MiB safe ceiling for WeChat media uploads
+_WECHAT_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"})
+_FORBIDDEN_WECHAT_FILE_PARTS = frozenset({".siliu", "blind_drafts", "runtime_scopes", ".git"})
+_FORBIDDEN_WECHAT_FILENAMES = frozenset({"external_secrets.json", ".env", ".env.local"})
+
+
+def _is_loopback_url(url: str) -> bool:
+    parsed = urllib.parse.urlsplit((url or "").strip())
+    return (parsed.hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
+
+
+def is_allowed_wechat_cdn_url(url: str) -> bool:
+    """Allow only official Tencent WeChat CDN hosts (`*.weixin.qq.com`) or loopback for local testing."""
+    raw = (url or "").strip()
+    if not raw:
+        return False
+    parsed = urllib.parse.urlsplit(raw)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    if scheme == "https" and (host == "weixin.qq.com" or host.endswith(".weixin.qq.com")):
+        return True
+    if scheme in ("http", "https") and host in ("127.0.0.1", "localhost", "::1"):
+        return True
+    return False
+
+
+# -------------------- Pure-Python Stdlib AES-128-ECB + PKCS#7 (Zero External Deps) --------------------
+_AES_SBOX = (
+    0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5, 0x30, 0x01, 0x67, 0x2B, 0xFE, 0xD7, 0xAB, 0x76,
+    0xCA, 0x82, 0xC9, 0x7D, 0xFA, 0x59, 0x47, 0xF0, 0xAD, 0xD4, 0xA2, 0xAF, 0x9C, 0xA4, 0x72, 0xC0,
+    0xB7, 0xFD, 0x93, 0x26, 0x36, 0x3F, 0xF7, 0xCC, 0x34, 0xA5, 0xE5, 0xF1, 0x71, 0xD8, 0x31, 0x15,
+    0x04, 0xC7, 0x23, 0xC3, 0x18, 0x96, 0x05, 0x9A, 0x07, 0x12, 0x80, 0xE2, 0xEB, 0x27, 0xB2, 0x75,
+    0x09, 0x83, 0x2C, 0x1A, 0x1B, 0x6E, 0x5A, 0xA0, 0x52, 0x3B, 0xD6, 0xB3, 0x29, 0xE3, 0x2F, 0x84,
+    0x53, 0xD1, 0x00, 0xED, 0x20, 0xFC, 0xB1, 0x5B, 0x6A, 0xCB, 0xBE, 0x39, 0x4A, 0x4C, 0x58, 0xCF,
+    0xD0, 0xEF, 0xAA, 0xFB, 0x43, 0x4D, 0x33, 0x85, 0x45, 0xF9, 0x02, 0x7F, 0x50, 0x3C, 0x9F, 0xA8,
+    0x51, 0xA3, 0x40, 0x8F, 0x92, 0x9D, 0x38, 0xF5, 0xBC, 0xB6, 0xDA, 0x21, 0x10, 0xFF, 0xF3, 0xD2,
+    0xCD, 0x0C, 0x13, 0xEC, 0x5F, 0x97, 0x44, 0x17, 0xC4, 0xA7, 0x7E, 0x3D, 0x64, 0x5D, 0x19, 0x73,
+    0x60, 0x81, 0x4F, 0xDC, 0x22, 0x2A, 0x90, 0x88, 0x46, 0xEE, 0xB8, 0x14, 0xDE, 0x5E, 0x0B, 0xDB,
+    0xE0, 0x32, 0x3A, 0x0A, 0x49, 0x06, 0x24, 0x5C, 0xC2, 0xD3, 0xAC, 0x62, 0x91, 0x95, 0xE4, 0x79,
+    0xE7, 0xC8, 0x37, 0x6D, 0x8D, 0xD5, 0x4E, 0xA9, 0x6C, 0x56, 0xF4, 0xEA, 0x65, 0x7A, 0xAE, 0x08,
+    0xBA, 0x78, 0x25, 0x2E, 0x1C, 0xA6, 0xB4, 0xC6, 0xE8, 0xDD, 0x74, 0x1F, 0x4B, 0xBD, 0x8B, 0x8A,
+    0x70, 0x3E, 0xB5, 0x66, 0x48, 0x03, 0xF6, 0x0E, 0x61, 0x35, 0x57, 0xB9, 0x86, 0xC1, 0x1D, 0x9E,
+    0xE1, 0xF8, 0x98, 0x11, 0x69, 0xD9, 0x8E, 0x94, 0x9B, 0x1E, 0x87, 0xE9, 0xCE, 0x55, 0x28, 0xDF,
+    0x8C, 0xA1, 0x89, 0x0D, 0xBF, 0xE6, 0x42, 0x68, 0x41, 0x99, 0x2D, 0x0F, 0xB0, 0x54, 0xBB, 0x16,
+)
+_AES_INV_SBOX = tuple(_AES_SBOX.index(i) for i in range(256))
+_AES_RCON = (0x01000000, 0x02000000, 0x04000000, 0x08000000, 0x10000000, 0x20000000, 0x40000000, 0x80000000, 0x1B000000, 0x36000000)
+
+
+def _gf_mul(a: int, b: int) -> int:
+    res = 0
+    for _ in range(8):
+        if b & 1:
+            res ^= a
+        hi = a & 0x80
+        a = (a << 1) & 0xFF
+        if hi:
+            a ^= 0x1B
+        b >>= 1
+    return res
+
+
+def _build_aes_tables() -> tuple[
+    tuple[int, ...], tuple[int, ...], tuple[int, ...], tuple[int, ...],
+    tuple[int, ...], tuple[int, ...], tuple[int, ...], tuple[int, ...],
+]:
+    te0, te1, te2, te3 = [], [], [], []
+    td0, td1, td2, td3 = [], [], [], []
+    for i in range(256):
+        s = _AES_SBOX[i]
+        s2 = _gf_mul(s, 2)
+        s3 = s2 ^ s
+        w = (s2 << 24) | (s << 16) | (s << 8) | s3
+        te0.append(w)
+        te1.append(((w >> 8) | (w << 24)) & 0xFFFFFFFF)
+        te2.append(((w >> 16) | (w << 16)) & 0xFFFFFFFF)
+        te3.append(((w >> 24) | (w << 8)) & 0xFFFFFFFF)
+
+        inv = _AES_INV_SBOX[i]
+        dw = (_gf_mul(inv, 14) << 24) | (_gf_mul(inv, 9) << 16) | (_gf_mul(inv, 13) << 8) | _gf_mul(inv, 11)
+        td0.append(dw)
+        td1.append(((dw >> 8) | (dw << 24)) & 0xFFFFFFFF)
+        td2.append(((dw >> 16) | (dw << 16)) & 0xFFFFFFFF)
+        td3.append(((dw >> 24) | (dw << 8)) & 0xFFFFFFFF)
+    return (
+        tuple(te0), tuple(te1), tuple(te2), tuple(te3),
+        tuple(td0), tuple(td1), tuple(td2), tuple(td3),
+    )
+
+
+_TE0, _TE1, _TE2, _TE3, _TD0, _TD1, _TD2, _TD3 = _build_aes_tables()
+
+
+def _aes128_expand_key(key: bytes) -> list[int]:
+    if len(key) != 16:
+        raise ValueError("AES-128 密钥长度必须为 16 字节")
+    w = list(struct.unpack(">4I", key))
+    sbox = _AES_SBOX
+    for i in range(4, 44):
+        temp = w[i - 1]
+        if i % 4 == 0:
+            temp = (
+                (sbox[(temp >> 16) & 0xFF] << 24)
+                | (sbox[(temp >> 8) & 0xFF] << 16)
+                | (sbox[temp & 0xFF] << 8)
+                | sbox[(temp >> 24) & 0xFF]
+            ) ^ _AES_RCON[(i // 4) - 1]
+        w.append(w[i - 4] ^ temp)
+    return w
+
+
+def _aes128_inv_mix_word(w: int) -> int:
+    b0, b1, b2, b3 = (w >> 24) & 0xFF, (w >> 16) & 0xFF, (w >> 8) & 0xFF, w & 0xFF
+    return _TD0[_AES_SBOX[b0]] ^ _TD1[_AES_SBOX[b1]] ^ _TD2[_AES_SBOX[b2]] ^ _TD3[_AES_SBOX[b3]]
+
+
+def aes128_ecb_encrypt_pkcs7(plaintext: bytes, key: bytes) -> bytes:
+    """Encrypt bytes with AES-128-ECB and PKCS#7 padding using Python stdlib only."""
+    rk = _aes128_expand_key(key)
+    pad_len = 16 - (len(plaintext) % 16)
+    padded = plaintext + bytes([pad_len]) * pad_len
+    te0, te1, te2, te3, sbox = _TE0, _TE1, _TE2, _TE3, _AES_SBOX
+    out = bytearray(len(padded))
+    pack_into = struct.pack_into
+    unpack_from = struct.unpack_from
+    for off in range(0, len(padded), 16):
+        s0, s1, s2, s3 = unpack_from(">4I", padded, off)
+        s0 ^= rk[0]
+        s1 ^= rk[1]
+        s2 ^= rk[2]
+        s3 ^= rk[3]
+        for r in range(4, 40, 4):
+            t0 = te0[(s0 >> 24) & 0xFF] ^ te1[(s1 >> 16) & 0xFF] ^ te2[(s2 >> 8) & 0xFF] ^ te3[s3 & 0xFF] ^ rk[r]
+            t1 = te0[(s1 >> 24) & 0xFF] ^ te1[(s2 >> 16) & 0xFF] ^ te2[(s3 >> 8) & 0xFF] ^ te3[s0 & 0xFF] ^ rk[r + 1]
+            t2 = te0[(s2 >> 24) & 0xFF] ^ te1[(s3 >> 16) & 0xFF] ^ te2[(s0 >> 8) & 0xFF] ^ te3[s1 & 0xFF] ^ rk[r + 2]
+            t3 = te0[(s3 >> 24) & 0xFF] ^ te1[(s0 >> 16) & 0xFF] ^ te2[(s1 >> 8) & 0xFF] ^ te3[s2 & 0xFF] ^ rk[r + 3]
+            s0, s1, s2, s3 = t0, t1, t2, t3
+        c0 = ((sbox[(s0 >> 24) & 0xFF] << 24) | (sbox[(s1 >> 16) & 0xFF] << 16) | (sbox[(s2 >> 8) & 0xFF] << 8) | sbox[s3 & 0xFF]) ^ rk[40]
+        c1 = ((sbox[(s1 >> 24) & 0xFF] << 24) | (sbox[(s2 >> 16) & 0xFF] << 16) | (sbox[(s3 >> 8) & 0xFF] << 8) | sbox[s0 & 0xFF]) ^ rk[41]
+        c2 = ((sbox[(s2 >> 24) & 0xFF] << 24) | (sbox[(s3 >> 16) & 0xFF] << 16) | (sbox[(s0 >> 8) & 0xFF] << 8) | sbox[s1 & 0xFF]) ^ rk[42]
+        c3 = ((sbox[(s3 >> 24) & 0xFF] << 24) | (sbox[(s0 >> 16) & 0xFF] << 16) | (sbox[(s1 >> 8) & 0xFF] << 8) | sbox[s2 & 0xFF]) ^ rk[43]
+        pack_into(">4I", out, off, c0, c1, c2, c3)
+    return bytes(out)
+
+
+def aes128_ecb_decrypt_pkcs7(ciphertext: bytes, key: bytes) -> bytes:
+    """Decrypt AES-128-ECB + PKCS#7 bytes using Python stdlib only."""
+    if not ciphertext or (len(ciphertext) % 16) != 0:
+        raise ValueError("AES-128 密文长度必须是 16 字节的正整数倍")
+    rk = _aes128_expand_key(key)
+    dk = [0] * 44
+    dk[0:4] = rk[40:44]
+    dk[40:44] = rk[0:4]
+    for r in range(1, 10):
+        src = (10 - r) * 4
+        dst = r * 4
+        dk[dst] = _aes128_inv_mix_word(rk[src])
+        dk[dst + 1] = _aes128_inv_mix_word(rk[src + 1])
+        dk[dst + 2] = _aes128_inv_mix_word(rk[src + 2])
+        dk[dst + 3] = _aes128_inv_mix_word(rk[src + 3])
+    td0, td1, td2, td3, inv_sbox = _TD0, _TD1, _TD2, _TD3, _AES_INV_SBOX
+    out = bytearray(len(ciphertext))
+    pack_into = struct.pack_into
+    unpack_from = struct.unpack_from
+    for off in range(0, len(ciphertext), 16):
+        s0, s1, s2, s3 = unpack_from(">4I", ciphertext, off)
+        s0 ^= dk[0]
+        s1 ^= dk[1]
+        s2 ^= dk[2]
+        s3 ^= dk[3]
+        for r in range(4, 40, 4):
+            t0 = td0[(s0 >> 24) & 0xFF] ^ td1[(s3 >> 16) & 0xFF] ^ td2[(s2 >> 8) & 0xFF] ^ td3[s1 & 0xFF] ^ dk[r]
+            t1 = td0[(s1 >> 24) & 0xFF] ^ td1[(s0 >> 16) & 0xFF] ^ td2[(s3 >> 8) & 0xFF] ^ td3[s2 & 0xFF] ^ dk[r + 1]
+            t2 = td0[(s2 >> 24) & 0xFF] ^ td1[(s1 >> 16) & 0xFF] ^ td2[(s0 >> 8) & 0xFF] ^ td3[s3 & 0xFF] ^ dk[r + 2]
+            t3 = td0[(s3 >> 24) & 0xFF] ^ td1[(s2 >> 16) & 0xFF] ^ td2[(s1 >> 8) & 0xFF] ^ td3[s0 & 0xFF] ^ dk[r + 3]
+            s0, s1, s2, s3 = t0, t1, t2, t3
+        p0 = ((inv_sbox[(s0 >> 24) & 0xFF] << 24) | (inv_sbox[(s3 >> 16) & 0xFF] << 16) | (inv_sbox[(s2 >> 8) & 0xFF] << 8) | inv_sbox[s1 & 0xFF]) ^ dk[40]
+        p1 = ((inv_sbox[(s1 >> 24) & 0xFF] << 24) | (inv_sbox[(s0 >> 16) & 0xFF] << 16) | (inv_sbox[(s3 >> 8) & 0xFF] << 8) | inv_sbox[s2 & 0xFF]) ^ dk[41]
+        p2 = ((inv_sbox[(s2 >> 24) & 0xFF] << 24) | (inv_sbox[(s1 >> 16) & 0xFF] << 16) | (inv_sbox[(s0 >> 8) & 0xFF] << 8) | inv_sbox[s3 & 0xFF]) ^ dk[42]
+        p3 = ((inv_sbox[(s3 >> 24) & 0xFF] << 24) | (inv_sbox[(s2 >> 16) & 0xFF] << 16) | (inv_sbox[(s1 >> 8) & 0xFF] << 8) | inv_sbox[s0 & 0xFF]) ^ dk[43]
+        pack_into(">4I", out, off, p0, p1, p2, p3)
+    pad = out[-1]
+    if pad < 1 or pad > 16 or any(b != pad for b in out[-pad:]):
+        raise ValueError("PKCS#7 填充校验失败")
+    return bytes(out[:-pad])
+
+
+def _format_file_size(num_bytes: int) -> str:
+    n = max(0, int(num_bytes or 0))
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB"
+    return f"{n / (1024 * 1024):.1f} MB"
 
 
 def is_allowed_wechat_base_url(url: str) -> bool:
@@ -175,7 +374,12 @@ class WeChatILinkClient:
         req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method.upper())
         ctx = ssl.create_default_context() if url.startswith("https://") else None
         try:
-            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            if _is_loopback_url(url):
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                resp_cm = opener.open(req, timeout=timeout)
+            else:
+                resp_cm = urllib.request.urlopen(req, timeout=timeout, context=ctx)
+            with resp_cm as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 if not raw.strip():
                     return {"ret": 0}
@@ -270,6 +474,183 @@ class WeChatILinkClient:
             res = self._request_json("POST", url, body=payload, bot_token=bot_token, timeout=15.0)
             results.append(res)
         return results
+
+    def get_upload_url(
+        self,
+        *,
+        bot_token: str,
+        to_user_id: str,
+        filekey: str,
+        media_type: int,
+        rawsize: int,
+        rawfilemd5: str,
+        filesize: int,
+        aeskey_hex: str,
+        base_url: str = "",
+    ) -> dict[str, Any]:
+        url = f"{self._base(base_url)}/ilink/bot/getuploadurl"
+        payload = {
+            "filekey": filekey,
+            "media_type": int(media_type),
+            "to_user_id": to_user_id,
+            "rawsize": int(rawsize),
+            "rawfilemd5": rawfilemd5,
+            "filesize": int(filesize),
+            "no_need_thumb": True,
+            "aeskey": aeskey_hex,
+            "base_info": {"channel_version": WECHAT_CHANNEL_VERSION},
+        }
+        return self._request_json("POST", url, body=payload, bot_token=bot_token, timeout=20.0)
+
+    def upload_encrypted_media(
+        self,
+        *,
+        upload_url: str,
+        ciphertext: bytes,
+        timeout: float = 60.0,
+    ) -> str:
+        if not is_allowed_wechat_cdn_url(upload_url):
+            raise RuntimeError("微信媒体上传地址不在官方域名白名单内，已拦截上传。")
+        headers = {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(ciphertext)),
+            "User-Agent": "SiLiu-Cowork/5.0 (OpenClaw-WeChat-Compatible)",
+        }
+        req = urllib.request.Request(upload_url, data=ciphertext, headers=headers, method="POST")
+        ctx = ssl.create_default_context() if upload_url.startswith("https://") else None
+        try:
+            if _is_loopback_url(upload_url):
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                resp_cm = opener.open(req, timeout=timeout)
+            else:
+                resp_cm = urllib.request.urlopen(req, timeout=timeout, context=ctx)
+            with resp_cm as resp:
+                resp.read()
+                enc_param = str(resp.headers.get("x-encrypted-param") or "").strip()
+                if not enc_param:
+                    raise RuntimeError("微信媒体服务器未返回 x-encrypted-param 上传凭据。")
+                return enc_param
+        except urllib.error.HTTPError as he:
+            err_body = ""
+            try:
+                err_body = he.read().decode("utf-8", errors="replace")[:260]
+            except Exception:
+                pass
+            raise RuntimeError(f"微信文件上传失败（HTTP {he.code}）：{err_body or he.reason}") from he
+        except urllib.error.URLError as ue:
+            raise RuntimeError(f"无法连接微信媒体上传服务器（{ue.reason}）") from ue
+
+    def send_media_file(
+        self,
+        *,
+        bot_token: str,
+        to_user_id: str,
+        file_path: str | pathlib.Path,
+        context_token: str,
+        display_name: str = "",
+        base_url: str = "",
+        cdn_base_url: str = "",
+    ) -> dict[str, Any]:
+        fpath = pathlib.Path(file_path).expanduser().resolve()
+        if not fpath.exists() or not fpath.is_file():
+            raise FileNotFoundError(f"找不到要发送的文件：{fpath.name}")
+        raw_bytes = fpath.read_bytes()
+        rawsize = len(raw_bytes)
+        if rawsize == 0:
+            raise ValueError(f"文件「{fpath.name}」为空文件，无法发送到微信。")
+        if rawsize > MAX_WECHAT_UPLOAD_BYTES:
+            raise ValueError(
+                f"文件「{fpath.name}」（{_format_file_size(rawsize)}）超过微信单文件上传上限（{_format_file_size(MAX_WECHAT_UPLOAD_BYTES)}）。"
+            )
+
+        fname = (display_name or "").strip() or fpath.name
+        is_image = fpath.suffix.lower() in _WECHAT_IMAGE_EXTS
+        media_type = 1 if is_image else 3  # 1=Image, 2=Video, 3=File, 4=Voice
+        aes_key_raw = os.urandom(16)
+        aes_key_hex = aes_key_raw.hex()
+        filekey = os.urandom(16).hex()
+        rawfilemd5 = hashlib.md5(raw_bytes).hexdigest()
+        ciphertext = aes128_ecb_encrypt_pkcs7(raw_bytes, aes_key_raw)
+        filesize = len(ciphertext)
+
+        up_res = self.get_upload_url(
+            bot_token=bot_token,
+            to_user_id=to_user_id,
+            filekey=filekey,
+            media_type=media_type,
+            rawsize=rawsize,
+            rawfilemd5=rawfilemd5,
+            filesize=filesize,
+            aeskey_hex=aes_key_hex,
+            base_url=base_url,
+        )
+        upload_full_url = str(up_res.get("upload_full_url") or "").strip()
+        upload_param = str(up_res.get("upload_param") or "").strip()
+        if upload_full_url:
+            target_upload_url = upload_full_url
+        elif upload_param:
+            eff_base = self._base(base_url)
+            if cdn_base_url:
+                eff_cdn = cdn_base_url.rstrip("/")
+            elif _is_loopback_url(eff_base):
+                eff_cdn = f"{eff_base}/c2c"
+            else:
+                eff_cdn = DEFAULT_WECHAT_CDN_BASE
+            q = urllib.parse.urlencode({"encrypted_query_param": upload_param, "filekey": filekey})
+            target_upload_url = f"{eff_cdn}/upload?{q}"
+        else:
+            raise RuntimeError(f"微信接口未返回有效上传参数（返回：{json.dumps(up_res, ensure_ascii=False)[:180]}）")
+
+        encrypt_query_param = self.upload_encrypted_media(
+            upload_url=target_upload_url,
+            ciphertext=ciphertext,
+        )
+        # Official openclaw-weixin outbound convention: base64 of the 32-char lowercase hex AES key.
+        aes_key_b64 = base64.b64encode(aes_key_hex.encode("ascii")).decode("ascii")
+        media_ref = {
+            "encrypt_query_param": encrypt_query_param,
+            "aes_key": aes_key_b64,
+            "encrypt_type": 1,
+        }
+        if is_image:
+            item_obj: dict[str, Any] = {
+                "type": 2,
+                "image_item": {
+                    "media": media_ref,
+                    "mid_size": filesize,
+                },
+            }
+        else:
+            item_obj = {
+                "type": 4,
+                "file_item": {
+                    "media": media_ref,
+                    "file_name": fname,
+                    "len": str(rawsize),
+                },
+            }
+
+        send_url = f"{self._base(base_url)}/ilink/bot/sendmessage"
+        payload = {
+            "msg": {
+                "from_user_id": "",
+                "to_user_id": to_user_id,
+                "client_id": f"siliu-{uuid.uuid4().hex[:14]}",
+                "message_type": 2,
+                "message_state": 2,
+                "context_token": context_token,
+                "item_list": [item_obj],
+            },
+            "base_info": {"channel_version": WECHAT_CHANNEL_VERSION},
+        }
+        res = self._request_json("POST", send_url, body=payload, bot_token=bot_token, timeout=20.0)
+        return {
+            "ok": True,
+            "file_name": fname,
+            "rawsize": rawsize,
+            "is_image": is_image,
+            "response": res,
+        }
 
     def send_typing(
         self,
@@ -832,19 +1213,226 @@ class ExternalToolsManager:
                 return True, sid, lbl or mask_identifier(sid), False
         return False, "", f"接收对象「{t}」不在已批准的微信白名单内，请先在「设置中心 → Tools → 外部软件 Tools」批准该联系人。", False
 
+    def _resolve_group_for_file(self, group_ref: str) -> tuple[dict[str, Any] | None, str]:
+        ref = (group_ref or "").strip()
+        if not ref:
+            return None, ""
+        direct = self.db.get_group(ref)
+        if direct:
+            return direct, ""
+        groups = self.db.list_groups(include_archived=True)
+        low = ref.lower()
+        exact = [g for g in groups if str(g.get("name") or "").strip().lower() == low]
+        if len(exact) == 1:
+            return exact[0], ""
+        partial = [g for g in groups if low in str(g.get("name") or "").lower() or low in str(g.get("id") or "").lower()]
+        if len(partial) == 1:
+            return partial[0], ""
+        if len(partial) > 1:
+            names = "、".join(f"「{g['name']}」({g['id']})" for g in partial[:5])
+            return None, f"找到多个相近协作组（{names}），请指定更准确的协作组编号或全称。"
+        return None, f"未找到与「{ref}」匹配的协作组。"
+
+    def _check_file_within_root(self, raw_path: str, root_dir: str | pathlib.Path) -> tuple[bool, pathlib.Path | None, str]:
+        ws_root = pathlib.Path(root_dir).expanduser().resolve()
+        ok_p, reason_p = is_within_allowed_roots(raw_path, ws_root)
+        if not ok_p:
+            return False, None, reason_p or "目标文件超出允许的工作区目录边界，已拦截发送。"
+        p_in = pathlib.Path(raw_path).expanduser()
+        resolved = (ws_root / p_in).resolve() if not p_in.is_absolute() else p_in.resolve()
+        try:
+            rel_parts = resolved.relative_to(ws_root).parts
+        except Exception:
+            return False, None, "目标文件超出允许的工作区目录边界，已拦截发送。"
+        if any(part.lower() in _FORBIDDEN_WECHAT_FILE_PARTS for part in rel_parts):
+            return False, None, "不允许将平台内部目录（如 .siliu / 盲写草稿 / 凭据目录）中的文件发送到外部微信。"
+        if resolved.name.lower() in _FORBIDDEN_WECHAT_FILENAMES or resolved.name.lower().endswith(".db"):
+            return False, None, f"出于凭据与隐私保护，禁止将「{resolved.name}」发送到外部微信。"
+        if not resolved.exists() or not resolved.is_file():
+            return False, None, f"目标文件不存在或不是普通文件：{raw_path}"
+        size = resolved.stat().st_size
+        if size <= 0:
+            return False, None, f"文件「{resolved.name}」为空文件，无法发送到微信。"
+        if size > MAX_WECHAT_UPLOAD_BYTES:
+            return False, None, f"文件「{resolved.name}」（{_format_file_size(size)}）超过微信单文件上限（{_format_file_size(MAX_WECHAT_UPLOAD_BYTES)}）。"
+        return True, resolved, ""
+
+    def resolve_authorized_file_for_wechat(
+        self,
+        *,
+        scope_id: str,
+        file_path: str,
+        source_group: str = "",
+    ) -> tuple[bool, pathlib.Path | None, str, str]:
+        """Resolve and validate a local file for outbound WeChat sending.
+        Returns `(ok, resolved_path, source_group_label, error_message)`.
+        """
+        raw_fp = (file_path or "").strip()
+        if not raw_fp:
+            return False, None, "", "未指定要发送的文件路径。"
+
+        if scope_id != "butler":
+            own_grp = self.db.get_group(scope_id)
+            if not own_grp:
+                return False, None, "", "未找到当前协作组信息，无法校验文件权限。"
+            if source_group and source_group.strip() not in (own_grp["id"], own_grp.get("name", "")):
+                return False, None, "", "单群成员只能发送本协作组工作区内的文件，已拦截跨群文件外发。"
+            folder = str(own_grp.get("folder_path") or "").strip()
+            if not folder:
+                return False, None, "", "当前协作组未绑定本地目录，无法发送本地文件。"
+            ok_f, resolved, err_f = self._check_file_within_root(raw_fp, folder)
+            if not ok_f or resolved is None:
+                return False, None, "", err_f
+            return True, resolved, str(own_grp.get("name") or own_grp["id"]), ""
+
+        # Global Butler (`scope_id == "butler"`): read-only access to registered group workspaces & `_butler`.
+        if source_group:
+            grp, g_err = self._resolve_group_for_file(source_group)
+            if not grp:
+                return False, None, "", g_err
+            folder = str(grp.get("folder_path") or "").strip()
+            if not folder:
+                return False, None, "", f"协作组「{grp.get('name', grp['id'])}」未绑定本地目录。"
+            ok_f, resolved, err_f = self._check_file_within_root(raw_fp, folder)
+            if not ok_f or resolved is None:
+                return False, None, "", err_f
+            return True, resolved, str(grp.get("name") or grp["id"]), ""
+
+        # No explicit `source_group`: check `_butler` first, then check registered group workspaces safely.
+        butler_ws = self.db.workspaces_dir / "_butler"
+        if butler_ws.exists():
+            ok_b, res_b, _ = self._check_file_within_root(raw_fp, butler_ws)
+            if ok_b and res_b is not None:
+                return True, res_b, "全局管家", ""
+
+        p_in = pathlib.Path(raw_fp).expanduser()
+        all_groups = self.db.list_groups(include_archived=True)
+        if p_in.is_absolute():
+            for grp in all_groups:
+                folder = str(grp.get("folder_path") or "").strip()
+                if not folder:
+                    continue
+                ok_g, res_g, _ = self._check_file_within_root(raw_fp, folder)
+                if ok_g and res_g is not None:
+                    return True, res_g, str(grp.get("name") or grp["id"]), ""
+            return False, None, "", "出于安全隔离，仅允许发送已登记协作组目录或管家目录内的文件，已拦截工作区外路径。"
+
+        # Relative path without `source_group`: match uniquely across active groups (then archived).
+        hits: list[tuple[pathlib.Path, str]] = []
+        for pool in (
+            [g for g in all_groups if not g.get("archived")],
+            [g for g in all_groups if g.get("archived")],
+        ):
+            for grp in pool:
+                folder = str(grp.get("folder_path") or "").strip()
+                if not folder:
+                    continue
+                ok_g, res_g, _ = self._check_file_within_root(raw_fp, folder)
+                if ok_g and res_g is not None:
+                    hits.append((res_g, str(grp.get("name") or grp["id"])))
+            if hits:
+                break
+        if len(hits) == 1:
+            return True, hits[0][0], hits[0][1], ""
+        if len(hits) > 1:
+            gnames = "、".join(f"「{h[1]}」" for h in hits[:4])
+            return False, None, "", f"多个协作组都有同名文件（{gnames}），请补充 `sourceGroup` 指定来源协作组。"
+        return False, None, "", f"未在协作组目录中找到文件「{raw_fp}」，请先用 `group-files` 确认准确路径并传入 `sourceGroup`。"
+
+    async def send_wechat_file(
+        self,
+        *,
+        to_user_id: str,
+        file_path: str | pathlib.Path,
+        caption: str = "",
+        actor: str = "system",
+        context_token_override: str = "",
+        display_name: str = "",
+    ) -> dict[str, Any]:
+        conn = self._ensure_defaults()
+        cfg = dict(conn.get("config") or {})
+        creds = self._get_wechat_credentials()
+        token = str(creds.get("bot_token") or "")
+        if not token:
+            return {"ok": False, "error": "微信尚未完成扫码绑定，请先在「设置中心 → Tools → 外部软件 Tools」扫码连接。"}
+        ctx_map = dict(cfg.get("context_tokens") or {})
+        ctx_tok = (context_token_override or "").strip() or str(ctx_map.get(to_user_id) or "").strip()
+        if not ctx_tok:
+            return {
+                "ok": False,
+                "error": "该微信对话尚无有效回复令牌（context_token），请先由对方在微信向机器人发送任意一条消息建立通道后再发送。",
+            }
+        base_url = self._effective_base_url(cfg, creds)
+        fpath = pathlib.Path(file_path).expanduser().resolve()
+        fname = (display_name or "").strip() or fpath.name
+        loop = asyncio.get_running_loop()
+        try:
+            clean_caption = (caption or "").strip()
+            if clean_caption:
+                await loop.run_in_executor(
+                    None,
+                    lambda: self.wechat_client.send_message(
+                        bot_token=token,
+                        to_user_id=to_user_id,
+                        text=clean_caption,
+                        context_token=ctx_tok,
+                        base_url=base_url,
+                    ),
+                )
+            media_res = await loop.run_in_executor(
+                None,
+                lambda: self.wechat_client.send_media_file(
+                    bot_token=token,
+                    to_user_id=to_user_id,
+                    file_path=fpath,
+                    context_token=ctx_tok,
+                    display_name=fname,
+                    base_url=base_url,
+                ),
+            )
+            size_s = _format_file_size(int(media_res.get("rawsize") or 0))
+            kind_cn = "图片" if media_res.get("is_image") else "文件"
+            note = f"[发送{kind_cn}：{fname}（{size_s}）]"
+            if clean_caption:
+                note = f"{note} {clean_caption[:100]}"
+            self.db.add_external_audit_log(
+                WECHAT_CONNECTOR_ID,
+                direction="outbound",
+                actor=actor,
+                target=mask_identifier(to_user_id),
+                summary=note[:160],
+                status="ok",
+            )
+            self._emit_updated()
+            return {"ok": True, "file_name": fname, "rawsize": media_res.get("rawsize", 0), "is_image": bool(media_res.get("is_image"))}
+        except Exception as exc:
+            self.db.add_external_audit_log(
+                WECHAT_CONNECTOR_ID,
+                direction="outbound",
+                actor=actor,
+                target=mask_identifier(to_user_id),
+                summary=f"发送文件「{fname}」失败：{exc}",
+                status="error",
+            )
+            self._emit_updated()
+            return {"ok": False, "error": str(exc)}
+
     async def evaluate_agent_wechat_send(
         self,
         *,
         scope_id: str,
         actor_name: str,
         target: str,
-        text: str,
+        text: str = "",
         reason: str = "",
+        file_path: str = "",
+        source_group: str = "",
     ) -> dict[str, Any]:
-        """Enforce group authorization, allowlist, and owner-vs-confirmation risk gating for `wechat_send_message`."""
+        """Enforce group authorization, allowlist, file boundary, and owner-vs-confirmation risk gating for `wechat_send_message`."""
         clean_text = (text or "").strip()
-        if not clean_text:
-            return {"mode": "blocked", "error": "微信发送内容不能为空。"}
+        raw_fp = (file_path or "").strip()
+        if not clean_text and not raw_fp:
+            return {"mode": "blocked", "error": "微信发送内容（文字或文件）不能同时为空。"}
         if not self.is_scope_authorized(scope_id):
             err = "当前协作组尚未获得「微信（OpenClaw 官方通道）」使用授权，已拦截外发（可在设置中心 → Tools → 外部软件 Tools 中开启授权）。"
             self.db.add_external_audit_log(
@@ -871,9 +1459,50 @@ class ExternalToolsManager:
             self._emit_updated()
             return {"mode": "blocked", "error": target_label}
 
+        resolved_file: pathlib.Path | None = None
+        src_group_label = ""
+        file_size = 0
+        if raw_fp:
+            ok_f, resolved_file, src_group_label, err_f = self.resolve_authorized_file_for_wechat(
+                scope_id=scope_id,
+                file_path=raw_fp,
+                source_group=source_group,
+            )
+            if not ok_f or resolved_file is None:
+                self.db.add_external_audit_log(
+                    WECHAT_CONNECTOR_ID,
+                    direction="blocked",
+                    actor=actor_name,
+                    target=target_label,
+                    summary=f"拦截微信文件发送：{err_f}",
+                    status="blocked",
+                )
+                self._emit_updated()
+                return {"mode": "blocked", "error": err_f}
+            file_size = resolved_file.stat().st_size
+
         conn = self._ensure_defaults()
         cfg = conn.get("config") or {}
         if is_owner and bool(cfg.get("direct_owner_send", True)):
+            if resolved_file is not None:
+                sent = await self.send_wechat_file(
+                    to_user_id=target_uid,
+                    file_path=resolved_file,
+                    caption=clean_text,
+                    actor=actor_name,
+                )
+                if sent.get("ok"):
+                    fname = resolved_file.name
+                    size_s = _format_file_size(file_size)
+                    cap_s = f"（附言：{clean_text[:50]}{'…' if len(clean_text) > 50 else ''}）" if clean_text else ""
+                    return {
+                        "mode": "sent",
+                        "target_label": target_label,
+                        "file_name": fname,
+                        "summary": f"已通过微信将文件「{fname}」（{size_s}）发送给 {target_label}{cap_s}",
+                    }
+                return {"mode": "blocked", "error": sent.get("error") or "微信文件发送失败"}
+
             sent = await self.send_wechat_text(to_user_id=target_uid, text=clean_text, actor=actor_name)
             if sent.get("ok"):
                 return {
@@ -883,25 +1512,42 @@ class ExternalToolsManager:
                 }
             return {"mode": "blocked", "error": sent.get("error") or "发送失败"}
 
-        card = {
+        card: dict[str, Any] = {
             "card_kind": "external_send_card",
             "status": "pending",
             "connector_id": WECHAT_CONNECTOR_ID,
             "connector_name": "微信（OpenClaw 官方通道）",
-            "title": f"待确认：通过微信发送给「{target_label}」",
+            "title": (
+                f"待确认：通过微信发送文件给「{target_label}」"
+                if resolved_file is not None
+                else f"待确认：通过微信发送给「{target_label}」"
+            ),
             "target_id": target_uid,
             "target_label": target_label,
             "is_owner": is_owner,
             "text": clean_text,
             "reason": (reason or "").strip(),
             "proposer": actor_name,
+            "scope_id": scope_id,
         }
+        if resolved_file is not None:
+            card["file_path"] = str(resolved_file)
+            card["file_name"] = resolved_file.name
+            card["file_size"] = file_size
+            card["file_size_label"] = _format_file_size(file_size)
+            card["source_group"] = source_group or ""
+            card["source_group_label"] = src_group_label
+        summary_log = (
+            f"已生成微信文件发送确认卡（{resolved_file.name} · {_format_file_size(file_size)}）"
+            if resolved_file is not None
+            else f"已生成微信发送确认卡（待用户核对正文后发送）：{clean_text[:90]}"
+        )
         self.db.add_external_audit_log(
             WECHAT_CONNECTOR_ID,
             direction="tool_call",
             actor=actor_name,
             target=target_label,
-            summary=f"已生成微信发送确认卡（待用户核对正文后发送）：{clean_text[:90]}",
+            summary=summary_log,
             status="pending_confirm",
         )
         self._emit_updated()
@@ -914,10 +1560,30 @@ class ExternalToolsManager:
         edited_text: str = "",
         actor: str = "user_confirmed",
     ) -> dict[str, Any]:
-        final_text = (edited_text or "").strip() or str(card.get("text") or "").strip()
+        final_text = (edited_text or "").strip() if edited_text is not None else str(card.get("text") or "").strip()
+        if not final_text and not card.get("file_path"):
+            final_text = str(card.get("text") or "").strip()
         target_uid = str(card.get("target_id") or "").strip()
-        if not target_uid or not final_text:
-            return {"ok": False, "error": "缺少接收对象或消息正文"}
+        file_path = str(card.get("file_path") or "").strip()
+        if not target_uid or (not final_text and not file_path):
+            return {"ok": False, "error": "缺少接收对象或发送内容"}
+        if file_path:
+            scope_id = str(card.get("scope_id") or "butler")
+            src_grp = str(card.get("source_group") or "")
+            ok_f, resolved, _, err_f = self.resolve_authorized_file_for_wechat(
+                scope_id=scope_id,
+                file_path=file_path,
+                source_group=src_grp,
+            )
+            if not ok_f or resolved is None:
+                return {"ok": False, "error": err_f or "待发送文件已失效或超出安全范围"}
+            return await self.send_wechat_file(
+                to_user_id=target_uid,
+                file_path=resolved,
+                caption=final_text,
+                actor=actor,
+                display_name=str(card.get("file_name") or resolved.name),
+            )
         return await self.send_wechat_text(to_user_id=target_uid, text=final_text, actor=actor)
 
     async def maybe_push_owner_card_notice(

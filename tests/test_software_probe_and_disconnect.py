@@ -1,0 +1,269 @@
+"""Tests for opt-in CLI probing, silent periodic refresh, dismissed software persistence, and disconnect alerts."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import pathlib
+import tempfile
+import unittest
+from unittest import mock
+
+import server
+from siliu.db import SiLiuV5DB
+from siliu.integrations import SoftwareRegistry
+
+
+ROOT_DIR = pathlib.Path(__file__).resolve().parent.parent
+WEB_DIR = ROOT_DIR / "web"
+
+
+class TestSoftwareProbeAndDisconnect(unittest.TestCase):
+    def test_01_unconfigured_gemini_cli_is_never_spawned_in_any_scan_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = SiLiuV5DB(pathlib.Path(tmp))
+            try:
+                reg = SoftwareRegistry(db)
+                fake_gem = str(pathlib.Path(tmp) / "fake-gemini")
+                pathlib.Path(fake_gem).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                os.chmod(fake_gem, 0o755)
+
+                def _fake_find_exec(candidates, bin_name):
+                    if bin_name == "gemini":
+                        return fake_gem
+                    return ""
+
+                clean_env = {k: v for k, v in os.environ.items() if k not in ("GEMINI_API_KEY", "GOOGLE_API_KEY")}
+                with (
+                    mock.patch.dict(os.environ, clean_env, clear=True),
+                    mock.patch("siliu.integrations.registry._find_exec", side_effect=_fake_find_exec),
+                    mock.patch("siliu.integrations.registry.subprocess.run") as m_sub,
+                    mock.patch("siliu.integrations.registry.AcpSessionRunner") as m_acp,
+                ):
+                    for mode in ("bootstrap", "manual", "periodic"):
+                        reg.scan_local_softwares(mode=mode)
+                    reg.scan_single_software("gemini-cli")
+
+                    self.assertEqual(m_sub.call_count, 0)
+                    self.assertEqual(m_acp.call_count, 0)
+                    gem = db.get_software("gemini-cli")
+                    self.assertIsNotNone(gem)
+                    self.assertEqual(gem["status"], "needs_login")
+                    self.assertIn("开发者密钥", gem["status_detail"])
+            finally:
+                db.close()
+
+    def test_02_periodic_scan_only_probes_connected_and_flags_disconnect_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = SiLiuV5DB(pathlib.Path(tmp))
+            try:
+                reg = SoftwareRegistry(db)
+                db.upsert_software(
+                    {
+                        "id": "antigravity",
+                        "name": "Antigravity",
+                        "kind": "acp",
+                        "binary_path": "/usr/local/bin/agy",
+                        "status": "connected",
+                        "status_detail": "已连接，可用模型 2 个",
+                        "models": ["gemini-2.5-flash", "gemini-2.5-pro"],
+                        "default_model": "gemini-2.5-flash",
+                        "sort_order": 1,
+                    }
+                )
+                db.upsert_software(
+                    {
+                        "id": "hermes",
+                        "name": "Hermes Agent",
+                        "kind": "acp",
+                        "binary_path": "/usr/local/bin/hermes",
+                        "status": "needs_login",
+                        "status_detail": "已安装，尚未接入",
+                        "models": ["default"],
+                        "default_model": "default",
+                        "sort_order": 8,
+                    }
+                )
+
+                def _fake_find_exec(candidates, bin_name):
+                    if bin_name == "agy":
+                        return "/usr/local/bin/agy"
+                    if bin_name == "hermes":
+                        return "/usr/local/bin/hermes"
+                    return ""
+
+                failed_proc = mock.Mock(returncode=1, stdout="", stderr="login expired")
+                with (
+                    mock.patch("siliu.integrations.registry._find_exec", side_effect=_fake_find_exec),
+                    mock.patch("siliu.integrations.registry.subprocess.run", return_value=failed_proc) as m_sub,
+                    mock.patch("siliu.integrations.registry.AcpSessionRunner") as m_acp,
+                ):
+                    reg.scan_local_softwares(mode="periodic")
+                    # Hermes was never connected, so AcpSessionRunner must never be spawned.
+                    self.assertEqual(m_acp.call_count, 0)
+                    # Antigravity WAS connected, so it gets checked once with NO_BROWSER=true.
+                    self.assertEqual(m_sub.call_count, 1)
+                    called_env = m_sub.call_args.kwargs.get("env") or {}
+                    self.assertEqual(called_env.get("NO_BROWSER"), "true")
+                    self.assertEqual(called_env.get("BROWSER"), "false")
+
+                    # Antigravity dropped offline -> flagged as disconnected_alert
+                    agy = db.get_software("antigravity")
+                    self.assertEqual(agy["status"], "needs_login")
+                    self.assertTrue((agy.get("extra") or {}).get("disconnected_alert"))
+                    self.assertEqual(len(reg.last_disconnected_softwares), 1)
+                    self.assertEqual(reg.last_disconnected_softwares[0]["id"], "antigravity")
+
+                    # Next periodic run must NOT re-spawn Antigravity now that it is offline!
+                    m_sub.reset_mock()
+                    reg.scan_local_softwares(mode="periodic")
+                    self.assertEqual(m_sub.call_count, 0)
+            finally:
+                db.close()
+
+    def test_03_dismiss_restore_and_dismiss_alert_routes(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                app = server.V5AppServer(pathlib.Path(tmp), auto_scan_on_boot=False)
+                try:
+                    app.db.upsert_software(
+                        {
+                            "id": "gemini-cli",
+                            "name": "Gemini CLI",
+                            "kind": "acp",
+                            "binary_path": "/usr/local/bin/gemini",
+                            "status": "needs_login",
+                            "status_detail": "已安装，尚未接入",
+                            "models": ["Auto"],
+                            "default_model": "Auto",
+                            "sort_order": 5,
+                        }
+                    )
+                    app.db.upsert_software(
+                        {
+                            "id": "codex",
+                            "name": "Codex",
+                            "kind": "codex_app_server",
+                            "binary_path": "/usr/local/bin/codex",
+                            "status": "connected",
+                            "status_detail": "已连接",
+                            "models": ["gpt-5.4"],
+                            "default_model": "gpt-5.4",
+                            "sort_order": 2,
+                        }
+                    )
+
+                    # 1. Remove built-in software -> added to dismissed list & excluded from future scans
+                    st_del, res_del = await app.route_api("DELETE", "/api/softwares/gemini-cli", {}, {})
+                    self.assertEqual(st_del, 200)
+                    self.assertIn("gemini-cli", [d["id"] for d in res_del["dismissed_softwares"]])
+                    self.assertIsNone(app.db.get_software("gemini-cli"))
+
+                    with mock.patch("siliu.integrations.registry._find_exec", return_value=""):
+                        st_scan, res_scan = await app.route_api("POST", "/api/softwares/scan", {}, {})
+                    self.assertEqual(st_scan, 200)
+                    self.assertNotIn("gemini-cli", [s["id"] for s in res_scan["softwares"]])
+                    self.assertIn("gemini-cli", [d["id"] for d in res_scan["dismissed_softwares"]])
+
+                    # 2. Restore built-in software -> reappears and leaves dismissed list
+                    with mock.patch("siliu.integrations.registry._find_exec", return_value="/usr/local/bin/gemini"):
+                        st_rest, res_rest = await app.route_api("POST", "/api/softwares/gemini-cli/restore", {}, {})
+                    self.assertEqual(st_rest, 200)
+                    self.assertIn("gemini-cli", [s["id"] for s in res_rest["softwares"]])
+                    self.assertNotIn("gemini-cli", [d["id"] for d in res_rest["dismissed_softwares"]])
+
+                    # 3. Codex went from connected -> not_found during step 1 scan, so disconnect alert is already active!
+                    cx_after_scan = app.db.get_software("codex")
+                    self.assertTrue((cx_after_scan.get("extra") or {}).get("disconnected_alert"))
+
+                    st_dis, res_dis = await app.route_api("POST", "/api/softwares/codex/dismiss-alert", {}, {})
+                    self.assertEqual(st_dis, 200)
+                    cx = next(s for s in res_dis["softwares"] if s["id"] == "codex")
+                    self.assertFalse((cx.get("extra") or {}).get("disconnected_alert"))
+
+                    # Reconnect codex, then verify runtime mark_software_disconnected triggers alert again
+                    app.db.upsert_software({**cx_after_scan, "status": "connected", "status_detail": "已重新连接"})
+                    marked = app.registry.mark_software_disconnected("codex", "登录已过期")
+                    self.assertIsNotNone(marked)
+                    self.assertTrue((marked.get("extra") or {}).get("disconnected_alert"))
+
+                    st_dis_all, res_dis_all = await app.route_api("POST", "/api/softwares/all/dismiss-alert", {}, {})
+                    self.assertEqual(st_dis_all, 200)
+                    cx2 = next(s for s in res_dis_all["softwares"] if s["id"] == "codex")
+                    self.assertFalse((cx2.get("extra") or {}).get("disconnected_alert"))
+                finally:
+                    await app.shutdown()
+
+        asyncio.run(_run())
+
+    def test_04_orchestrator_runtime_auth_failure_downgrades_and_emits_disconnect(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                app = server.V5AppServer(pathlib.Path(tmp), auto_scan_on_boot=False)
+                events: list[dict] = []
+                app.orch.set_broadcaster(events.append)
+                try:
+                    app.db.upsert_software(
+                        {
+                            "id": "custom-api-1",
+                            "name": "Test API",
+                            "kind": "openai_api",
+                            "binary_path": "",
+                            "status": "connected",
+                            "status_detail": "已连接",
+                            "models": ["test-model"],
+                            "default_model": "test-model",
+                            "extra": {"base_url": "https://api.example.com/v1", "api_key": "sk-invalid"},
+                        }
+                    )
+                    sw = app.db.get_software("custom-api-1")
+                    with mock.patch.object(
+                        app.registry,
+                        "run_custom_software_turn",
+                        side_effect=RuntimeError("HTTP 401 Unauthorized: invalid_api_key"),
+                    ):
+                        with self.assertRaises(RuntimeError):
+                            await app.orch._execute_tracked_turn(
+                                sw=sw,
+                                runner_key="test:custom-api-1",
+                                target_cwd=tmp,
+                                prompt_text="hello",
+                                model="test-model",
+                                effort="",
+                                effective_perm="read",
+                                danger_patterns=[],
+                                get_ext_session_id=lambda: "",
+                                enable_health_watcher=False,
+                                timeout=5.0,
+                            )
+
+                    updated = app.db.get_software("custom-api-1")
+                    self.assertEqual(updated["status"], "needs_login")
+                    self.assertTrue((updated.get("extra") or {}).get("disconnected_alert"))
+                    self.assertTrue(any(e.get("type") == "software_disconnected" for e in events))
+                finally:
+                    await app.shutdown()
+
+        asyncio.run(_run())
+
+    def test_05_frontend_disconnect_alert_and_bilingual_wiring(self) -> None:
+        html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+        app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+        css = (WEB_DIR / "styles.css").read_text(encoding="utf-8")
+        i18n_js = (WEB_DIR / "i18n.js").read_text(encoding="utf-8")
+
+        self.assertIn('id="swmgr-disconnect-banner"', html)
+        self.assertIn('id="settings-models-disconnect-badge"', html)
+        self.assertIn('case "software_disconnected":', app_js)
+        self.assertIn("/api/softwares/${sw.id}/check", app_js)
+        self.assertIn("/api/softwares/${sw.id}/dismiss-alert", app_js)
+        self.assertIn("/api/softwares/${ds.id}/restore", app_js)
+        self.assertIn(".swmgr-disconnect-banner", css)
+        self.assertIn(".sw-disconnect-badge", css)
+        self.assertIn('"Test & Connect"', i18n_js)
+        self.assertIn('"Recheck Connection"', i18n_js)
+        self.assertIn('"Hidden Local Apps ($1)"', i18n_js)
+
+
+if __name__ == "__main__":
+    unittest.main()

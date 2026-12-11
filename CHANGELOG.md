@@ -4,7 +4,18 @@ All notable changes to **UniTable** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-11
+
+### Added
+- **One-step launch scripts & single-instance data lock**: Added cross-platform `start.command` / `start.sh` / `start.bat`, `--open` browser launch flag, and exclusive `.server.lock` (`siliu/data_lock.py`) to prevent concurrent database writes or duplicate WeChat polling.
+- **Global Butler read-only cross-group file inspection**: Added `group-files` and `read-group-file` via the scoped local gateway so Global Butler can inspect group deliverables and read long files in paginated chunks without 200-char truncation while keeping single-group members isolated.
+- **WeChat (OpenClaw iLink) file & image attachment sending**: Added pure-Python stdlib AES-128-ECB + PKCS#7 CDN upload and `file_item` / `image_item` sending with workspace path boundaries, CDN host allowlisting, and bilingual attachment details on confirmation cards.
+- **Workflow skills, inline WeChat/setup cards, and 3-step first-launch guidance** in `README.md` and `docs/QUICKSTART.md`.
+
+### Changed
+- Hardened read-only `siliu-tool` allowlisting (accepting benign `cd <workspace> && ... 2>&1`), bypassed system proxies for local loopback gateway calls, and added automatic stale Butler session recovery when the Butler workspace path changes.
+
+## [1.0.0] - 2026-12-03
 
 ### Added
 - Official open-source launch under the **UniTable** brand and **Apache License 2.0** (`LICENSE`, `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, `pyproject.toml`, and GitHub CI/templates).

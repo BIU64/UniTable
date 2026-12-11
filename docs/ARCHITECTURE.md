@@ -33,12 +33,12 @@ flowchart LR
 | `siliu/policy.py` | Workspace path boundary enforcement (`Path.is_relative_to`), dangerous shell command detection, read-only command whitelist, and connection-type classification. |
 | `siliu/workspace.py` | File locking, pre-write snapshot backups, unified diff generation, rollback, isolated working copy management, and public `.siliu/` log handling. |
 | `siliu/harness.py` | Structured delivery package assembly, protocol rules, context truncation guards, and role prompt composition. |
-| `siliu/tool_gateway.py` & `siliu/toolkit.py` | Scoped local HTTP gateway (`siliu-tool`) exposing structured cards, file extraction, followups, and read-only lookups with per-member/per-turn isolation tokens. |
+| `siliu/tool_gateway.py` & `siliu/toolkit.py` | Scoped local HTTP gateway (`siliu-tool`) exposing structured cards, file extraction, Global Butler read-only cross-group file inspection (`group-files` / `read-group-file`), followups, and read-only lookups with per-member/per-turn isolation tokens. |
 | `siliu/integrations/` | Modular connectors: `core_runners.py` (ACP, Codex App-Server, Claude Code, CLI), `api_runner.py` (OpenAI + Anthropic streaming & tool calls), `desktop_cdp.py`, `web_browser.py`, `pty_runner.py`, `providers.py`, and `registry.py`. |
 | `siliu/memory_engine.py` | Global five-section user profile, project folder wiki index, group consensus sync, and periodic idle consolidation. |
 | `siliu/skills_engine.py` | Read-only scanner for local `SKILL.md` directories (`.dsh/skills`, `.agents/skills`, `.claude/skills`, custom DB, and built-ins) with permission filtering. |
 | `siliu/butler_hub.py` & `siliu/user_comm.py` | Global Butler cross-group read/dispatch engine, DND schedule, desktop presence heartbeat, ordered multi-channel relay, and short-code reply routing. |
-| `siliu/external_tools.py` | Optional WeChat (OpenClaw official iLink Bot protocol) QR pairing, owner-only command/approval authorization, and audit logging. |
+| `siliu/external_tools.py` | Optional WeChat (OpenClaw official iLink Bot protocol) QR pairing, text and AES-128-ECB CDN file/image sending, owner-only command/approval authorization, and audit logging. |
 | `siliu/model_profiles.py`, `model_catalog.py`, `model_eval_sync.py` | Canonical model normalization, per-task preference tracking, prompt-hint layer, and optional metadata sync. |
 | `web/` | Single-page vanilla web client (`index.html`, `app.js`, `v4_workbench.js`, `styles.css`, `i18n.js`, `qr_local.js`). |
 
@@ -81,3 +81,4 @@ Project-level collaboration artifacts stored inside a bound project folder live 
    - Deleting a group defaults to `delete_folder=False` and refuses to delete non-default user project folders or folders shared across multiple groups.
    - Settings endpoints return masked secrets (`_safe_settings()`), preventing plaintext API keys from leaking into frontend payloads or diagnostics logs.
    - Remote WeChat approval and cross-group management commands require authenticated owner verification (`is_owner`).
+   - Outbound WeChat file/image uploads enforce workspace path boundaries (`Path.is_relative_to`), block internal `.siliu/` / secret / `.db` files, restrict CDN uploads to `*.weixin.qq.com` (or loopback in tests), and require confirmation cards for non-owner contacts or when direct owner send is disabled.

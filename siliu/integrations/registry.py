@@ -79,6 +79,41 @@ _HERMES_NONCHAT_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Force non-interactive behavior during background software probes so local CLIs
+# never launch browser OAuth popups or hang waiting for terminal consent.
+_NON_INTERACTIVE_PROBE_ENV: dict[str, str] = {
+    "NO_BROWSER": "true",
+    "BROWSER": "false",
+    "CI": "1",
+}
+
+BUILTIN_SOFTWARE_LABELS: dict[str, str] = {
+    "antigravity": "Antigravity",
+    "codex": "Codex",
+    "claude-code": "Claude Code",
+    "deepseek": "DeepSeek Harness",
+    "gemini-cli": "Gemini CLI",
+    "workbuddy": "WorkBuddy",
+    "doubao-work": "豆包工作",
+    "hermes": "Hermes Agent",
+    "grok": "Grok Build",
+    "openclaw": "OpenClaw",
+    "opencode": "OpenCode",
+    "qwen-code": "Qwen Code",
+    "kimi-cli": "Kimi CLI",
+    "lmstudio": "LM Studio",
+    "ollama": "Ollama",
+    "google-flow": "Google Flow",
+}
+
+
+def _merge_non_interactive_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update(_NON_INTERACTIVE_PROBE_ENV)
+    if extra:
+        env.update(extra)
+    return env
+
 
 def _open_folder_in_os(folder_path: str) -> bool:
     """Open a local folder in the OS file manager safely across macOS, Linux, and Windows."""
@@ -401,24 +436,168 @@ class SoftwareRegistry:
         self._api_runner = InferenceApiRunner()
         self._lock = threading.Lock()
         self.last_new_models: dict[str, list[str]] = {}
+        self.last_disconnected_softwares: list[dict[str, Any]] = []
 
-    def scan_local_softwares(self) -> list[dict[str, Any]]:
-        """Discover local CLI tools, desktop apps, web tools, and HTTP model servers in parallel."""
+    def list_dismissed_builtin_softwares(self) -> list[dict[str, str]]:
+        """Return user-removed built-in softwares so the UI can offer one-click restore."""
+        dismissed = self.db.get_dismissed_softwares()
+        out: list[dict[str, str]] = []
+        for sid in dismissed:
+            if sid in BUILTIN_SOFTWARE_LABELS:
+                out.append({"id": sid, "name": BUILTIN_SOFTWARE_LABELS[sid]})
+        return out
+
+    def close_runners_for_software(self, sw_id: str) -> None:
+        """Close cached runners bound to a specific software so stale sessions are discarded."""
+        sid = str(sw_id or "").strip()
+        if not sid:
+            return
+        with self._lock:
+            keys = [k for k, r in self._runners.items() if getattr(r, "sw_id", "") == sid or sid in k]
+            runners = [self._runners.pop(k) for k in keys]
+        for r in runners:
+            try:
+                r.close()
+            except Exception:
+                pass
+
+    def mark_software_disconnected(
+        self,
+        sw_id: str,
+        reason: str,
+        *,
+        status: str = "needs_login",
+    ) -> dict[str, Any] | None:
+        """Downgrade a previously connected software to offline/needs_login and raise a UI alert."""
+        sid = str(sw_id or "").strip()
+        if not sid:
+            return None
+        cur = self.db.get_software(sid)
+        if not cur or cur.get("status") != "connected":
+            return None
+        clean_reason = str(reason or "连接已断开，请重新登录后再试").strip()[:160]
+        self.close_runners_for_software(sid)
+        self.db.upsert_software(
+            {
+                **cur,
+                "status": status,
+                "status_detail": clean_reason,
+                "extra": {
+                    **(cur.get("extra") or {}),
+                    "ever_connected": True,
+                    "disconnected_alert": True,
+                    "disconnected_reason": clean_reason,
+                    "disconnected_at": round(time.time(), 2),
+                },
+            }
+        )
+        self.db.log_diagnostic(
+            f"{cur.get('name') or sid} 已掉线：{clean_reason}",
+            f"原状态：已连接 -> 当前状态：{status}",
+            level="warn",
+            sw_id=sid,
+        )
+        updated = self.db.get_software(sid)
+        self.last_disconnected_softwares = [
+            {
+                "id": sid,
+                "name": (updated or cur).get("name") or sid,
+                "status": status,
+                "reason": clean_reason,
+            }
+        ]
+        return updated
+
+    def scan_single_software(self, sw_id: str) -> list[dict[str, Any]]:
+        """Explicitly probe and refresh one software on user action (restoring it if dismissed)."""
+        sid = str(sw_id or "").strip()
+        if not sid:
+            return self.db.list_softwares()
+        self.db.restore_dismissed_software(sid)
+        return self.scan_local_softwares(mode="single", target_sw_ids={sid})
+
+    def scan_local_softwares(
+        self,
+        *,
+        mode: str = "auto",
+        target_sw_ids: set[str] | list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Discover local CLI tools, desktop apps, web tools, and HTTP model servers safely.
+
+        Modes:
+        - ``periodic``: background 6-hour refresh — ONLY probes softwares currently in
+          ``connected`` state to sync new models/quotas and detect unexpected logouts.
+          Never spawns unconnected or unconfigured CLIs.
+        - ``single``: explicit user-triggered check for ``target_sw_ids`` only.
+        - ``auto`` / ``manual`` / ``bootstrap``: detects binary presence for all non-dismissed
+          built-ins, but only actively spawns probe processes for softwares that are already
+          connected, have a saved API key, or support non-interactive local status checks.
+        """
+        norm_mode = str(mode or "auto").strip().lower()
+        target_set = {str(x).strip() for x in target_sw_ids if str(x).strip()} if target_sw_ids else None
+        existing_all = self.db.list_softwares()
+        existing_map = {s["id"]: s for s in existing_all}
+        is_bootstrap = len(existing_all) == 0
+        dismissed_set = set(self.db.get_dismissed_softwares())
+        if target_set:
+            dismissed_set -= target_set
+
+        def _should_include(sw_id: str) -> bool:
+            if target_set is not None:
+                return sw_id in target_set
+            if sw_id in dismissed_set:
+                return False
+            if norm_mode == "periodic":
+                prev = existing_map.get(sw_id)
+                return bool(prev and prev.get("status") == "connected")
+            return True
+
+        def _should_active_probe(sw_id: str, prev_sw: dict[str, Any] | None, *, safe_readonly: bool = False) -> bool:
+            if norm_mode == "single" and (target_set is None or sw_id in target_set):
+                return True
+            if prev_sw and prev_sw.get("status") == "connected":
+                return True
+            if prev_sw and str((prev_sw.get("extra") or {}).get("api_key") or "").strip():
+                return True
+            if norm_mode == "periodic":
+                return False
+            if safe_readonly:
+                return True
+            return False
 
         def _probe_agy() -> dict[str, Any]:
             agy_bin = _find_exec(AGY_PATHS, "agy")
+            prev_agy = existing_map.get("antigravity")
             if not agy_bin:
                 return {
                     "id": "antigravity", "name": "Antigravity", "icon_text": "Ag", "icon_bg": "#e0e7ff", "icon_fg": "#3730a3",
                     "kind": "acp", "binary_path": "", "status": "not_found", "status_detail": "本机未找到 agy 程序",
                     "models": [], "default_model": "", "quota": {"supported": False}, "sort_order": 1,
                 }
+            if not _should_active_probe("antigravity", prev_agy, safe_readonly=True):
+                return {
+                    **(prev_agy or {}),
+                    "id": "antigravity", "name": "Antigravity", "icon_text": "Ag", "icon_bg": "#e0e7ff", "icon_fg": "#3730a3",
+                    "kind": "acp", "binary_path": agy_bin,
+                    "status": (prev_agy or {}).get("status") or "needs_login",
+                    "status_detail": (prev_agy or {}).get("status_detail") or "已安装，需要登录",
+                    "models": (prev_agy or {}).get("models") or ["gemini-2.5-flash", "gemini-2.5-pro"],
+                    "default_model": (prev_agy or {}).get("default_model") or "gemini-2.5-flash",
+                    "quota": {"supported": False}, "sort_order": 1,
+                }
             try:
-                agy_env = dict(os.environ)
+                agy_env = _merge_non_interactive_env()
                 cur_gd = agy_env.get("GODEBUG", "").strip()
                 if "http2client=0" not in cur_gd:
                     agy_env["GODEBUG"] = f"{cur_gd},http2client=0" if cur_gd else "http2client=0"
-                res = subprocess.run([agy_bin, "models"], capture_output=True, text=True, timeout=10, env=agy_env)
+                res = subprocess.run(
+                    [agy_bin, "models"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    env=agy_env,
+                )
                 lines = [
                     ln.split("\t")[0].strip()
                     for ln in res.stdout.splitlines()
@@ -443,14 +622,33 @@ class SoftwareRegistry:
 
         def _probe_codex() -> dict[str, Any]:
             codex_bin = _find_exec(CODEX_PATHS, "codex")
+            prev_cx = existing_map.get("codex")
             if not codex_bin:
                 return {
                     "id": "codex", "name": "Codex", "icon_text": "Cx", "icon_bg": "#dcfce7", "icon_fg": "#166534",
                     "kind": "codex_app_server", "binary_path": "", "status": "not_found", "status_detail": "未找到 Codex 程序",
                     "models": [], "default_model": "", "quota": {"supported": False}, "sort_order": 2,
                 }
+            if not _should_active_probe("codex", prev_cx, safe_readonly=True):
+                return {
+                    **(prev_cx or {}),
+                    "id": "codex", "name": "Codex", "icon_text": "Cx", "icon_bg": "#dcfce7", "icon_fg": "#166534",
+                    "kind": "codex_app_server", "binary_path": codex_bin,
+                    "status": (prev_cx or {}).get("status") or "needs_login",
+                    "status_detail": (prev_cx or {}).get("status_detail") or "已安装，需要登录 ChatGPT 账号",
+                    "models": (prev_cx or {}).get("models") or ["gpt-5.4", "gpt-5.3-codex"],
+                    "default_model": (prev_cx or {}).get("default_model") or "gpt-5.4",
+                    "quota": {"supported": False}, "sort_order": 2,
+                }
             try:
-                lres = subprocess.run([codex_bin, "login", "status"], capture_output=True, text=True, timeout=6)
+                lres = subprocess.run(
+                    [codex_bin, "login", "status"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=6,
+                    env=_merge_non_interactive_env(),
+                )
                 out = (lres.stdout + lres.stderr).strip()
                 logged_in = lres.returncode == 0 and ("logged in" in out.lower() or "chatgpt" in out.lower())
                 if logged_in:
@@ -482,7 +680,7 @@ class SoftwareRegistry:
 
         def _probe_claude_code() -> dict[str, Any]:
             claude_bin = _find_exec(CLAUDE_PATHS, "claude")
-            prev_c = self.db.get_software("claude-code") or {}
+            prev_c = existing_map.get("claude-code") or {}
             c_extra = dict(prev_c.get("extra") or {})
             saved_key = str(c_extra.get("api_key") or "").strip()
             if not claude_bin:
@@ -492,14 +690,19 @@ class SoftwareRegistry:
                     "models": [], "default_model": "", "quota": {"supported": False}, "sort_order": 3,
                 }
             models = ["sonnet", "opus", "haiku"]
-            c_env = dict(os.environ)
-            if saved_key:
-                c_env["ANTHROPIC_API_KEY"] = saved_key
+            c_env = _merge_non_interactive_env({"ANTHROPIC_API_KEY": saved_key} if saved_key else None)
             logged_in = bool(saved_key)
             detail_msg = "已连接（已配置密钥），可用模型 3 个"
-            if not logged_in:
+            if not logged_in and _should_active_probe("claude-code", prev_c or None, safe_readonly=True):
                 try:
-                    ares = subprocess.run([claude_bin, "auth", "status"], capture_output=True, text=True, timeout=5, env=c_env)
+                    ares = subprocess.run(
+                        [claude_bin, "auth", "status"],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        env=c_env,
+                    )
                     out = (ares.stdout + ares.stderr).strip()
                     low = out.lower()
                     if ares.returncode == 0 and ("logged in" in low or '"loggedin":true' in low.replace(" ", "") or "subscription" in low or "api" in low) and "not logged in" not in low:
@@ -518,20 +721,33 @@ class SoftwareRegistry:
 
         def _probe_deepseek() -> dict[str, Any]:
             dsh_bin = _find_exec(DSH_PATHS, "dsh")
+            prev_dsh = existing_map.get("deepseek")
             if not dsh_bin:
                 return {
                     "id": "deepseek", "name": "DeepSeek Harness", "icon_text": "DS", "icon_bg": "#dbeafe", "icon_fg": "#1d4ed8",
                     "kind": "acp", "binary_path": "", "status": "not_found", "status_detail": "未找到 DeepSeek Harness",
                     "models": [], "default_model": "", "quota": {"supported": False}, "sort_order": 4,
                 }
-            dsh_models = ["deepseek-flash", "deepseek-chat", "deepseek-reasoner"]
+            dsh_models = list((prev_dsh or {}).get("models") or ["deepseek-flash", "deepseek-chat", "deepseek-reasoner"])
+            if not _should_active_probe("deepseek", prev_dsh, safe_readonly=is_bootstrap):
+                return {
+                    "id": "deepseek", "name": "DeepSeek Harness", "icon_text": "DS", "icon_bg": "#dbeafe", "icon_fg": "#1d4ed8",
+                    "kind": "acp", "binary_path": dsh_bin,
+                    "status": (prev_dsh or {}).get("status") or "needs_login",
+                    "status_detail": (prev_dsh or {}).get("status_detail") or "已安装，尚未接入（点「测试并连接」或打开桌面端登录后启用）",
+                    "models": dsh_models,
+                    "default_model": (prev_dsh or {}).get("default_model") or dsh_models[0],
+                    "quota": {"supported": False},
+                    "extra": dict((prev_dsh or {}).get("extra") or {}),
+                    "sort_order": 4,
+                }
             dsh_status = "connected"
             dsh_detail = "已连接（复用桌面端登录账号），可用模型 3 个"
             dsh_efforts: dict[str, Any] = {}
             try:
                 probe = AcpSessionRunner(
                     "deepseek", [dsh_bin, "--profile", "acp"], str(self.db.workspaces_dir),
-                    extra_env={"DSH_PERMISSION_MODE": "read-only"},
+                    extra_env={**_NON_INTERACTIVE_PROBE_ENV, "DSH_PERMISSION_MODE": "read-only"},
                 )
                 try:
                     probe.ensure_started()
@@ -557,18 +773,51 @@ class SoftwareRegistry:
 
         def _probe_gemini() -> dict[str, Any]:
             gem_bin = _find_exec(GEMINI_PATHS, "gemini")
-            prev_gem = self.db.get_software("gemini-cli") or {}
+            prev_gem = existing_map.get("gemini-cli") or {}
             gem_extra = dict(prev_gem.get("extra") or {})
             saved_gem_key = str(gem_extra.get("api_key") or "").strip()
+            env_gem_key = str(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+            effective_key = saved_gem_key or env_gem_key
             if not gem_bin:
                 return {
                     "id": "gemini-cli", "name": "Gemini CLI", "icon_text": "Gm", "icon_bg": "#fef3c7", "icon_fg": "#92400e",
                     "kind": "acp", "binary_path": "", "status": "not_found", "status_detail": "未找到 Gemini CLI",
                     "models": [], "default_model": "", "quota": {"supported": False}, "sort_order": 5,
                 }
-            g_models = ["Auto", "gemini-2.5-pro", "gemini-2.5-flash"]
+            g_models = list(prev_gem.get("models") or ["Auto", "gemini-2.5-pro", "gemini-2.5-flash"])
+            # Never spawn Gemini CLI without an API key — its consumer OAuth channel is shut down
+            # and spawning it without a key repeatedly pops up Google browser login windows.
+            if not effective_key:
+                return {
+                    "id": "gemini-cli", "name": "Gemini CLI", "icon_text": "Gm", "icon_bg": "#fef3c7", "icon_fg": "#92400e",
+                    "kind": "acp", "binary_path": gem_bin, "status": "needs_login",
+                    "status_detail": "已安装，个人账号通道已停服，请先在下方填入开发者密钥后再连接（或直接使用 Antigravity）",
+                    "models": g_models, "default_model": prev_gem.get("default_model") or g_models[0],
+                    "quota": {"supported": False}, "extra": gem_extra, "sort_order": 5,
+                }
+            if not _should_active_probe("gemini-cli", prev_gem or None, safe_readonly=False):
+                return {
+                    "id": "gemini-cli", "name": "Gemini CLI", "icon_text": "Gm", "icon_bg": "#fef3c7", "icon_fg": "#92400e",
+                    "kind": "acp", "binary_path": gem_bin,
+                    "status": prev_gem.get("status") or "needs_login",
+                    "status_detail": prev_gem.get("status_detail") or "已安装，尚未接入（点「测试并连接」验证开发者密钥后启用）",
+                    "models": g_models, "default_model": prev_gem.get("default_model") or g_models[0],
+                    "quota": {"supported": False}, "extra": gem_extra, "sort_order": 5,
+                }
+            gem_env: dict[str, str] = {
+                **_NON_INTERACTIVE_PROBE_ENV,
+                "GEMINI_API_KEY": effective_key,
+                "GOOGLE_API_KEY": effective_key,
+            }
             try:
-                mres = subprocess.run([gem_bin, "models", "-o", "json"], capture_output=True, text=True, timeout=5)
+                mres = subprocess.run(
+                    [gem_bin, "models", "-o", "json"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    env=_merge_non_interactive_env(gem_env),
+                )
                 if mres.returncode == 0 and mres.stdout.strip().startswith("["):
                     arr = json.loads(mres.stdout)
                     names = [x.get("name") or x.get("id") for x in arr if isinstance(x, dict) and (x.get("name") or x.get("id"))]
@@ -577,11 +826,7 @@ class SoftwareRegistry:
             except Exception:
                 pass
             gem_status = "needs_login"
-            gem_detail = "已安装，需要配置可用账号或开发者密钥"
-            gem_env: dict[str, str] = {}
-            if saved_gem_key:
-                gem_env["GEMINI_API_KEY"] = saved_gem_key
-                gem_env["GOOGLE_API_KEY"] = saved_gem_key
+            gem_detail = "已安装，需要配置可用开发者密钥"
             probe_cwd = tempfile.gettempdir()
             probe_g = AcpSessionRunner("gemini-cli", [gem_bin, "--acp", "--skip-trust"], probe_cwd, extra_env=gem_env)
             try:
@@ -592,12 +837,12 @@ class SoftwareRegistry:
                     if "no longer supported" in err_str.lower() or "antigravity" in err_str.lower():
                         gem_detail = "个人账号通道已停服（请用 Antigravity 或在设置填入密钥）"
                     else:
-                        gem_detail = f"需要重新登录或配置密钥（{err_str[:46]}）"
+                        gem_detail = f"密钥验证失败或连接超时（{err_str[:46]}）"
                 else:
                     gem_status = "connected"
                     gem_detail = f"已连接，可用模型 {len(g_models)} 个"
             except Exception as exc:
-                gem_detail = f"需要登录或配置密钥（{str(exc)[:42]}）"
+                gem_detail = f"密钥验证失败或连接超时（{str(exc)[:42]}）"
             finally:
                 probe_g.close()
             return {
@@ -624,7 +869,7 @@ class SoftwareRegistry:
             key_env_names: list[str] | None = None,
         ) -> dict[str, Any]:
             bpath = _find_exec(candidates, bin_name)
-            prev_sw = self.db.get_software(sw_id) or {}
+            prev_sw = existing_map.get(sw_id) or {}
             sw_extra = dict(prev_sw.get("extra") or {})
             saved_key = str(sw_extra.get("api_key") or "").strip()
             if not bpath:
@@ -633,16 +878,32 @@ class SoftwareRegistry:
                     "kind": "acp", "binary_path": "", "status": "not_found", "status_detail": f"未安装 {bin_name}",
                     "models": [], "default_model": "", "quota": {"supported": False}, "sort_order": sort_order,
                 }
-            models = list(fallback_models)
-            extra_env: dict[str, str] = {}
+            models = list(prev_sw.get("models") or fallback_models)
+            if not _should_active_probe(sw_id, prev_sw or None, safe_readonly=False):
+                return {
+                    "id": sw_id, "name": name, "icon_text": icon_text, "icon_bg": icon_bg, "icon_fg": icon_fg,
+                    "kind": "acp", "binary_path": bpath,
+                    "status": prev_sw.get("status") or "needs_login",
+                    "status_detail": prev_sw.get("status_detail") or f"已安装 {name}，尚未接入（点「测试并连接」后启用）",
+                    "models": models, "default_model": prev_sw.get("default_model") or (models[0] if models else "default"),
+                    "quota": {"supported": False}, "extra": sw_extra, "sort_order": sort_order,
+                }
+            extra_env: dict[str, str] = dict(_NON_INTERACTIVE_PROBE_ENV)
             if saved_key and key_env_names:
                 for env_k in key_env_names:
                     extra_env[env_k] = saved_key
 
             if models_cmd:
                 try:
-                    full_env = {**os.environ, **extra_env}
-                    mres = subprocess.run([bpath, *models_cmd], capture_output=True, text=True, timeout=5, env=full_env)
+                    full_env = _merge_non_interactive_env(extra_env)
+                    mres = subprocess.run(
+                        [bpath, *models_cmd],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        env=full_env,
+                    )
                     if mres.returncode == 0 and mres.stdout.strip():
                         parsed = [
                             ln.split()[0].strip()
@@ -656,7 +917,14 @@ class SoftwareRegistry:
 
             if check_cmd:
                 try:
-                    cres = subprocess.run([bpath, *check_cmd], capture_output=True, text=True, timeout=5)
+                    cres = subprocess.run(
+                        [bpath, *check_cmd],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        env=_merge_non_interactive_env(extra_env),
+                    )
                     if cres.returncode != 0:
                         return {
                             "id": sw_id, "name": name, "icon_text": icon_text, "icon_bg": icon_bg, "icon_fg": icon_fg,
@@ -795,18 +1063,26 @@ class SoftwareRegistry:
 
             if pref_mode == "pty_cli" and db_cli:
                 cli_ok = False
-                try:
-                    ares = subprocess.run([db_cli, "auth", "status", "--verify"], capture_output=True, text=True, timeout=4)
-                    out_low = (ares.stdout + ares.stderr).lower()
-                    if ares.returncode == 0 and "not" not in out_low and "未登录" not in out_low:
-                        cli_ok = True
-                except Exception:
-                    pass
+                if _should_active_probe("doubao-work", prev_db or None, safe_readonly=False):
+                    try:
+                        ares = subprocess.run(
+                            [db_cli, "auth", "status", "--verify"],
+                            stdin=subprocess.DEVNULL,
+                            capture_output=True,
+                            text=True,
+                            timeout=4,
+                            env=_merge_non_interactive_env(),
+                        )
+                        out_low = (ares.stdout + ares.stderr).lower()
+                        if ares.returncode == 0 and "not" not in out_low and "未登录" not in out_low:
+                            cli_ok = True
+                    except Exception:
+                        pass
                 return {
                     "id": "doubao-work", "name": "豆包工作", "icon_text": "豆", "icon_bg": "#e0f2fe", "icon_fg": "#0369a1",
                     "kind": "pty_cli", "binary_path": db_cli,
                     "status": "connected" if cli_ok else "needs_login",
-                    "status_detail": "已连接豆包官方终端工具" if cli_ok else "已安装 doubao 终端工具，请在终端运行 doubao login 扫码登录",
+                    "status_detail": "已连接豆包官方终端工具" if cli_ok else "已安装 doubao 终端工具，请在终端运行 doubao login 扫码登录后点「测试并连接」",
                     "models": default_models, "default_model": default_models[0],
                     "quota": {"supported": False}, "extra": db_extra, "sort_order": 7,
                 }
@@ -863,71 +1139,99 @@ class SoftwareRegistry:
                 }
             return None
 
-        tasks: list[Callable[[], dict[str, Any] | None]] = [
-            _probe_agy,
-            _probe_codex,
-            _probe_claude_code,
-            _probe_deepseek,
-            _probe_gemini,
-            _probe_workbuddy,
-            _probe_doubao_work,
-            lambda: _probe_generic_acp(
-                sw_id="hermes", name="Hermes Agent", icon_text="Hm", icon_bg="#fae8ff", icon_fg="#86198f",
-                candidates=HERMES_PATHS, bin_name="hermes", acp_args=["acp", "--accept-hooks"],
-                fallback_models=["default"], sort_order=8, check_cmd=["acp", "--check"],
+        task_specs: list[tuple[str, Callable[[], dict[str, Any] | None]]] = [
+            ("antigravity", _probe_agy),
+            ("codex", _probe_codex),
+            ("claude-code", _probe_claude_code),
+            ("deepseek", _probe_deepseek),
+            ("gemini-cli", _probe_gemini),
+            ("workbuddy", _probe_workbuddy),
+            ("doubao-work", _probe_doubao_work),
+            (
+                "hermes",
+                lambda: _probe_generic_acp(
+                    sw_id="hermes", name="Hermes Agent", icon_text="Hm", icon_bg="#fae8ff", icon_fg="#86198f",
+                    candidates=HERMES_PATHS, bin_name="hermes", acp_args=["acp", "--accept-hooks"],
+                    fallback_models=["default"], sort_order=8, check_cmd=["acp", "--check"],
+                ),
             ),
-            lambda: _probe_generic_acp(
-                sw_id="grok", name="Grok Build", icon_text="Gk", icon_bg="#f1f5f9", icon_fg="#0f172a",
-                candidates=GROK_PATHS, bin_name="grok", acp_args=["agent", "stdio"],
-                fallback_models=["grok-4", "grok-4-fast", "grok-3-mini"], sort_order=9,
-                models_cmd=["models"], key_env_names=["XAI_API_KEY", "GROK_API_KEY"],
+            (
+                "grok",
+                lambda: _probe_generic_acp(
+                    sw_id="grok", name="Grok Build", icon_text="Gk", icon_bg="#f1f5f9", icon_fg="#0f172a",
+                    candidates=GROK_PATHS, bin_name="grok", acp_args=["agent", "stdio"],
+                    fallback_models=["grok-4", "grok-4-fast", "grok-3-mini"], sort_order=9,
+                    models_cmd=["models"], key_env_names=["XAI_API_KEY", "GROK_API_KEY"],
+                ),
             ),
-            lambda: _probe_generic_acp(
-                sw_id="openclaw", name="OpenClaw", icon_text="OC", icon_bg="#ffe4e6", icon_fg="#9f1239",
-                candidates=OPENCLAW_PATHS, bin_name="openclaw", acp_args=["acp"],
-                fallback_models=["default"], sort_order=10,
+            (
+                "openclaw",
+                lambda: _probe_generic_acp(
+                    sw_id="openclaw", name="OpenClaw", icon_text="OC", icon_bg="#ffe4e6", icon_fg="#9f1239",
+                    candidates=OPENCLAW_PATHS, bin_name="openclaw", acp_args=["acp"],
+                    fallback_models=["default"], sort_order=10,
+                ),
             ),
-            lambda: _probe_generic_acp(
-                sw_id="opencode", name="OpenCode", icon_text="Op", icon_bg="#e0f2fe", icon_fg="#075985",
-                candidates=OPENCODE_PATHS, bin_name="opencode", acp_args=["acp"],
-                fallback_models=["default"], sort_order=11, models_cmd=["models"],
+            (
+                "opencode",
+                lambda: _probe_generic_acp(
+                    sw_id="opencode", name="OpenCode", icon_text="Op", icon_bg="#e0f2fe", icon_fg="#075985",
+                    candidates=OPENCODE_PATHS, bin_name="opencode", acp_args=["acp"],
+                    fallback_models=["default"], sort_order=11, models_cmd=["models"],
+                ),
             ),
-            lambda: _probe_generic_acp(
-                sw_id="qwen-code", name="Qwen Code", icon_text="Qw", icon_bg="#ede9fe", icon_fg="#5b21b6",
-                candidates=QWEN_PATHS, bin_name="qwen", acp_args=["--acp"],
-                fallback_models=["qwen3-coder-plus"], sort_order=12,
+            (
+                "qwen-code",
+                lambda: _probe_generic_acp(
+                    sw_id="qwen-code", name="Qwen Code", icon_text="Qw", icon_bg="#ede9fe", icon_fg="#5b21b6",
+                    candidates=QWEN_PATHS, bin_name="qwen", acp_args=["--acp"],
+                    fallback_models=["qwen3-coder-plus"], sort_order=12,
+                ),
             ),
-            lambda: _probe_generic_acp(
-                sw_id="kimi-cli", name="Kimi CLI", icon_text="Km", icon_bg="#ccfbf1", icon_fg="#115e59",
-                candidates=KIMI_PATHS, bin_name="kimi", acp_args=["acp"],
-                fallback_models=["kimi-k2"], sort_order=13,
+            (
+                "kimi-cli",
+                lambda: _probe_generic_acp(
+                    sw_id="kimi-cli", name="Kimi CLI", icon_text="Km", icon_bg="#ccfbf1", icon_fg="#115e59",
+                    candidates=KIMI_PATHS, bin_name="kimi", acp_args=["acp"],
+                    fallback_models=["kimi-k2"], sort_order=13,
+                ),
             ),
-            lambda: _probe_local_http_engine(
-                sw_id="lmstudio", name="LM Studio", icon_text="LM", icon_bg="#ecfccb", icon_fg="#3f6212",
-                base_url="http://127.0.0.1:1234/v1", cli_candidates=LMS_PATHS, cli_name="lms", sort_order=14,
+            (
+                "lmstudio",
+                lambda: _probe_local_http_engine(
+                    sw_id="lmstudio", name="LM Studio", icon_text="LM", icon_bg="#ecfccb", icon_fg="#3f6212",
+                    base_url="http://127.0.0.1:1234/v1", cli_candidates=LMS_PATHS, cli_name="lms", sort_order=14,
+                ),
             ),
-            lambda: _probe_local_http_engine(
-                sw_id="ollama", name="Ollama", icon_text="Ol", icon_bg="#f3f4f6", icon_fg="#1f2937",
-                base_url="http://127.0.0.1:11434/v1", cli_candidates=OLLAMA_PATHS, cli_name="ollama", sort_order=15,
+            (
+                "ollama",
+                lambda: _probe_local_http_engine(
+                    sw_id="ollama", name="Ollama", icon_text="Ol", icon_bg="#f3f4f6", icon_fg="#1f2937",
+                    base_url="http://127.0.0.1:11434/v1", cli_candidates=OLLAMA_PATHS, cli_name="ollama", sort_order=15,
+                ),
             ),
         ]
 
+        active_tasks = [fn for sid, fn in task_specs if _should_include(sid)]
         discovered: list[dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            futs = [pool.submit(fn) for fn in tasks]
-            for fut in futs:
-                try:
-                    res_item = fut.result(timeout=18)
-                    if res_item:
-                        discovered.append(res_item)
-                except Exception as exc:
-                    self.db.log_diagnostic("本机软件扫描异常", str(exc), level="warn")
+        if active_tasks:
+            with ThreadPoolExecutor(max_workers=min(6, len(active_tasks))) as pool:
+                futs = [pool.submit(fn) for fn in active_tasks]
+                for fut in futs:
+                    try:
+                        res_item = fut.result(timeout=18)
+                        if res_item:
+                            discovered.append(res_item)
+                    except Exception as exc:
+                        self.db.log_diagnostic("本机软件扫描异常", str(exc), level="warn")
 
         # Built-in Web Tool preset(s): e.g. Google Flow (`labs.google/fx/tools/flow`)
-        agy_discovered = next((x for x in discovered if x["id"] == "antigravity"), None)
+        agy_discovered = next((x for x in discovered if x["id"] == "antigravity"), None) or existing_map.get("antigravity")
         for idx, preset in enumerate(WEB_TOOL_PRESETS):
             sw_id = preset["id"]
-            prev_w = self.db.get_software(sw_id) or {}
+            if not _should_include(sw_id):
+                continue
+            prev_w = existing_map.get(sw_id) or {}
             w_extra = dict(prev_w.get("extra") or {})
             browser_host = str(w_extra.get("browser_host") or preset["default_browser_host"]).strip()
             if browser_host not in ("antigravity_browser", "local_chrome_cdp"):
@@ -970,10 +1274,12 @@ class SoftwareRegistry:
             )
 
         # Refresh manually added `openai_api`, `web_browser`, and `desktop_cdp` entries
-        builtin_ids = {item["id"] for item in discovered} | {"lmstudio", "ollama"}
-        for existing_sw in self.db.list_softwares():
+        builtin_ids = {item["id"] for item in discovered} | set(BUILTIN_SOFTWARE_LABELS.keys())
+        for existing_sw in existing_all:
             eid = existing_sw["id"]
             if eid in builtin_ids:
+                continue
+            if not _should_include(eid):
                 continue
             ekind = existing_sw.get("kind")
             ex = dict(existing_sw.get("extra") or {})
@@ -994,8 +1300,24 @@ class SoftwareRegistry:
                                 "models": live_models,
                             }
                         )
-                except Exception:
-                    pass
+                except Exception as api_probe_exc:
+                    err_low = str(api_probe_exc).lower()
+                    if any(tok in err_low for tok in ("401", "403", "unauthorized", "invalid_api_key", "authentication", "forbidden")):
+                        discovered.append(
+                            {
+                                **existing_sw,
+                                "status": "needs_login",
+                                "status_detail": f"接口密钥失效或无权限（{str(api_probe_exc)[:48]}）",
+                            }
+                        )
+                    elif norm_mode == "single":
+                        discovered.append(
+                            {
+                                **existing_sw,
+                                "status": "needs_login",
+                                "status_detail": f"接口连接失败（{str(api_probe_exc)[:48]}）",
+                            }
+                        )
             elif ekind == "web_browser":
                 bhost = str(ex.get("browser_host") or "antigravity_browser")
                 cport = int(ex.get("cdp_port") or 9235)
@@ -1025,10 +1347,23 @@ class SoftwareRegistry:
                 )
 
         new_models_map: dict[str, list[str]] = {}
+        disconnected_list: list[dict[str, Any]] = []
         for item in discovered:
+            prev_item = existing_map.get(item["id"])
+            prev_status = str((prev_item or {}).get("status") or "")
             arrivals = self.db.upsert_software(item)
             if arrivals:
                 new_models_map[item["name"]] = arrivals
+            if prev_status == "connected" and item.get("status") != "connected":
+                self.close_runners_for_software(item["id"])
+                disconnected_list.append(
+                    {
+                        "id": item["id"],
+                        "name": item.get("name") or item["id"],
+                        "status": item.get("status") or "needs_login",
+                        "reason": str(item.get("status_detail") or "连接已断开，请重新登录")[:120],
+                    }
+                )
             if item["status"] != "not_found":
                 self.db.log_diagnostic(
                     f"扫描 {item['name']}：{item['status_detail']}",
@@ -1037,6 +1372,7 @@ class SoftwareRegistry:
                     sw_id=item["id"],
                 )
         self.last_new_models = new_models_map
+        self.last_disconnected_softwares = disconnected_list
 
         # Ensure butler software points to a connected general-purpose AI software (not a single-purpose web media tool)
         all_sw = self.db.list_softwares()
@@ -1152,7 +1488,10 @@ class SoftwareRegistry:
                     extra_env={"DSH_PERMISSION_MODE": "read-only"},
                 )
             elif sw_id == "gemini-cli":
-                gem_env = {"GEMINI_API_KEY": saved_key, "GOOGLE_API_KEY": saved_key} if saved_key else {}
+                gem_env = dict(_NON_INTERACTIVE_PROBE_ENV)
+                if saved_key:
+                    gem_env["GEMINI_API_KEY"] = saved_key
+                    gem_env["GOOGLE_API_KEY"] = saved_key
                 runner = AcpSessionRunner("gemini-cli", [bpath, "--acp", "--skip-trust"], norm_cwd, extra_env=gem_env)
             elif sw_id == "workbuddy":
                 wb_env = {"CODEBUDDY_API_KEY": saved_key, "HUNYUAN_API_KEY": saved_key} if saved_key else {}

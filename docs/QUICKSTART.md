@@ -19,20 +19,33 @@ UniTable has **zero third-party runtime dependencies**, so no `pip install -r re
 
 ## 2. Start UniTable
 
-Clone the repository and run the server:
+Clone the repository and use the one-step launcher (which stores your user data in `~/UniTableData` outside the code directory and opens your browser automatically):
 
 ```bash
 git clone https://github.com/BIU64/UniTable.git
 cd UniTable
 
-# macOS / Linux
-python3 server.py
+# macOS (or double-click start.command in Finder)
+./start.command
 
-# Windows (PowerShell / CMD)
-py -3 server.py
+# Linux / macOS
+./start.sh
+
+# Windows (or double-click start.bat)
+start.bat
 ```
 
-By default, UniTable listens on **`http://127.0.0.1:8768`** and stores local data in `./.siliu_data/`.
+You can also start the server manually:
+
+```bash
+# macOS / Linux
+python3 server.py --open
+
+# Windows (PowerShell / CMD)
+py -3 server.py --open
+```
+
+By default, `python3 server.py` listens on **`http://127.0.0.1:8768`** and stores data in `./.siliu_data/` (or `UNITABLE_DATA_DIR` / `--data-dir`). An exclusive `.server.lock` prevents two server processes from racing on the same data directory.
 
 ### Optional: Install the `unitable` Command
 ```bash
@@ -53,15 +66,13 @@ You can also pass the token via environment variable `UNITABLE_AUTH_TOKEN` (or `
 
 ---
 
-## 3. Connect Your AI Tools or Model APIs
+## 3. Connect Your AI Tools or Model APIs (First-Time Onboarding & Workflow Skills)
 
-1. Open **Settings** (gear icon at the bottom-left) -> **1. Models & Usage**.
-2. Click **Scan Local Software** to auto-detect installed CLI tools, local `Ollama` / `LM Studio` servers, and supported desktop apps.
-3. To add a cloud or custom API:
-   - Click **Add Compatible API**;
-   - Choose a preset (such as `OpenAI API`, `Anthropic Claude API`, `DeepSeek API`, `OpenRouter`, `Ollama`, or `LM Studio`) or enter a custom Base URL;
-   - Select the protocol (`OpenAI-compatible` or `Anthropic-compatible`), enter your API key if needed, and click **Test & Save**.
-4. Toggle which models you want visible when creating or configuring group members.
+1. On first launch, UniTable scans installed local AI tools automatically and opens the **Welcome** modal.
+   - If a local tool is already signed in, click **Start** to enter the **Global Butler**, which launches the one-time **First-Time Onboarding Setup** Workflow Skill.
+   - If zero local tools are signed in yet, enter any cloud/local API key right inside the Welcome modal (saved directly to your local machine, never sent through chat) and click **Test & Connect First AI**.
+2. Anytime later, open **Settings -> 4. Tools -> Workflow Skills** (or ask the Global Butler directly) to run guided flows with inline interactive cards for scanning local tools, adding encrypted API keys, binding/rebinding WeChat, or jumping straight to backup/settings panels.
+3. For manual model management, open **Settings -> 1. Models & Usage** to scan local tools, add compatible APIs, and toggle visible models.
 
 ---
 

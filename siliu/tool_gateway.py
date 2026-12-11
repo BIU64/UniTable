@@ -170,6 +170,40 @@ class ScopeTokenStore:
             return self._by_token.get(t)
 
 
+_FORBIDDEN_CROSS_GROUP_PARTS = frozenset({".siliu", "blind_drafts", "runtime_scopes", ".git", "node_modules", "__pycache__", ".venv", "venv"})
+_FORBIDDEN_CROSS_GROUP_NAMES = frozenset({"external_secrets.json", ".env", ".env.local"})
+
+
+def _is_hidden_or_forbidden_rel(rel_parts: tuple[str, ...]) -> bool:
+    for p in rel_parts:
+        low = p.lower()
+        if low in _FORBIDDEN_CROSS_GROUP_PARTS or p.startswith("."):
+            return True
+    if rel_parts:
+        nm = rel_parts[-1].lower()
+        if nm in _FORBIDDEN_CROSS_GROUP_NAMES or nm.endswith(".db"):
+            return True
+    return False
+
+
+def _merge_group_deliverables(grp: dict[str, Any]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    ledger = grp.get("matter_ledger") or {}
+    for pool in (grp.get("deliverables") or [], ledger.get("deliverables") or []):
+        for dl in pool:
+            if not isinstance(dl, dict):
+                continue
+            rp = str(dl.get("rel_path") or dl.get("path") or "").strip()
+            key = rp or str(dl.get("id") or dl.get("title") or "")
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            out.append(dl)
+    return out
+
+
 def _norm_folder(path_str: str) -> str:
     raw = (path_str or "").strip()
     if not raw:
@@ -414,6 +448,34 @@ class PlatformToolGateway:
                             "required": ["query"],
                         },
                     },
+                    {
+                        "name": "group_files",
+                        "description": "List registered deliverables and readable workspace files inside a specific collaboration group (read-only; excludes internal `.siliu/` and secret files).",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "group_ref": {"type": "string", "description": "Group name or ID"},
+                                "subdir": {"type": "string", "default": "", "description": "Optional relative subdirectory inside the group workspace"},
+                                "limit": {"type": "integer", "default": 40},
+                            },
+                            "required": ["group_ref"],
+                        },
+                    },
+                    {
+                        "name": "read_group_file",
+                        "description": "Read a deliverable or workspace file from a collaboration group in paginated chunks without 200-char truncation (read-only; supports .md, .txt, .pdf, .docx, .xlsx, .csv, etc.).",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "group_ref": {"type": "string", "description": "Group name or ID"},
+                                "rel_path": {"type": "string", "description": "Relative path of the file inside the target group's workspace (check `group_files` first)"},
+                                "sheet": {"type": "string", "default": ""},
+                                "start": {"type": "integer", "default": 0, "description": "Starting line/row index (0-based)"},
+                                "limit": {"type": "integer", "default": 120, "description": "Number of lines/rows to read per page (max 300)"},
+                            },
+                            "required": ["group_ref", "rel_path"],
+                        },
+                    },
                 ]
             )
         else:
@@ -626,6 +688,58 @@ class PlatformToolGateway:
             limit = max(1, min(40, int(args.get("limit") or 15)))
             res_s = self._search_across_groups(q, include_archived=inc_arch, limit=limit)
             return {"ok": True, "text": res_s["text"], "data": res_s["data"]}
+
+        if name == "group_files":
+            if scope.scope_kind != "global_control":
+                raise PermissionError("只有全局管家可以跨协作组只读查看成品与文件列表。")
+            ref = str(args.get("group_ref") or args.get("group") or "").strip()
+            grp = self._resolve_group_by_ref(ref, include_archived=True)
+            subdir = str(args.get("subdir") or "").strip()
+            limit = max(1, min(100, int(args.get("limit") or 40)))
+            res_f = self._list_group_files(grp, subdir=subdir, limit=limit)
+            return {"ok": True, "text": res_f["text"], "data": res_f["data"]}
+
+        if name == "read_group_file":
+            if scope.scope_kind != "global_control":
+                raise PermissionError("只有全局管家可以跨协作组只读查看成品文件内容。")
+            ref = str(args.get("group_ref") or args.get("group") or "").strip()
+            rel_p = str(args.get("rel_path") or args.get("path") or "").strip()
+            if not rel_p:
+                raise ValueError("请指定要读取的文件相对路径 rel_path（可先运行 group-files 查看文件名）。")
+            grp = self._resolve_group_by_ref(ref, include_archived=True)
+            folder = str(grp.get("folder_path") or "").strip()
+            if not folder:
+                raise ValueError(f"协作组「{grp['name']}」未绑定本地目录。")
+            ws_root = pathlib.Path(folder).expanduser().resolve()
+            ok_p, reason_p = is_within_allowed_roots(rel_p, ws_root)
+            if not ok_p:
+                raise PermissionError(reason_p or "目标文件超出该协作组目录边界，已拦截。")
+            cand = (ws_root / rel_p).resolve() if not pathlib.Path(rel_p).is_absolute() else pathlib.Path(rel_p).resolve()
+            try:
+                rel_parts = cand.relative_to(ws_root).parts
+            except Exception as exc:
+                raise PermissionError("目标文件超出该协作组目录边界，已拦截。") from exc
+            if _is_hidden_or_forbidden_rel(rel_parts):
+                raise PermissionError("出于隐私与隔离安全，不允许跨群读取内部目录或凭据文件。")
+            start_i = max(0, int(args.get("start") or 0))
+            limit_i = max(1, min(300, int(args.get("limit") or 120)))
+            res = extract_workspace_document(
+                ws_root,
+                cand.relative_to(ws_root).as_posix(),
+                sheet=str(args.get("sheet") or ""),
+                start=start_i,
+                limit=limit_i,
+            )
+            header = (
+                f"# 协作组「{grp['name']}」(`{grp['id']}`) 文件只读预览：{res.get('rel_path')}（类型：{res.get('kind')}）\n"
+                f"- 提示：如需通过微信将此文件作为附件发给用户，可在 `wechat_send_message` 中传入 `sourceGroup: \"{grp['id']}\"` 与 `filePath: \"{res.get('rel_path')}\"`。"
+            )
+            if res.get("sheets"):
+                header += f"\n- 工作表：{', '.join(res['sheets'])}（当前：{res.get('active_sheet')}）"
+            if res.get("truncated") or (int(res.get("total_rows") or 0) > start_i + limit_i):
+                next_off = start_i + limit_i
+                header += f"\n- 分页提示：当前仅显示第 {start_i}~{next_off} 段，如需继续阅读后文请传入 `--start {next_off} --limit {limit_i}`。"
+            return {"ok": True, "text": f"{header}\n\n{res.get('text', '')}", "data": {"group_id": grp["id"], "group_name": grp["name"], **res}}
 
         if name == "search_memory":
             q = str(args.get("query") or "").strip()
@@ -866,8 +980,7 @@ class PlatformToolGateway:
         members = grp.get("members") or self.db.list_members(group_id=gid)
         plan = grp.get("plan") or []
         consensus = grp.get("consensus") or []
-        ledger = grp.get("matter_ledger") or {}
-        deliverables = ledger.get("deliverables") or []
+        deliverables = _merge_group_deliverables(grp)
         pm_board = grp.get("pm_board") or {}
 
         lines = [
@@ -907,7 +1020,15 @@ class PlatformToolGateway:
             lines.append("\n## 已登记交付物")
             for dl in deliverables[:15]:
                 if isinstance(dl, dict):
-                    lines.append(f"- {dl.get('title') or dl.get('rel_path') or dl.get('id')} [{dl.get('trust_status','draft')}]")
+                    rp = str(dl.get("rel_path") or dl.get("path") or "").strip()
+                    title_s = str(dl.get("title") or rp or dl.get("id") or "")
+                    rp_tag = f" (`{rp}`)" if rp and rp != title_s else ""
+                    lines.append(f"- {title_s}{rp_tag} [{dl.get('trust_status') or dl.get('trust') or 'draft'}]")
+        ws_files_preview = self._list_group_files(grp, limit=12).get("data", {}).get("files") or []
+        if ws_files_preview:
+            lines.append("\n## 工作区可读文件（可用 `group-files` / `read-group-file` 只读查看）")
+            for fi in ws_files_preview[:12]:
+                lines.append(f"- `{fi['rel_path']}`（{fi['size_label']}）")
         if consensus:
             lines.append("\n## 已确认共识")
             for c in consensus[-8:]:
@@ -978,23 +1099,137 @@ class PlatformToolGateway:
 
         lines = [f"# 协作组「{grp['name']}」消息切片（共命中 {len(selected)} 条）"]
         compact: list[dict[str, Any]] = []
+        # When an explicit message range is requested, allow richer text instead of 320-char truncation.
+        per_msg_limit = 2500 if range_expr else 400
+        total_budget = 14000
+        used_chars = 0
         for x in selected:
-            txt = re.sub(r"\s+", " ", str(x.get("text") or "")).strip()
+            raw_t = str(x.get("text") or "").strip()
+            txt = raw_t if range_expr else re.sub(r"\s+", " ", raw_t)
+            rem = max(320, total_budget - used_chars)
+            eff_cap = min(per_msg_limit, rem)
+            clipped = txt[:eff_cap] + ("…" if len(txt) > eff_cap else "")
+            used_chars += len(clipped)
             card = x.get("card")
             c_hint = f" [卡片:{card.get('card_kind')}/{card.get('status','')}: {card.get('title') or card.get('question') or ''}]" if isinstance(card, dict) else ""
-            lines.append(f"- **#{x.get('msg_no')}** [{x.get('time_str','')}] {x.get('sender_name','')}: {txt[:320]}{c_hint}")
+            lines.append(f"- **#{x.get('msg_no')}** [{x.get('time_str','')}] {x.get('sender_name','')}: {clipped}{c_hint}")
             compact.append(
                 {
                     "msg_no": x.get("msg_no"),
                     "sender_name": x.get("sender_name"),
                     "time_str": x.get("time_str"),
-                    "text": txt[:400],
+                    "text": clipped,
                     "card_kind": card.get("card_kind") if isinstance(card, dict) else "",
                 }
             )
         if not selected:
             lines.append("（该范围内暂无匹配消息。）")
         return {"text": "\n".join(lines), "data": {"group_id": grp["id"], "group_name": grp["name"], "messages": compact}}
+
+    def _list_group_files(self, grp: dict[str, Any], *, subdir: str = "", limit: int = 40) -> dict[str, Any]:
+        gid = grp["id"]
+        gname = str(grp.get("name") or gid)
+        folder = str(grp.get("folder_path") or "").strip()
+        deliverables = _merge_group_deliverables(grp)
+        dlv_by_rel = {
+            str(d.get("rel_path") or d.get("path") or "").strip().replace("\\", "/"): d
+            for d in deliverables
+            if isinstance(d, dict) and str(d.get("rel_path") or d.get("path") or "").strip()
+        }
+        if not folder:
+            return {
+                "text": f"协作组「{gname}」（`{gid}`）未绑定本地项目目录。",
+                "data": {"group_id": gid, "group_name": gname, "deliverables": deliverables, "files": []},
+            }
+        ws_root = pathlib.Path(folder).expanduser().resolve()
+        if not ws_root.exists() or not ws_root.is_dir():
+            return {
+                "text": f"协作组「{gname}」（`{gid}`）绑定的本地目录不存在。",
+                "data": {"group_id": gid, "group_name": gname, "deliverables": deliverables, "files": []},
+            }
+        scan_root = ws_root
+        if subdir:
+            ok_s, reason_s = is_within_allowed_roots(subdir, ws_root)
+            if not ok_s:
+                raise PermissionError(reason_s or "子目录超出该协作组工作区范围。")
+            cand_dir = (ws_root / subdir).resolve()
+            if not cand_dir.is_relative_to(ws_root) or _is_hidden_or_forbidden_rel(cand_dir.relative_to(ws_root).parts):
+                raise PermissionError("不允许列出协作组内部或隐藏目录。")
+            if not cand_dir.exists() or not cand_dir.is_dir():
+                raise ValueError(f"子目录不存在：{subdir}")
+            scan_root = cand_dir
+
+        entries: list[dict[str, Any]] = []
+        for dirpath, dirnames, filenames in os.walk(scan_root):
+            cur_p = pathlib.Path(dirpath).resolve()
+            if not cur_p.is_relative_to(ws_root):
+                dirnames[:] = []
+                continue
+            # Prune forbidden / hidden directories in-place
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if not d.startswith(".") and d.lower() not in _FORBIDDEN_CROSS_GROUP_PARTS
+            )
+            for fn in sorted(filenames):
+                fp = (cur_p / fn)
+                try:
+                    resolved = fp.resolve()
+                    if not resolved.is_relative_to(ws_root) or not resolved.is_file():
+                        continue
+                    rel = resolved.relative_to(ws_root)
+                except Exception:
+                    continue
+                if _is_hidden_or_forbidden_rel(rel.parts):
+                    continue
+                rel_s = rel.as_posix()
+                try:
+                    st = resolved.stat()
+                    sz = int(st.st_size)
+                    mtime = float(st.st_mtime)
+                except OSError:
+                    continue
+                if sz < 1024:
+                    sz_lbl = f"{sz} B"
+                elif sz < 1024 * 1024:
+                    sz_lbl = f"{sz / 1024:.1f} KB"
+                else:
+                    sz_lbl = f"{sz / (1024 * 1024):.1f} MB"
+                dlv = dlv_by_rel.get(rel_s)
+                entries.append(
+                    {
+                        "rel_path": rel_s,
+                        "name": resolved.name,
+                        "size": sz,
+                        "size_label": sz_lbl,
+                        "mtime": mtime,
+                        "is_deliverable": bool(dlv),
+                        "trust_status": str((dlv or {}).get("trust_status") or (dlv or {}).get("trust") or ""),
+                        "title": str((dlv or {}).get("title") or ""),
+                    }
+                )
+        # Put registered deliverables first, then most recently modified files.
+        entries.sort(key=lambda x: (0 if x["is_deliverable"] else 1, -x["mtime"], x["rel_path"]))
+        shown = entries[:limit]
+        lines = [f"# 协作组「{gname}」（`{gid}`）可读文件列表（共 {len(entries)} 个，显示前 {len(shown)} 个）"]
+        for it in shown:
+            tag = f" [已登记交付物 · {it['trust_status'] or 'draft'}]" if it["is_deliverable"] else ""
+            lines.append(f"- `{it['rel_path']}`（{it['size_label']}）{tag}")
+        if not shown:
+            lines.append("（该协作组工作区下暂无可读文件。）")
+        else:
+            lines.append(
+                f"\n提示：可用 `read-group-file {gid} <相对路径>` 只读查看文件内容，或在 `wechat_send_message` 中传入 `sourceGroup: \"{gid}\"` 与 `filePath: \"<相对路径>\"` 将文件发送到微信。"
+            )
+        return {
+            "text": "\n".join(lines),
+            "data": {
+                "group_id": gid,
+                "group_name": gname,
+                "total_count": len(entries),
+                "deliverables": deliverables,
+                "files": shown,
+            },
+        }
 
     def _search_across_groups(self, query: str, *, include_archived: bool = True, limit: int = 15) -> dict[str, Any]:
         ql = query.lower()

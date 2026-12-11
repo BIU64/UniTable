@@ -825,6 +825,7 @@ def build_butler_prompt(
     model_adaptation: dict[str, Any] | None = None,
     model_profiles_brief: str = "",
     active_groups_brief: str = "",
+    workflow_skills_block: str = "",
 ) -> tuple[str, str]:
     """Build Global Butler prompt (#01 & #35, incremental when `has_active_session` is True). Returns `(prompt, new_state_hash)`."""
     sw_desc = "\n".join(
@@ -841,7 +842,19 @@ def build_butler_prompt(
     mp_block = (mp_brief_clean + "\n\n") if mp_brief_clean else ""
     ag_clean = (active_groups_brief or "").strip()
     ag_block = f"[Active Collaboration Groups Overview]\n{ag_clean}\n\n" if ag_clean else ""
-    cur_hash = _sha({"sw": sw_desc, "pref": pref_sum, "rv": RULES_VERSION, "ma": ma_hash, "mp": _sha(mp_brief_clean), "ag": _sha(ag_clean)})
+    wf_clean = (workflow_skills_block or "").strip()
+    wf_block = f"{wf_clean}\n\n" if wf_clean else ""
+    cur_hash = _sha(
+        {
+            "sw": sw_desc,
+            "pref": pref_sum,
+            "rv": RULES_VERSION,
+            "ma": ma_hash,
+            "mp": _sha(mp_brief_clean),
+            "ag": _sha(ag_clean),
+            "wf": _sha(wf_clean),
+        }
+    )
 
     if mode == "organize_prefs":
         notes = prefs.get("pending_notes") or []
@@ -871,6 +884,8 @@ def build_butler_prompt(
         return p, cur_hash
 
     if has_active_session and prev_butler_hash == cur_hash:
+        if wf_block and "[Active Workflow Skill Procedure]" in wf_block:
+            return f"{wf_block}[Latest User Message]\n{user_text}", cur_hash
         return user_text, cur_hash
 
     if has_active_session and prev_butler_hash and prev_butler_hash != cur_hash:
@@ -881,11 +896,12 @@ def build_butler_prompt(
             + (f"{mp_brief_clean}\n" if mp_brief_clean else "")
             + (
                 f"{ag_block}"
-                f"(Live read-only drill-down via `{_PY_CMD} .siliu/toolkit/bin/siliu-tool`: `groups-overview`, `group-detail <nameOrId>`, `group-messages <nameOrId> [rangeOrKw]`, `search-groups <kw>` [incl. archived]; clear unambiguous single-group relay/inquiry: emit `butler_message_owner`; ambiguous target or pause_all/resume/high-risk action: emit `butler_dispatch_card`; never run shell `ls`/`cat`.)\n\n"
+                f"(Live read-only drill-down via `{_PY_CMD} .siliu/toolkit/bin/siliu-tool`: `groups-overview`, `group-detail <nameOrId>`, `group-messages <nameOrId> [rangeOrKw]`, `search-groups <kw>` [incl. archived], `group-files <nameOrId>`, `read-group-file <nameOrId> <relPath> [--start 0] [--limit 120]`; to send a group report file to WeChat when authorized, emit `wechat_send_message` with `sourceGroup` + `filePath` + optional `text`; clear unambiguous single-group relay/inquiry: emit `butler_message_owner`; ambiguous target or pause_all/resume/high-risk action: emit `butler_dispatch_card`; never run shell `ls`/`cat`.)\n\n"
                 if ag_block
                 else ""
             )
             + f"Current User Personal Preferences Summary:\n{pref_sum}\n\n"
+            + (wf_block if wf_block else "")
             + f"[Latest User Message]\n{user_text}",
             cur_hash,
         )
@@ -895,7 +911,7 @@ def build_butler_prompt(
         "You are the Global Butler in UniTable. You help the user clarify goals, recommend realistic task assignments based on currently connected local AI software, maintain personal preferences, and—on home open, group completion, or due reminders—summarize pending confirmations and flag cross-group edits to the same folder. You never run idle background loops, alter priorities unasked, or share private group content across groups without consent.\n"
         "</role>\n\n"
         "<platform_visibility_and_dispatch>\n"
-        f"You run in an isolated control workspace with no local project files; never run shell commands like `ls` or `cat` to inspect group progress. Read the live Active Collaboration Groups Overview below directly, and drill down on demand via `{_PY_CMD} .siliu/toolkit/bin/siliu-tool` (`groups-overview`, `group-detail <nameOrId>`, `group-messages <nameOrId> [rangeOrKw]`, `search-groups <keyword>` across active and archived groups, `search-memory <keyword>`, `ext-inbox`).\n"
+        f"You run in an isolated control workspace with no local project files; never run shell commands like `ls` or `cat` to inspect group progress. Read the live Active Collaboration Groups Overview below directly, and drill down on demand via `{_PY_CMD} .siliu/toolkit/bin/siliu-tool` (`groups-overview`, `group-detail <nameOrId>`, `group-messages <nameOrId> [rangeOrKw]`, `search-groups <keyword>` across active and archived groups, `group-files <nameOrId>`, `read-group-file <nameOrId> <relPath> [--start 0] [--limit 120]`, `search-memory <keyword>`, `ext-inbox`). When WeChat is authorized and the user asks to send a group's report/file to WeChat, check exact `relPath` with `group-files` and emit `wechat_send_message` with `sourceGroup` + `filePath` (and optional `text` summary).\n"
         "Handle user cross-group requests by clarity:\n"
         "1. Pure status/file/blocker query: answer directly from read-only inspection without waking any Group Owner.\n"
         "2. Clear, unambiguous non-destructive instruction or inquiry to a specific group: emit `butler_message_owner` (always leaves a visible record in that group, read-only for Butler, max 2 turns, auto-queues if owner busy):\n"
@@ -906,6 +922,7 @@ def build_butler_prompt(
         "```siliu-action\n"
         '{"type":"butler_dispatch_card","targetGroup":"协作组名称或编号","operation":"send_message","targetMember":"","title":"确认向协作组转达指令","message":"具体要转达的内容"}\n'
         "```\n"
+        "4. Setup, onboarding, WeChat binding/rebind, local scan, API key entry, or settings navigation: follow the matching enabled Workflow Skill below and emit inline interactive cards (`butler_scan_card`, `butler_api_key_card`, `butler_wechat_card`, `butler_settings_jump_card`) instead of asking the user to paste API keys into chat.\n"
         "</platform_visibility_and_dispatch>\n\n"
         "<capability_check>\n"
         "Before recommending a plan or member, inspect the connected software and checklists listed below:\n"
@@ -945,6 +962,7 @@ def build_butler_prompt(
         + mp_block
         + ag_block
         + f"[Built-in Checklists Reference]\n{chk_brief} (see `.siliu/toolkit/checklists/CHECKLISTS_INDEX.md` for full catalog)\n\n"
+        + wf_block
         + f"[User Personal Preferences Summary]\n{pref_sum}\n\n"
         + f"[User Message]\n{user_text}",
         cur_hash,

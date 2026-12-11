@@ -307,7 +307,7 @@
             <button type="button" id="btn-settings-back" class="ghost-sm-btn settings-back-btn">← 返回刚才的对话</button>
             <div class="settings-rail-title">设置中心</div>
             <button type="button" class="settings-nav-btn active" data-setsec="models">
-              <strong>1. 模型与用量</strong>
+              <strong>1. 模型与用量 <span id="settings-models-disconnect-badge" class="sw-disconnect-badge" hidden></span></strong>
               <small>本机软件、新模型开关与 Token</small>
             </button>
             <button type="button" class="settings-nav-btn" data-setsec="agents">
@@ -408,6 +408,7 @@
                 </div>
               </div>
 
+              <div id="swmgr-disconnect-banner" class="swmgr-disconnect-banner" hidden></div>
               <div id="swmgr-usage-summary-bar" class="swmgr-usage-summary-bar"></div>
 
               <div class="swmgr-split settings-swmgr-split">
@@ -453,10 +454,12 @@
                 <button type="button" role="tab" id="tooltab-btn-frontend" class="tab-btn active" aria-selected="true" data-tooltab="frontend">前端交互 Tools</button>
                 <button type="button" role="tab" id="tooltab-btn-platform" class="tab-btn" aria-selected="false" data-tooltab="platform">平台协作 Tools</button>
                 <button type="button" role="tab" id="tooltab-btn-external" class="tab-btn" aria-selected="false" data-tooltab="external">外部软件 Tools</button>
+                <button type="button" role="tab" id="tooltab-btn-workflows" class="tab-btn" aria-selected="false" data-tooltab="workflows">Workflow Skills</button>
               </div>
               <div id="tools-panel-frontend" role="tabpanel" class="form-stack settings-tab-panel"></div>
               <div id="tools-panel-platform" role="tabpanel" class="form-stack settings-tab-panel" hidden></div>
               <div id="tools-panel-external" role="tabpanel" class="form-stack settings-tab-panel" hidden></div>
+              <div id="tools-panel-workflows" role="tabpanel" class="form-stack settings-tab-panel" hidden></div>
             </div>
 
             <!-- 分区 5：个人记忆与偏好（S14-v0.2 五区块用户画像与定期整理） -->
@@ -793,9 +796,33 @@
       <div id="welcome-sw-list" class="welcome-sw-list"></div>
       <div id="welcome-zero-guide" class="warn-callout" hidden>
         <strong>当前还没有连上任何 AI 软件</strong>
-        <p>你可以先打开已安装的客户端完成账号登录，然后点下方「重新检查本机」；或者点击右侧按钮直接手动填入命令行或接口地址。</p>
-        <div class="inline-btns" style="margin-top:6px">
-          <button type="button" id="btn-welcome-manual-sw" class="primary-xs-btn">+ 手动添加软件</button>
+        <p>你可以先打开已安装的客户端完成登录并点「重新检查本机」；如果没有安装本地软件，也可以直接在下方填一个常用云端接口的密钥，立刻激活你的第一个全局管家：</p>
+        <div class="welcome-quick-api-box" id="welcome-quick-api-box">
+          <div class="inline-btns" style="flex-wrap:wrap;margin-bottom:8px">
+            <button type="button" class="qcollab-pill-btn js-welcome-preset" data-preset="deepseek_api">DeepSeek API</button>
+            <button type="button" class="qcollab-pill-btn js-welcome-preset" data-preset="anthropic">Anthropic Claude</button>
+            <button type="button" class="qcollab-pill-btn js-welcome-preset" data-preset="openrouter">OpenRouter</button>
+            <button type="button" class="qcollab-pill-btn js-welcome-preset" data-preset="volcengine">豆包 / 火山方舟</button>
+            <button type="button" class="qcollab-pill-btn js-welcome-preset" data-preset="ollama">Ollama 本地</button>
+          </div>
+          <div class="grid-2col">
+            <label class="form-field"><span>名称</span><input type="text" id="inp-welcome-api-name" placeholder="例如：DeepSeek API"></label>
+            <label class="form-field"><span>接口地址</span><input type="text" id="inp-welcome-api-url" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="https://api.deepseek.com/v1"></label>
+          </div>
+          <div class="grid-2col" style="margin-top:6px">
+            <label class="form-field"><span>API 密钥（本机加密保存，不经过任何 AI 对话）</span><input type="password" id="inp-welcome-api-key" placeholder="sk-..."></label>
+            <label class="form-field"><span>接口格式</span>
+              <select id="sel-welcome-api-fmt">
+                <option value="auto" selected>自动识别</option>
+                <option value="openai">OpenAI 兼容</option>
+                <option value="anthropic">Claude 原生</option>
+              </select>
+            </label>
+          </div>
+          <div class="inline-btns" style="margin-top:8px">
+            <button type="button" id="btn-welcome-quick-api-save" class="primary-xs-btn">测试并连接首个 AI</button>
+            <button type="button" id="btn-welcome-manual-sw" class="ghost-xs-btn">更多高级接口选项 →</button>
+          </div>
         </div>
       </div>
       <div class="modal-foot">

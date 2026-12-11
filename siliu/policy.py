@@ -186,16 +186,51 @@ def is_within_allowed_roots(
 _SHELL_CHAIN_METACHARS_RE = re.compile(r"[;&|`><\n\r]|\$\(")
 
 
+def _strip_benign_cd_and_stderr(raw: str, ws_root: pathlib.Path) -> str | None:
+    """Safely strip an optional leading `cd <ws_root> && ` and/or trailing `2>&1` from a `siliu-tool` call.
+    Returns the inner command string, or None if anything outside that exact safe pattern appears.
+    """
+    s = (raw or "").strip()
+    if not s:
+        return None
+    # Allow a single trailing `2>&1` (stdout/stderr merge only, never file redirection)
+    if re.search(r"(?:^|\s)2>&1\s*$", s):
+        s = re.sub(r"(?:^|\s)2>&1\s*$", "", s).strip()
+    # Allow a single leading `cd <ws_root> && <cmd>` ONLY when target resolves strictly to `ws_root`
+    if "&&" in s:
+        parts = s.split("&&")
+        if len(parts) != 2:
+            return None
+        cd_part = parts[0].strip()
+        rest_part = parts[1].strip()
+        if not cd_part or not rest_part or _SHELL_CHAIN_METACHARS_RE.search(cd_part):
+            return None
+        try:
+            cd_toks = shlex.split(cd_part)
+        except Exception:
+            return None
+        if len(cd_toks) != 2 or cd_toks[0] != "cd":
+            return None
+        cd_target = _resolve_target(cd_toks[1], ws_root)
+        if cd_target != ws_root:
+            return None
+        s = rest_part
+    if not s or _SHELL_CHAIN_METACHARS_RE.search(s):
+        return None
+    return s
+
+
 def is_safe_siliu_tool_invocation(cmd_text: str, workspace_root: str | pathlib.Path) -> bool:
     """
     Return True ONLY if `cmd_text` is a clean, unchained invocation of `.siliu/toolkit/bin/siliu-tool`
     inside `workspace_root`, allowing `read`-only members to invoke platform tools safely.
     """
-    raw = (cmd_text or "").strip()
-    if not raw or _SHELL_CHAIN_METACHARS_RE.search(raw):
+    ws_root = pathlib.Path(workspace_root).expanduser().resolve()
+    clean_cmd = _strip_benign_cd_and_stderr(cmd_text, ws_root)
+    if not clean_cmd:
         return False
     try:
-        tokens = shlex.split(raw)
+        tokens = shlex.split(clean_cmd)
     except Exception:
         return False
     if not tokens:
@@ -213,7 +248,6 @@ def is_safe_siliu_tool_invocation(cmd_text: str, workspace_root: str | pathlib.P
         return False
 
     script_tok = tokens[idx]
-    ws_root = pathlib.Path(workspace_root).expanduser().resolve()
     bin_dir = (ws_root / ".siliu" / "toolkit" / "bin").resolve()
     expected_tool = (bin_dir / "siliu-tool").resolve()
     resolved_script = _resolve_target(script_tok, ws_root)
@@ -238,6 +272,8 @@ def is_safe_siliu_tool_invocation(cmd_text: str, workspace_root: str | pathlib.P
         "group-detail",
         "group-messages",
         "search-groups",
+        "group-files",
+        "read-group-file",
         "ext-inbox",
         "extract-doc",
         "calc",
@@ -276,6 +312,10 @@ def is_safe_siliu_tool_invocation(cmd_text: str, workspace_root: str | pathlib.P
         ok_p, _ = is_within_allowed_roots(path_arg, ws_root)
         if not ok_p:
             return False
+    if sub_cmd in ("group-files", "read-group-file") and len(sub_args) >= 2:
+        rel_arg = sub_args[1].strip().replace("\\", "/")
+        if ".." in rel_arg.split("/") or rel_arg.startswith("/") or rel_arg.startswith("~") or ".siliu" in rel_arg.lower():
+            return False
     return True
 
 
@@ -299,7 +339,21 @@ def classify_acp_permission_request(
     """
     tc_kind = str(tc.get("kind") or "").strip().lower()
     combined_low = f"{tc_kind} {(title_str or '').lower()}"
-    cmd_val = str(raw_in.get("command") or raw_in.get("cmd") or raw_in.get("CommandLine") or "").strip()
+    cmd_val = str(
+        raw_in.get("command")
+        or raw_in.get("cmd")
+        or raw_in.get("CommandLine")
+        or raw_in.get("commandLine")
+        or raw_in.get("command_line")
+        or raw_in.get("shell_command")
+        or raw_in.get("script")
+        or ""
+    ).strip()
+    if not cmd_val and isinstance(raw_in.get("args"), list) and raw_in["args"]:
+        try:
+            cmd_val = shlex.join(str(x) for x in raw_in["args"])
+        except Exception:
+            cmd_val = " ".join(str(x) for x in raw_in["args"])
     target_path = str(
         raw_in.get("file_path")
         or raw_in.get("path")
@@ -328,6 +382,14 @@ def classify_acp_permission_request(
         return {
             "category": "siliu_tool_safe",
             "cmd_detail": cmd_detail,
+            "target_path": target_path,
+            "path_ok": True,
+            "path_reason": "",
+        }
+    if not cmd_val and title_str and is_safe_siliu_tool_invocation(title_str, workspace_root):
+        return {
+            "category": "siliu_tool_safe",
+            "cmd_detail": title_str,
             "target_path": target_path,
             "path_ok": True,
             "path_reason": "",

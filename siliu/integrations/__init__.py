@@ -48,7 +48,7 @@ from .providers import (
     resolve_macos_app_executable,
 )
 from .pty_runner import PtyInteractiveRunner, strip_ansi
-from .registry import SoftwareRegistry
+from .registry import BUILTIN_SOFTWARE_LABELS, SoftwareRegistry
 from .web_browser import (
     WebToolBrowserRunner,
     build_antigravity_web_tool_prompt,
@@ -58,6 +58,7 @@ from .web_browser import (
 
 __all__ = [
     "AGY_IDE_APP",
+    "BUILTIN_SOFTWARE_LABELS",
     "AGY_PATHS",
     "ARTIFACT_EXTENSIONS",
     "AcpSessionRunner",

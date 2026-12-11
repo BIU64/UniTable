@@ -580,12 +580,18 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
             + r")\b"
         )
 
-        # Ensure excluded Chinese/internal docs do not exist in the public English release
+        # Ensure excluded Chinese/internal/dev docs do not exist in the public English release
         for forbidden_rel in (
             "README_zh.md",
             "docs/QUICKSTART_zh.md",
             "docs/PROMPT-REFERENCE.md",
+            "docs/VERSION_MANAGEMENT.md",
             "docs/v5.0",
+            "docs/v4.0",
+            "branch-c-v5.0",
+            "versions",
+            "start_dev.sh",
+            ".dev_data",
         ):
             self.assertFalse((ROOT / forbidden_rel).exists(), f"Excluded path must not exist: {forbidden_rel}")
 

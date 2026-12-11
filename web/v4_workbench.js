@@ -2005,6 +2005,7 @@
       frontend_ui: [],
       platform_collab: [],
       external_apps: [],
+      workflow_skills: [],
     };
 
     // 1. Frontend Interactive UI Tools
@@ -2514,6 +2515,155 @@
           if (r.wechat) STATE.wechatOpenclaw = r.wechat;
           renderToolsCenter();
           toast("已移出白名单");
+        });
+      });
+    }
+
+    // 4. Workflow Skills (Condition-Triggered & On-Demand Guided Procedures)
+    const pWf = $("#tools-panel-workflows");
+    if (pWf) {
+      const wfItems = cat.workflow_skills || [];
+      const statusLabelMap = isEn
+        ? { pending: "Ready", in_progress: "In Progress", completed: "Completed", skipped: "Skipped" }
+        : { pending: "待运行", in_progress: "进行中", completed: "已完成", skipped: "已跳过" };
+      const cardLabelMap = isEn
+        ? {
+            butler_scan_card: "Local Scan Card",
+            butler_api_key_card: "Encrypted API Card",
+            butler_wechat_card: "WeChat QR Card",
+            butler_settings_jump_card: "Settings Jump Card",
+            butler_group_card: "Group Setup Card",
+            choice_card: "Choice Card",
+          }
+        : {
+            butler_scan_card: "本机扫描结果卡",
+            butler_api_key_card: "加密 API 接入卡",
+            butler_wechat_card: "微信扫码换绑卡",
+            butler_settings_jump_card: "设置直达高亮卡",
+            butler_group_card: "建组确认卡",
+            choice_card: "单选/多选卡",
+          };
+      pWf.innerHTML = `
+        <div class="tools-cat-banner">
+          <strong>${isEn ? "Workflow Skills (Condition-Triggered & On-Demand Guided Procedures)" : "Workflow Skills（按条件自动触发或按需运行的引导与办事流程）"}</strong>
+          <div class="muted-note">${
+            isEn
+              ? "Standard procedures followed by Global Butler when onboarding new users, connecting or repairing AI tools, binding/rebinding WeChat, or preparing backups—rendered directly inside Butler chat via secure interactive cards."
+              : "由全局管家在特定条件下默认遵守、或随时按需执行的分步引导流程。涉及密钥填写、扫码绑定、跳转定位等操作均直接在全局管家对话页内通过安全卡片完成，平时不占用额外上下文。"
+          }</div>
+        </div>
+        <div class="tools-cards-grid wf-skills-grid">
+          ${wfItems
+            .map((wf) => {
+              const title = isEn ? wf.title_en || wf.title_zh : wf.title_zh;
+              const trigLbl = isEn ? wf.trigger_label_en || wf.trigger_label_zh : wf.trigger_label_zh;
+              const trigCond = isEn ? wf.trigger_condition_en || wf.trigger_condition_zh : wf.trigger_condition_zh;
+              const summary = isEn ? wf.summary_en || wf.summary_zh : wf.summary_zh;
+              const steps = isEn ? wf.steps_en || wf.steps_zh || [] : wf.steps_zh || [];
+              const stKey = wf.status || "pending";
+              const stText = statusLabelMap[stKey] || stKey;
+              const autoNote = isEn ? wf.auto_reason_en || "" : wf.auto_reason_zh || "";
+              const cardBadges = (wf.cards || [])
+                .map((cid) => `<span class="wf-card-chip">${esc(cardLabelMap[cid] || cid)}</span>`)
+                .join("");
+              return `
+                <div class="plan-sec-box tool-spec-card wf-skill-card ${wf.enabled ? "" : "is-disabled"}" data-wf-id="${esc(wf.id)}">
+                  <div class="mcard-top">
+                    <div class="inline-btns" style="flex-wrap:wrap">
+                      <strong>${esc(title)}</strong>
+                      <span class="tool-id-pill" ${STATE.debugMode ? "" : "hidden"}>${esc(wf.id)}</span>
+                      <span class="wf-status-pill is-${esc(stKey)}">${esc(stText)}</span>
+                      ${wf.auto_ready ? `<span class="wf-auto-pill">${isEn ? "Recommended Now" : "当前建议运行"}</span>` : ""}
+                    </div>
+                    <label class="tool-switch-lbl">
+                      <input type="checkbox" class="chk-wf-toggle" data-wf-id="${esc(wf.id)}" ${wf.enabled ? "checked" : ""}>
+                      <span>${wf.enabled ? (isEn ? "Enabled" : "已启用") : (isEn ? "Disabled" : "已停用")}</span>
+                    </label>
+                  </div>
+                  <div class="tool-meta-row"><span class="tool-meta-k">${isEn ? "Trigger" : "触发方式"}</span><span><strong>${esc(trigLbl)}</strong> · ${esc(trigCond)}</span></div>
+                  <div class="tool-meta-row"><span class="tool-meta-k">${isEn ? "Summary" : "流程说明"}</span><span>${esc(summary)}</span></div>
+                  ${
+                    autoNote
+                      ? `<div class="wf-auto-hint">${esc(autoNote)}</div>`
+                      : ""
+                  }
+                  <ol class="wf-steps-list">
+                    ${steps.map((s) => `<li>${esc(s)}</li>`).join("")}
+                  </ol>
+                  <div class="wf-card-chips-row">
+                    <span class="tool-meta-k">${isEn ? "Inline Cards" : "配套对话卡片"}</span>
+                    <div class="inline-btns" style="flex-wrap:wrap">${cardBadges}</div>
+                  </div>
+                  <div class="inline-btns wf-actions-row">
+                    <button type="button" class="primary-xs-btn btn-wf-run" data-wf-id="${esc(wf.id)}" ${wf.enabled ? "" : "disabled"}>${isEn ? "Run in Global Butler →" : "在全局管家立即运行 →"}</button>
+                    ${
+                      stKey !== "pending"
+                        ? `<button type="button" class="ghost-xs-btn btn-wf-reset" data-wf-id="${esc(wf.id)}">${isEn ? "Reset Status" : "重置为待运行"}</button>`
+                        : wf.trigger_mode === "once_auto"
+                          ? `<button type="button" class="ghost-xs-btn btn-wf-skip" data-wf-id="${esc(wf.id)}">${isEn ? "Mark Skipped" : "跳过一次性引导"}</button>`
+                          : ""
+                    }
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      `;
+
+      $$(".chk-wf-toggle", pWf).forEach((chk) => {
+        chk.addEventListener("change", async () => {
+          const wid = chk.dataset.wfId;
+          const en = chk.checked;
+          try {
+            const r = await api("/api/tools/workflow-toggle", { method: "POST", body: { workflow_id: wid, enabled: en } });
+            if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
+            renderToolsCenter();
+            toast(en ? "已启用该 Workflow Skill" : "已停用该 Workflow Skill");
+          } catch (err) {
+            chk.checked = !en;
+            toast(err.message || "更新开关失败");
+          }
+        });
+      });
+
+      $$(".btn-wf-run", pWf).forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const wid = btn.dataset.wfId;
+          btn.disabled = true;
+          try {
+            const r = await api(`/api/workflows/${encodeURIComponent(wid)}/run`, { method: "POST", body: {} });
+            if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
+            if (r.message && !STATE.butlerMessages.some((m) => m.id === r.message.id)) {
+              STATE.butlerMessages.push(r.message);
+            }
+            window.SiLiuHost?.openButlerFromWorkflow?.();
+            toast("已在全局管家开启流程引导");
+          } catch (err) {
+            toast(err.message || "启动流程失败");
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+
+      $$(".btn-wf-reset", pWf).forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const wid = btn.dataset.wfId;
+          const r = await api("/api/tools/workflow-state", { method: "POST", body: { workflow_id: wid, status: "pending" } });
+          if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
+          renderToolsCenter();
+          toast("已重置为待运行状态");
+        });
+      });
+
+      $$(".btn-wf-skip", pWf).forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const wid = btn.dataset.wfId;
+          const r = await api("/api/tools/workflow-state", { method: "POST", body: { workflow_id: wid, status: "skipped" } });
+          if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
+          renderToolsCenter();
+          toast("已跳过首次自动引导，后续仍可随时点此运行");
         });
       });
     }

@@ -1,6 +1,8 @@
 # Local runtime data and private databases (never commit chat logs or secrets)
 .siliu_data/
 **/.siliu_data/
+.dev_data/
+**/.dev_data/
 .siliu/
 **/.siliu/
 rooms/

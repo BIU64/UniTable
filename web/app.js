@@ -79,6 +79,7 @@
     undoTargetNoticeMsgId: "",
     settings: {},
     softwares: [],
+    dismissedSoftwares: [],
     groups: [],
     groupMessages: {}, // gid -> [msg]
     groupFiles: {}, // gid -> { folder_path, tree, group_files, lock }
@@ -2457,6 +2458,7 @@
   function applyBootstrapData(data) {
     STATE.settings = data.settings || {};
     STATE.softwares = data.softwares || [];
+    STATE.dismissedSoftwares = Array.isArray(data.dismissed_softwares) ? data.dismissed_softwares : [];
     STATE.groups = data.groups || [];
     STATE.butlerMessages = data.butler_messages || [];
     STATE.butlerQueue = Array.isArray(data.butler_queue) ? data.butler_queue : [];
@@ -2932,9 +2934,22 @@
             STATE.softwares[idx] = ev.software;
           }
         }
+        if (Array.isArray(ev.dismissed_softwares)) {
+          STATE.dismissedSoftwares = ev.dismissed_softwares;
+        }
         renderLeftSidebar();
         renderButlerHeaderSelectors();
         if (STATE.view === "settings") renderSoftwareManager();
+        break;
+      }
+      case "software_disconnected": {
+        if (Array.isArray(ev.softwares)) {
+          STATE.softwares = ev.softwares;
+        }
+        renderLeftSidebar();
+        renderButlerHeaderSelectors();
+        if (STATE.view === "settings") renderSoftwareManager();
+        toast(ev.summary || "有已连接软件已掉线，请前往软件管理检查并重新连接", 6000);
         break;
       }
       case "models_discovered": {
@@ -3054,7 +3069,39 @@
       }).catch(() => {}),
       renderGlobalSettingsModal(),
     ]);
+    if (opts.subtab) {
+      if (section === "tools") {
+        $(`#tooltab-btn-${opts.subtab}`)?.click();
+      } else if (section === "system") {
+        $(`#setsec-system [data-settab="${opts.subtab}"]`)?.click();
+      } else if (section === "models") {
+        $(`#models-subtab-bar [data-models-subtab="${opts.subtab}"]`)?.click();
+      }
+    }
+    if (opts.highlightSelector) {
+      setTimeout(() => {
+        const targetEl = $(opts.highlightSelector);
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+          targetEl.classList.remove("settings-spotlight-pulse");
+          void targetEl.offsetWidth;
+          targetEl.classList.add("settings-spotlight-pulse");
+          setTimeout(() => targetEl.classList.remove("settings-spotlight-pulse"), 2800);
+        }
+      }, 120);
+    }
     window.SiLiuI18n?.scheduleApplyDom();
+  }
+
+  function openButlerFromWorkflow() {
+    STATE.view = "butler";
+    renderAll();
+    const sc = $("#butler-chat-scroll");
+    if (sc) {
+      requestAnimationFrame(() => {
+        sc.scrollTop = sc.scrollHeight;
+      });
+    }
   }
 
   function syncRightSidebarButtons() {
@@ -3201,9 +3248,18 @@
     return STATE.softwares.find((s) => s.id === swId) || null;
   }
 
+  function isSoftwareDisconnectedAlert(s) {
+    return Boolean(s && s.status !== "connected" && s.extra && s.extra.disconnected_alert);
+  }
+
+  function getDisconnectedSoftwares() {
+    return (STATE.softwares || []).filter(isSoftwareDisconnectedAlert);
+  }
+
   function softwareStatusRank(s) {
     const st = (s && s.status) || "";
     if (st === "connected") return 0;
+    if (isSoftwareDisconnectedAlert(s)) return 0.5;
     if (st === "needs_login") return 1;
     if (st === "unavailable") return 2;
     if (st === "not_found") return 3;
@@ -3299,13 +3355,33 @@
     archEl.innerHTML = "";
     archivedGroups.forEach((g) => archEl.appendChild(buildGroupNavRow(g, false)));
 
-    // 3. Bottom Settings entry active state & status dot (software warning or new model discovered)
+    // 3. Bottom Settings entry active state & status dot (disconnected software, software warning or new model discovered)
+    const disconnList = getDisconnectedSoftwares();
     const setBtn = $("#btn-open-settings");
-    if (setBtn) setBtn.classList.toggle("active", STATE.view === "settings");
+    if (setBtn) {
+      setBtn.classList.toggle("active", STATE.view === "settings");
+      if (disconnList.length > 0) {
+        const names = disconnList.map((s) => s.name).slice(0, 3).join("、");
+        setBtn.setAttribute("data-tip", `有 ${disconnList.length} 款已连接软件已掉线（${names}），点击打开软件管理处理`);
+      } else {
+        setBtn.setAttribute("data-tip", "打开设置中心（模型与用量、Agents、Skills、偏好与语言 · Cmd/Ctrl + ,）");
+      }
+    }
     const setDot = $("#settings-nav-dot");
     if (setDot) {
       const hasConnSw = STATE.softwares.some((s) => s.status === "connected");
-      setDot.hidden = !(STATE.hasNewModelAlert || !hasConnSw);
+      setDot.hidden = !(disconnList.length > 0 || STATE.hasNewModelAlert || !hasConnSw);
+      setDot.classList.toggle("is-alert", disconnList.length > 0);
+    }
+    const modelsDisconnBadge = $("#settings-models-disconnect-badge");
+    if (modelsDisconnBadge) {
+      if (disconnList.length > 0) {
+        modelsDisconnBadge.textContent = `${disconnList.length} 掉线`;
+        modelsDisconnBadge.hidden = false;
+      } else {
+        modelsDisconnBadge.textContent = "";
+        modelsDisconnBadge.hidden = true;
+      }
     }
   }
 
@@ -4126,6 +4202,11 @@
     }
 
     if (c.card_kind === "external_send_card") {
+      const hasFile = Boolean(c.file_name || c.file_path);
+      const fileRowHtml = hasFile
+        ? `<div class="mcard-meta" style="margin-top:4px">附带文件：<strong>${esc(c.file_name || c.file_path || "")}</strong>${c.file_size_label ? `（${esc(c.file_size_label)}）` : ""}${c.source_group_label ? ` · 来源：${esc(c.source_group_label)}` : ""}</div>`
+        : "";
+      const textLabel = hasFile ? "附带说明（可选，确认前可直接修改）" : "发送正文（确认前可直接修改）";
       wrap.innerHTML = `
         <span class="debug-card-tag">外部软件发送确认卡</span>
         <div class="side-card-head-flex">
@@ -4133,9 +4214,10 @@
           <span class="ext-risk-pill">${esc(c.connector_name || "外部软件")}</span>
         </div>
         <div class="mcard-meta">接收对象：<strong>${esc(c.target_label || c.target_id || "")}</strong>${c.reason ? ` · 原因：${esc(c.reason)}` : ""}</div>
+        ${fileRowHtml}
         <label class="form-field" style="margin-top:6px">
-          <span>发送正文（确认前可直接修改）</span>
-          <textarea class="ext-send-text-inp" rows="4" ${isPending ? "" : "disabled"}>${esc(c.text || "")}</textarea>
+          <span>${textLabel}</span>
+          <textarea class="ext-send-text-inp" rows="${hasFile ? 2 : 4}" ${isPending ? "" : "disabled"}>${esc(c.text || "")}</textarea>
         </label>
         <div class="card-actions" style="margin-top:8px"></div>
       `;
@@ -4147,7 +4229,7 @@
         sendB.textContent = "确认发送";
         sendB.addEventListener("click", async () => {
           const edited = $(".ext-send-text-inp", wrap).value.trim();
-          if (!edited) {
+          if (!edited && !hasFile) {
             toast("发送内容不能为空");
             return;
           }
@@ -5872,7 +5954,517 @@
       return wrap;
     }
 
+    // Workflow Skill Inline Setup Card 1: Local AI Scan & Connection Status
+    if (card.card_kind === "butler_scan_card") {
+      wrap.classList.add("butler-setup-card");
+      const bodyDiv = document.createElement("div");
+      bodyDiv.className = "form-stack";
+      const renderScanBody = () => {
+        const sorted = sortSoftwaresByConnection(STATE.softwares || []);
+        const connList = sorted.filter((s) => s.status === "connected");
+        const loginList = sorted.filter((s) => s.status === "needs_login" || s.status === "unavailable");
+        const otherCount = Math.max(0, sorted.length - connList.length - loginList.length);
+        bodyDiv.innerHTML = `
+          <div class="butler-setup-head">
+            <div>
+              <span class="butler-setup-badge">本机扫描与连接</span>
+              <strong>${esc(card.title || "本机 AI 软件扫描与连接状态")}</strong>
+            </div>
+            <div class="inline-btns">
+              <button type="button" class="primary-xs-btn js-bscan-rescan">重新扫描本机</button>
+              <button type="button" class="ghost-xs-btn js-bscan-open-models">打开模型管理 →</button>
+            </div>
+          </div>
+          ${card.subtitle ? `<div class="mcard-meta">${esc(card.subtitle)}</div>` : ""}
+          <div class="butler-scan-summary">
+            <span class="verify-badge-ok">已连接 ${connList.length} 款</span>
+            ${loginList.length ? `<span class="butler-setup-warn-pill">待登录/待检查 ${loginList.length} 款</span>` : ""}
+            ${otherCount ? `<span class="muted-note">未安装 ${otherCount} 款（已折叠）</span>` : ""}
+          </div>
+          <div class="butler-scan-list">
+            ${
+              connList.length + loginList.length === 0
+                ? `<div class="muted-note">暂未检测到已登录的本机 AI 软件，可直接点下方按钮通过 API 密钥接入首个模型。</div>`
+                : [...connList, ...loginList]
+                    .map((s) => {
+                      const ok = s.status === "connected";
+                      const mCount = (s.enabled_models || s.models || []).length;
+                      return `
+                        <div class="butler-scan-row">
+                          <div>
+                            <strong><span class="status-dot ${ok ? "ok" : "warn"}"></span> ${esc(s.name)}</strong>
+                            <div class="mcard-meta">${esc(s.status_detail || (ok ? `可用模型 ${mCount} 个` : "需登录或配置"))}</div>
+                          </div>
+                          <div class="inline-btns">
+                            ${
+                              ok
+                                ? `<span class="verify-badge-ok">可用</span>`
+                                : `<button type="button" class="ghost-xs-btn js-bscan-login" data-swid="${esc(s.id)}">去登录</button>
+                                   <button type="button" class="secondary-xs-btn js-bscan-check" data-swid="${esc(s.id)}">检测</button>`
+                            }
+                          </div>
+                        </div>`;
+                    })
+                    .join("")
+            }
+          </div>
+          <div class="inline-btns butler-setup-foot" style="flex-wrap:wrap">
+            ${
+              card.show_api_shortcut !== false
+                ? `<button type="button" class="secondary-xs-btn js-bscan-toggle-api">+ 填写 API 密钥接入云端模型</button>`
+                : ""
+            }
+            ${
+              card.show_wechat_shortcut
+                ? `<button type="button" class="secondary-xs-btn js-bscan-launch-wx">去绑定微信远程通道 →</button>`
+                : ""
+            }
+            ${
+              card.workflow_id
+                ? `<button type="button" class="ghost-xs-btn js-bscan-wf-done" data-wfid="${esc(card.workflow_id)}">标记引导已完成</button>`
+                : ""
+            }
+          </div>
+          <div class="js-bscan-inline-api-slot" hidden></div>
+        `;
+
+        $(".js-bscan-rescan", bodyDiv)?.addEventListener("click", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          btn.textContent = "扫描中…";
+          try {
+            const r = await api("/api/softwares/scan", { method: "POST", body: {} });
+            if (r.softwares) STATE.softwares = r.softwares;
+            renderButlerHeaderSelectors();
+            renderScanBody();
+            toast("本机 AI 软件扫描完成");
+          } catch (err) {
+            toast(err.message || "扫描失败");
+          } finally {
+            btn.disabled = false;
+          }
+        });
+
+        $(".js-bscan-open-models", bodyDiv)?.addEventListener("click", () => {
+          openSettingsCenter("models", { highlightSelector: "#swmgr-left-list" });
+        });
+
+        $$(".js-bscan-login", bodyDiv).forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const r = await api(`/api/softwares/${encodeURIComponent(btn.dataset.swid)}/login`, { method: "POST" });
+            toast(r.hint || "请完成登录后点击「检测」", 4500);
+          });
+        });
+
+        $$(".js-bscan-check", bodyDiv).forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            btn.textContent = "检测中…";
+            try {
+              const r = await api("/api/softwares/scan", { method: "POST", body: { sw_id: btn.dataset.swid } });
+              if (r.softwares) STATE.softwares = r.softwares;
+              renderButlerHeaderSelectors();
+              renderScanBody();
+              toast("单项连接检测已完成");
+            } catch (err) {
+              toast(err.message || "检测失败");
+            }
+          });
+        });
+
+        $(".js-bscan-toggle-api", bodyDiv)?.addEventListener("click", () => {
+          const slot = $(".js-bscan-inline-api-slot", bodyDiv);
+          if (!slot) return;
+          slot.hidden = !slot.hidden;
+          if (!slot.hidden && !slot.dataset.mounted) {
+            slot.dataset.mounted = "1";
+            slot.appendChild(buildInlineApiKeyForm({ preset: "deepseek_api", onSaved: () => renderScanBody() }));
+          }
+        });
+
+        $(".js-bscan-launch-wx", bodyDiv)?.addEventListener("click", async () => {
+          const r = await api("/api/workflows/wf_wechat_channel_setup/run", { method: "POST", body: {} });
+          if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
+          if (r.message && !STATE.butlerMessages.some((m) => m.id === r.message.id)) {
+            STATE.butlerMessages.push(r.message);
+            renderButlerChat();
+          }
+        });
+
+        $(".js-bscan-wf-done", bodyDiv)?.addEventListener("click", async (ev) => {
+          const wid = ev.currentTarget.dataset.wfid;
+          const r = await api("/api/tools/workflow-state", { method: "POST", body: { workflow_id: wid, status: "completed" } });
+          if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
+          toast("已标记首次引导完成，后续仍可在「4. Tools → Workflow Skills」随时重跑");
+          ev.currentTarget.textContent = "✓ 已完成";
+          ev.currentTarget.disabled = true;
+        });
+      };
+      renderScanBody();
+      wrap.appendChild(bodyDiv);
+      return wrap;
+    }
+
+    // Workflow Skill Inline Setup Card 2: Encrypted Local API Key Quick-Add
+    if (card.card_kind === "butler_api_key_card") {
+      wrap.classList.add("butler-setup-card");
+      const bodyDiv = document.createElement("div");
+      bodyDiv.className = "form-stack";
+      bodyDiv.innerHTML = `
+        <div class="butler-setup-head">
+          <div>
+            <span class="butler-setup-badge is-secure">本地加密直连 · 密钥不经过 AI</span>
+            <strong>${esc(card.title || "安全接入兼容 API 接口")}</strong>
+          </div>
+        </div>
+        ${card.subtitle ? `<div class="mcard-meta">${esc(card.subtitle)}</div>` : ""}
+      `;
+      bodyDiv.appendChild(buildInlineApiKeyForm({ preset: card.preset || "" }));
+      wrap.appendChild(bodyDiv);
+      return wrap;
+    }
+
+    // Workflow Skill Inline Setup Card 3: Inline WeChat QR Bind / Rebind & Test
+    if (card.card_kind === "butler_wechat_card") {
+      wrap.classList.add("butler-setup-card");
+      const bodyDiv = document.createElement("div");
+      bodyDiv.className = "form-stack";
+      let localQr = null;
+      let localPollTimer = null;
+      const stopLocalQrPoll = () => {
+        if (localPollTimer) {
+          clearTimeout(localPollTimer);
+          localPollTimer = null;
+        }
+      };
+
+      const renderWxCardBody = () => {
+        const wx = STATE.wechatOpenclaw || { status: "disconnected", has_token: false };
+        const isConn = wx.status === "connected" && wx.has_token;
+        const qrHtml = (() => {
+          if (!localQr) return "";
+          const svg = localQr.qr_content && window.SiLiuQrLocal ? window.SiLiuQrLocal.renderQrSvg(localQr.qr_content, 176) : "";
+          const stTxt =
+            localQr.status === "scaned"
+              ? "已扫码，请在手机微信上点击「确认登录」…"
+              : localQr.status === "expired"
+                ? "二维码已过期，请重新生成。"
+                : localQr.status === "error"
+                  ? localQr.error || "连接异常"
+                  : "请用手机微信「扫一扫」完成绑定（二维码完全在本地浏览器生成）";
+          return `
+            <div class="butler-wx-qr-wrap">
+              <div class="wx-qr-svg-wrap">${svg || `<div class="muted-note">无法生成二维码</div>`}</div>
+              <div class="wx-qr-info">
+                <strong>${esc(stTxt)}</strong>
+                <div class="mcard-meta">微信官方 OpenClaw（iLink）扫码通道</div>
+                <div class="inline-btns" style="margin-top:8px">
+                  <button type="button" class="secondary-xs-btn js-bwx-qr-start">重新生成二维码</button>
+                  <button type="button" class="ghost-xs-btn js-bwx-qr-cancel">取消</button>
+                </div>
+              </div>
+            </div>`;
+        })();
+
+        bodyDiv.innerHTML = `
+          <div class="butler-setup-head">
+            <div class="inline-btns">
+              <span class="butler-setup-badge">微信远程通道</span>
+              <strong>${esc(card.title || "微信（OpenClaw 官方通道）绑定与管理")}</strong>
+              <span class="${isConn ? "verify-badge-ok" : "ext-status-off"}">${isConn ? "已连接" : "未绑定"}</span>
+            </div>
+          </div>
+          ${card.subtitle ? `<div class="mcard-meta">${esc(card.subtitle)}</div>` : ""}
+          <div class="butler-wx-status-box">
+            ${
+              isConn
+                ? `<div>机器人标识：<code>${esc(wx.bot_id_masked || "-")}</code> · 绑定本人：<code>${esc(wx.owner_user_masked || "-")}</code></div>
+                   <div class="mcard-meta" style="margin-top:3px">${
+                     wx.owner_has_reply_channel
+                       ? "✓ 回复令牌已就绪（可主动接收提醒与远程审批）"
+                       : "提示：请先用绑定好的手机微信给该机器人发任意一条消息，即可建立主动回复通道"
+                   }${wx.last_poll_at ? ` · 最近拉取：${esc(wx.last_poll_at)}` : ""}</div>`
+                : `<div class="mcard-meta">绑定后可在手机微信随时查询协作组进展、审批高风险操作，并接收重要提醒。</div>`
+            }
+          </div>
+          ${qrHtml}
+          <div class="inline-btns butler-setup-foot" style="flex-wrap:wrap">
+            <button type="button" class="primary-xs-btn js-bwx-qr-start">${isConn ? "重新扫码换绑" : "生成微信绑定二维码"}</button>
+            ${
+              isConn
+                ? `<button type="button" class="secondary-xs-btn js-bwx-send-test">发测试消息到我的微信</button>
+                   <button type="button" class="ghost-xs-btn js-bwx-disconnect">断开并清除凭证</button>`
+                : ""
+            }
+            ${
+              card.show_notifications_jump !== false
+                ? `<button type="button" class="ghost-xs-btn js-bwx-jump-notif">前往通知顺序设置 →</button>`
+                : ""
+            }
+            <button type="button" class="ghost-xs-btn js-bwx-jump-ext">打开完整微信配置 →</button>
+          </div>
+        `;
+
+        const triggerQr = async (btn) => {
+          stopLocalQrPoll();
+          btn.disabled = true;
+          const oldTxt = btn.textContent;
+          btn.textContent = "申请二维码…";
+          try {
+            const r = await api("/api/external-tools/wechat/qr/start", { method: "POST", body: {} });
+            localQr = { qrcode: r.qrcode, qr_content: r.qr_content, status: r.status || "wait", error: "" };
+            renderWxCardBody();
+            const pollTick = async () => {
+              if (!localQr || localQr.qrcode !== r.qrcode) return;
+              try {
+                const pr = await api(`/api/external-tools/wechat/qr/poll?qrcode=${encodeURIComponent(r.qrcode)}`);
+                if (!localQr || localQr.qrcode !== r.qrcode) return;
+                localQr.status = pr.status || "wait";
+                if (pr.status === "confirmed") {
+                  stopLocalQrPoll();
+                  localQr = null;
+                  if (pr.wechat) STATE.wechatOpenclaw = pr.wechat;
+                  toast("微信扫码绑定成功！记得用手机微信给机器人发一条消息以激活主动提醒", 5000);
+                  renderWxCardBody();
+                  return;
+                }
+                if (pr.status === "expired") {
+                  stopLocalQrPoll();
+                  renderWxCardBody();
+                  return;
+                }
+                renderWxCardBody();
+                localPollTimer = setTimeout(pollTick, 650);
+              } catch (err) {
+                if (!localQr) return;
+                localQr.status = "error";
+                localQr.error = err.message || "轮询扫码状态失败";
+                stopLocalQrPoll();
+                renderWxCardBody();
+              }
+            };
+            localPollTimer = setTimeout(pollTick, 500);
+          } catch (err) {
+            toast(err.message || "生成微信二维码失败");
+            btn.disabled = false;
+            btn.textContent = oldTxt;
+          }
+        };
+
+        $$(".js-bwx-qr-start", bodyDiv).forEach((btn) => btn.addEventListener("click", () => triggerQr(btn)));
+        $(".js-bwx-qr-cancel", bodyDiv)?.addEventListener("click", () => {
+          stopLocalQrPoll();
+          localQr = null;
+          renderWxCardBody();
+        });
+        $(".js-bwx-send-test", bodyDiv)?.addEventListener("click", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          btn.textContent = "发送中…";
+          try {
+            const r = await api("/api/external-tools/wechat/send-test", { method: "POST", body: {} });
+            if (r.wechat) STATE.wechatOpenclaw = r.wechat;
+            toast(r.ok ? "测试消息已发送到你的微信" : r.error || "发送失败");
+          } catch (err) {
+            toast(err.message || "发送测试消息失败");
+          } finally {
+            renderWxCardBody();
+          }
+        });
+        $(".js-bwx-disconnect", bodyDiv)?.addEventListener("click", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          try {
+            stopLocalQrPoll();
+            localQr = null;
+            const r = await api("/api/external-tools/wechat/disconnect", { method: "POST", body: {} });
+            if (r.wechat) STATE.wechatOpenclaw = r.wechat;
+            if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
+            toast("已断开微信绑定并清除本机凭证");
+            renderWxCardBody();
+          } catch (err) {
+            toast(err.message || "断开失败");
+            btn.disabled = false;
+          }
+        });
+        $(".js-bwx-jump-notif", bodyDiv)?.addEventListener("click", () => {
+          openSettingsCenter("notifications", { highlightSelector: "#uc-channel-list" });
+        });
+        $(".js-bwx-jump-ext", bodyDiv)?.addEventListener("click", () => {
+          openSettingsCenter("tools", { subtab: "external", highlightSelector: ".ext-connector-card" });
+        });
+      };
+
+      renderWxCardBody();
+      wrap.appendChild(bodyDiv);
+      return wrap;
+    }
+
+    // Workflow Skill Inline Setup Card 4: Settings Jump & Highlight Spotlight
+    if (card.card_kind === "butler_settings_jump_card") {
+      wrap.classList.add("butler-setup-card");
+      const bodyDiv = document.createElement("div");
+      bodyDiv.className = "form-stack";
+      const targets = Array.isArray(card.targets) ? card.targets : [];
+      bodyDiv.innerHTML = `
+        <div class="butler-setup-head">
+          <div>
+            <span class="butler-setup-badge">直达定位</span>
+            <strong>${esc(card.title || "直达对应设置项")}</strong>
+          </div>
+        </div>
+        ${card.subtitle ? `<div class="mcard-meta">${esc(card.subtitle)}</div>` : ""}
+        <div class="inline-btns butler-setup-foot" style="flex-wrap:wrap">
+          ${targets
+            .map(
+              (tg, idx) =>
+                `<button type="button" class="${idx === 0 ? "primary-xs-btn" : "secondary-xs-btn"} js-bjump-btn" data-tidx="${idx}">${esc(tg.label || "前往对应设置 →")}</button>`
+            )
+            .join("")}
+        </div>
+      `;
+      $$(".js-bjump-btn", bodyDiv).forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const tg = targets[Number(btn.dataset.tidx)];
+          if (!tg) return;
+          openSettingsCenter(tg.section || "models", {
+            subtab: tg.subtab || "",
+            highlightSelector: tg.highlightSelector || "",
+          });
+        });
+      });
+      wrap.appendChild(bodyDiv);
+      return wrap;
+    }
+
     return wrap;
+  }
+
+  function buildInlineApiKeyForm(opts = {}) {
+    const box = document.createElement("div");
+    box.className = "butler-api-inline-form";
+    const presets = [
+      { id: "deepseek_api", label: "DeepSeek API", name: "DeepSeek API", url: "https://api.deepseek.com/v1", fmt: "openai" },
+      { id: "anthropic", label: "Anthropic Claude", name: "Anthropic Claude API", url: "https://api.anthropic.com/v1", fmt: "anthropic" },
+      { id: "volcengine", label: "豆包 / 火山方舟", name: "豆包 / 火山方舟", url: "https://ark.cn-beijing.volces.com/api/v3", fmt: "openai" },
+      { id: "hunyuan", label: "腾讯混元", name: "腾讯混元", url: "https://api.hunyuan.cloud.tencent.com/v1", fmt: "openai" },
+      { id: "openrouter", label: "OpenRouter", name: "OpenRouter", url: "https://openrouter.ai/api/v1", fmt: "openai" },
+      { id: "xai", label: "xAI Grok", name: "xAI Grok API", url: "https://api.x.ai/v1", fmt: "openai" },
+      { id: "ollama", label: "Ollama 本地", name: "Ollama 本地", url: "http://127.0.0.1:11434/v1", fmt: "openai" },
+      { id: "lmstudio", label: "LM Studio 本地", name: "LM Studio 本地", url: "http://127.0.0.1:1234/v1", fmt: "openai" },
+    ];
+    box.innerHTML = `
+      <div class="inline-btns" style="flex-wrap:wrap;margin-bottom:8px">
+        ${presets.map((p) => `<button type="button" class="qcollab-pill-btn js-bapi-preset" data-pid="${esc(p.id)}">${esc(p.label)}</button>`).join("")}
+      </div>
+      <div class="grid-2col">
+        <label class="form-field"><span>名称</span><input type="text" class="js-bapi-name" placeholder="例如：DeepSeek API"></label>
+        <label class="form-field"><span>接口地址</span><input type="text" class="js-bapi-url" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="https://api.deepseek.com/v1"></label>
+      </div>
+      <div class="grid-2col" style="margin-top:6px">
+        <label class="form-field"><span>API 密钥（仅本机加密保存，不经 AI）</span><input type="password" class="js-bapi-key" placeholder="sk-..."></label>
+        <label class="form-field"><span>接口格式</span>
+          <select class="js-bapi-fmt">
+            <option value="auto" selected>自动识别</option>
+            <option value="openai">OpenAI 兼容</option>
+            <option value="anthropic">Claude 原生</option>
+          </select>
+        </label>
+      </div>
+      <div class="form-field" style="margin-top:6px">
+        <span>可用模型（可留空自动拉取，多个用逗号分隔）</span>
+        <div class="input-with-btn">
+          <input type="text" class="js-bapi-models" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="留空自动拉取，或填模型名">
+          <button type="button" class="secondary-xs-btn js-bapi-probe">拉取模型</button>
+        </div>
+      </div>
+      <div class="inline-btns" style="margin-top:8px">
+        <button type="button" class="primary-xs-btn js-bapi-save">测试并连接</button>
+        <span class="mcard-meta js-bapi-status"></span>
+      </div>
+    `;
+
+    const applyPreset = (pid) => {
+      const fromState = (STATE.apiPresets || []).find((x) => x.preset_id === pid);
+      const fromLocal = presets.find((x) => x.id === pid);
+      const p = fromState || fromLocal;
+      if (!p) return;
+      $(".js-bapi-name", box).value = p.name || fromLocal?.name || pid;
+      $(".js-bapi-url", box).value = p.base_url || fromLocal?.url || "";
+      $(".js-bapi-fmt", box).value = p.api_format || fromLocal?.fmt || "auto";
+      if (Array.isArray(p.default_models) && p.default_models.length) {
+        $(".js-bapi-models", box).value = p.default_models.join(", ");
+      }
+      $$(".js-bapi-preset", box).forEach((b) => b.classList.toggle("is-active", b.dataset.pid === pid));
+    };
+
+    $$(".js-bapi-preset", box).forEach((b) => b.addEventListener("click", () => applyPreset(b.dataset.pid)));
+    if (opts.preset) applyPreset(opts.preset);
+
+    $(".js-bapi-probe", box)?.addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      const burl = $(".js-bapi-url", box).value.trim();
+      if (!burl) return toast("请先填写接口地址");
+      btn.disabled = true;
+      btn.textContent = "拉取中…";
+      try {
+        const r = await api("/api/softwares/probe-models", {
+          method: "POST",
+          body: {
+            base_url: burl,
+            api_key: $(".js-bapi-key", box).value.trim(),
+            api_format: $(".js-bapi-fmt", box).value || "auto",
+          },
+        });
+        const ms = r.models || [];
+        if (ms.length) {
+          $(".js-bapi-models", box).value = ms.join(", ");
+          toast(`已自动拉取 ${ms.length} 个模型`);
+        } else {
+          toast("接口未返回模型列表，可手动填模型名");
+        }
+      } catch (err) {
+        toast(err.message || "拉取模型失败");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "拉取模型";
+      }
+    });
+
+    $(".js-bapi-save", box)?.addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      const burl = $(".js-bapi-url", box).value.trim();
+      if (!burl) return toast("请填写接口地址");
+      btn.disabled = true;
+      const stEl = $(".js-bapi-status", box);
+      if (stEl) stEl.textContent = "正在加密保存并检测连通性…";
+      try {
+        const r = await api("/api/softwares/manual", {
+          method: "POST",
+          body: {
+            name: $(".js-bapi-name", box).value.trim() || "兼容 API 接口",
+            kind: "openai_api",
+            base_url: burl,
+            api_format: $(".js-bapi-fmt", box).value || "auto",
+            models: $(".js-bapi-models", box).value.trim(),
+            api_key: $(".js-bapi-key", box).value.trim(),
+          },
+        });
+        if (r.softwares) STATE.softwares = r.softwares;
+        $(".js-bapi-key", box).value = "";
+        renderButlerHeaderSelectors();
+        if (stEl) stEl.innerHTML = `<span class="verify-badge-ok">✓ 已加密保存并连上</span>`;
+        toast("API 接口已安全保存到本机并完成连接");
+        if (typeof opts.onSaved === "function") opts.onSaved(r);
+      } catch (err) {
+        if (stEl) stEl.textContent = err.message || "连接失败";
+        toast(err.message || "保存接口失败");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    return box;
   }
 
   function renderButlerRightPane() {
@@ -13369,6 +13961,62 @@
     if (!left || !right) return;
     left.innerHTML = "";
 
+    const disconnList = getDisconnectedSoftwares();
+    const disconnBanner = $("#swmgr-disconnect-banner");
+    if (disconnBanner) {
+      if (disconnList.length > 0) {
+        disconnBanner.hidden = false;
+        disconnBanner.innerHTML = `
+          <div class="swmgr-disconnect-banner-head">
+            <strong>有 ${disconnList.length} 款已连接软件已掉线</strong>
+            <button type="button" class="ghost-xs-btn sw-dismiss-all-alerts">全部忽略</button>
+          </div>
+          <div class="swmgr-disconnect-items">
+            ${disconnList
+              .map((ds) => {
+                const reason = (ds.extra && ds.extra.disconnected_reason) || ds.status_detail || "连接已断开，请重新登录";
+                return `
+                  <div class="swmgr-disconnect-item">
+                    <span><strong>${esc(ds.name)}</strong> · ${esc(reason)}</span>
+                    <div class="inline-btns">
+                      <button type="button" class="primary-xs-btn sw-banner-focus" data-sw-id="${esc(ds.id)}">查看并重连</button>
+                      <button type="button" class="ghost-xs-btn sw-banner-dismiss" data-sw-id="${esc(ds.id)}">忽略提醒</button>
+                    </div>
+                  </div>`;
+              })
+              .join("")}
+          </div>
+        `;
+        $(".sw-dismiss-all-alerts", disconnBanner)?.addEventListener("click", async () => {
+          const r = await api("/api/softwares/all/dismiss-alert", { method: "POST" });
+          if (r.softwares) STATE.softwares = r.softwares;
+          renderAll();
+          renderSoftwareManager();
+          toast("已清除全部掉线提醒");
+        });
+        $$(".sw-banner-focus", disconnBanner).forEach((btn) => {
+          btn.addEventListener("click", () => {
+            STATE.selectedSwMgrId = btn.dataset.swId || "";
+            renderSoftwareManager();
+          });
+        });
+        $$(".sw-banner-dismiss", disconnBanner).forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const sid = btn.dataset.swId;
+            if (!sid) return;
+            const r = await api(`/api/softwares/${sid}/dismiss-alert`, { method: "POST" });
+            if (r.softwares) STATE.softwares = r.softwares;
+            renderAll();
+            renderSoftwareManager();
+            toast("已忽略掉线提醒");
+          });
+        });
+      } else {
+        disconnBanner.hidden = true;
+        disconnBanner.innerHTML = "";
+      }
+    }
+
     const sumBar = $("#swmgr-usage-summary-bar");
     if (sumBar) {
       const totalTok = STATE.softwares.reduce((acc, s) => acc + Number(s.usage_tokens || 0), 0);
@@ -13414,13 +14062,14 @@
       const b = document.createElement("button");
       b.type = "button";
       b.className = `group-nav-row${s.id === STATE.selectedSwMgrId ? " active" : ""}`;
-      const dot = s.status === "connected" ? "just_done" : s.status === "needs_login" ? "need_me" : s.status === "unavailable" ? "error" : "idle";
-      const stTxt = s.status === "connected" ? "已连接" : s.status === "needs_login" ? "待登录" : s.status === "unavailable" ? "停服/不可用" : "未安装";
+      const isDisconn = isSoftwareDisconnectedAlert(s);
+      const dot = s.status === "connected" ? "just_done" : isDisconn || s.status === "unavailable" ? "error" : s.status === "needs_login" ? "need_me" : "idle";
+      const stTxt = s.status === "connected" ? "已连接" : isDisconn ? "已掉线" : s.status === "needs_login" ? "待登录" : s.status === "unavailable" ? "停服/不可用" : "未安装";
       const newCnt = ((s.extra && s.extra.newly_discovered_models) || []).length;
       b.innerHTML = `
         <span class="status-dot ${dot}"></span>
         <span class="group-nav-info">
-          <div class="group-nav-name"><span class="sw-nav-title">${esc(s.name)}</span>${newCnt > 0 ? `<span class="new-model-pill">+${newCnt} 新</span>` : ""}</div>
+          <div class="group-nav-name"><span class="sw-nav-title">${esc(s.name)}</span>${isDisconn ? `<span class="sw-disconnect-badge">掉线</span>` : ""}${newCnt > 0 ? `<span class="new-model-pill">+${newCnt} 新</span>` : ""}</div>
           <div class="group-nav-sub">${stTxt}</div>
         </span>
       `;
@@ -13454,6 +14103,30 @@
       const fBox = $("div", fold);
       notFoundList.forEach((s) => fBox.appendChild(buildSwRow(s)));
       left.appendChild(fold);
+    }
+    const dismissedList = Array.isArray(STATE.dismissedSoftwares) ? STATE.dismissedSoftwares : [];
+    if (dismissedList.length > 0) {
+      const dFold = document.createElement("details");
+      dFold.className = "swmgr-dismissed-fold";
+      dFold.innerHTML = `<summary>已隐藏的本机软件（${dismissedList.length} 款）</summary><div class="form-stack" style="margin-top:6px"></div>`;
+      const dBox = $("div", dFold);
+      dismissedList.forEach((ds) => {
+        const row = document.createElement("div");
+        row.className = "swmgr-dismissed-row";
+        row.innerHTML = `<span>${esc(ds.name || ds.id)}</span><button type="button" class="ghost-xs-btn sw-btn-restore" data-sw-id="${esc(ds.id)}">恢复并检测</button>`;
+        $(".sw-btn-restore", row)?.addEventListener("click", async () => {
+          toast("正在检测该软件连接状态…");
+          const r = await api(`/api/softwares/${ds.id}/restore`, { method: "POST" });
+          if (r.softwares) STATE.softwares = r.softwares;
+          if (Array.isArray(r.dismissed_softwares)) STATE.dismissedSoftwares = r.dismissed_softwares;
+          STATE.selectedSwMgrId = ds.id;
+          renderAll();
+          renderSoftwareManager();
+          toast(`已恢复 ${ds.name || ds.id} 并完成检测`);
+        });
+        dBox.appendChild(row);
+      });
+      left.appendChild(dFold);
     }
 
     const sw = swById(STATE.selectedSwMgrId);
@@ -13527,6 +14200,11 @@
     const intelTips = (intelItem && intelItem.builtin_tips) || [];
     const userTips = (intelItem && intelItem.user_tips) || [];
 
+    const showCheckBtn = sw.status !== "not_found";
+    const checkBtnLabel = sw.status === "connected" ? "刷新此软件" : isSoftwareDisconnectedAlert(sw) ? "重新检测连接" : "测试并连接";
+    const swIsDisconn = isSoftwareDisconnectedAlert(sw);
+    const swDisconnReason = (sw.extra && sw.extra.disconnected_reason) || sw.status_detail || "连接已断开，请重新登录";
+
     right.innerHTML = `
       <div class="side-card-head-flex">
         <div>
@@ -13535,11 +14213,23 @@
           <div class="mcard-meta">连接类型：${esc(sw.connection_kind_label || sw.kind)} · 状态：${esc(sw.status_detail || "")}</div>
         </div>
         <div class="inline-btns">
+          ${showCheckBtn ? `<button type="button" class="${sw.status === "connected" ? "ghost-xs-btn" : "secondary-xs-btn"} sw-btn-check">${esc(checkBtnLabel)}</button>` : ""}
           ${showLoginBtn ? `<button type="button" class="primary-xs-btn sw-btn-login">${esc(loginBtnLabel)}</button>` : ""}
           ${canEditCustomConn ? `<button type="button" class="ghost-xs-btn sw-btn-edit-conn">编辑连接与模型列表</button>` : ""}
           <button type="button" class="warn-xs-btn sw-btn-remove">移除此软件</button>
         </div>
       </div>
+      ${
+        swIsDisconn
+          ? `<div class="sw-detail-disconnect-alert">
+               <span><strong>${esc(sw.name)} 此前已连接，但现在已掉线：${esc(swDisconnReason)}</strong></span>
+               <div class="inline-btns">
+                 <button type="button" class="primary-xs-btn sw-detail-recheck">重新检测连接</button>
+                 <button type="button" class="ghost-xs-btn sw-detail-dismiss-alert">忽略此提醒</button>
+               </div>
+             </div>`
+          : ""
+      }
       ${
         canEditCustomConn
           ? `<div class="inline-edit-card sw-edit-conn-drawer" hidden>
@@ -13597,7 +14287,7 @@
                <span>可选接口密钥 ${esc(maskedKey)}</span>
                <div class="input-with-btn">
                  <input type="password" class="sw-api-key-inp" placeholder="填入或更换该软件 API Key（本机保存）">
-                 <button type="button" class="secondary-xs-btn sw-save-key">保存密钥并刷新</button>
+                 <button type="button" class="secondary-xs-btn sw-save-key">保存密钥并连接</button>
                </div>
              </label>`
           : ""
@@ -13713,13 +14403,37 @@
       });
     });
 
+    const runSingleSoftwareCheck = async () => {
+      toast("正在检测该软件连接状态…");
+      const r = await api(`/api/softwares/${sw.id}/check`, { method: "POST" });
+      if (r.softwares) STATE.softwares = r.softwares;
+      if (Array.isArray(r.dismissed_softwares)) STATE.dismissedSoftwares = r.dismissed_softwares;
+      renderAll();
+      renderSoftwareManager();
+      const checked = r.software || swById(sw.id);
+      if (checked && checked.status === "connected") {
+        toast(`${checked.name} 已连接成功`);
+      } else if (checked) {
+        toast(`${checked.name} 尚未连上：${checked.status_detail || "请先完成登录或密钥配置"}`, 4500);
+      }
+    };
+    $(".sw-btn-check", right)?.addEventListener("click", runSingleSoftwareCheck);
+    $(".sw-detail-recheck", right)?.addEventListener("click", runSingleSoftwareCheck);
+    $(".sw-detail-dismiss-alert", right)?.addEventListener("click", async () => {
+      const r = await api(`/api/softwares/${sw.id}/dismiss-alert`, { method: "POST" });
+      if (r.softwares) STATE.softwares = r.softwares;
+      renderAll();
+      renderSoftwareManager();
+      toast("已忽略掉线提醒");
+    });
+
     const saveKeyB = $(".sw-save-key", right);
     if (saveKeyB) {
       saveKeyB.addEventListener("click", async () => {
         const keyVal = ($(".sw-api-key-inp", right)?.value || "").trim();
         await api(`/api/softwares/${sw.id}`, { method: "PATCH", body: { api_key: keyVal } });
-        const scanRes = await api("/api/softwares/scan", { method: "POST" });
-        STATE.softwares = scanRes.softwares;
+        const checkRes = await api(`/api/softwares/${sw.id}/check`, { method: "POST" });
+        if (checkRes.softwares) STATE.softwares = checkRes.softwares;
         renderAll();
         renderSoftwareManager();
         toast("已保存密钥并刷新模型与连接状态");
@@ -13777,7 +14491,7 @@
           renderAll();
           renderSoftwareManager();
         }
-        toast(r.hint || "请在客户端或浏览器登录后点重新扫描本机", 4500);
+        toast(r.hint || "请在客户端或浏览器登录后点测试并连接", 4500);
       });
     }
 
@@ -13819,12 +14533,13 @@
         description:
           activeMembers.length > 0
             ? `当前有 ${activeMembers.length} 个群内成员正在使用此软件，请选择成员处理方式：`
-            : "移除后随时可通过「重新扫描本机」或手动添加恢复。",
+            : "移除后后台不再自动检测，随时可在下方「已隐藏的本机软件」中找回。",
         buttons,
       });
       if (ans.choice === "pause" || ans.choice === "remove") {
         const r = await api(`/api/softwares/${sw.id}?member_action=${ans.choice}`, { method: "DELETE" });
         STATE.softwares = r.softwares;
+        if (Array.isArray(r.dismissed_softwares)) STATE.dismissedSoftwares = r.dismissed_softwares;
         const firstAfterDel = sortSoftwaresByConnection(STATE.softwares)[0];
         STATE.selectedSwMgrId = (firstAfterDel && firstAfterDel.id) || "";
         renderAll();
@@ -15303,8 +16018,8 @@
                 <button type="button" class="ghost-xs-btn js-uc-move" data-idx="${idx}" data-dir="1" ${idx === channels.length - 1 ? "disabled" : ""} title="降低优先级">↓ 下移</button>
                 <button type="button" class="ghost-xs-btn js-uc-test" data-chid="${esc(ch.id)}">测试发送</button>
                 ${
-                  ch.id === "wechat_openclaw" && !ch.can_push
-                    ? `<button type="button" class="secondary-xs-btn js-uc-bind-wx">去绑定微信 →</button>`
+                  ch.id === "wechat_openclaw"
+                    ? `<button type="button" class="secondary-xs-btn js-uc-bind-wx">${ch.can_push ? "管理 / 换绑微信 →" : "去绑定微信 →"}</button>`
                     : ""
                 }
               </div>
@@ -15562,11 +16277,10 @@
       });
     });
 
-    // Jump to WeChat bind under 4. Tools -> External Software Tools
+    // Jump to WeChat bind/rebind under 4. Tools -> External Software Tools with highlight
     $$(".js-uc-bind-wx", host).forEach((btn) => {
       btn.addEventListener("click", () => {
-        switchSettingsSection("tools");
-        $("#tooltab-btn-external")?.click();
+        openSettingsCenter("tools", { subtab: "external", highlightSelector: ".ext-connector-card" });
       });
     });
 
@@ -16014,9 +16728,75 @@
         openSettingsCenter("models", { openManualAdd: true });
       });
     }
+    $$(".js-welcome-preset").forEach((pb) => {
+      pb.addEventListener("click", () => {
+        const pid = pb.dataset.preset || "";
+        const presetFallback = {
+          deepseek_api: { name: "DeepSeek API", base_url: "https://api.deepseek.com/v1", api_format: "openai" },
+          anthropic: { name: "Anthropic Claude API", base_url: "https://api.anthropic.com/v1", api_format: "anthropic" },
+          openrouter: { name: "OpenRouter", base_url: "https://openrouter.ai/api/v1", api_format: "openai" },
+          volcengine: { name: "豆包 / 火山方舟", base_url: "https://ark.cn-beijing.volces.com/api/v3", api_format: "openai" },
+          ollama: { name: "Ollama 本地", base_url: "http://127.0.0.1:11434/v1", api_format: "openai" },
+        };
+        const p = (STATE.apiPresets || []).find((x) => x.preset_id === pid) || presetFallback[pid];
+        if (!p) return;
+        if ($("#inp-welcome-api-name")) $("#inp-welcome-api-name").value = p.name || pid;
+        if ($("#inp-welcome-api-url")) $("#inp-welcome-api-url").value = p.base_url || "";
+        if ($("#sel-welcome-api-fmt")) $("#sel-welcome-api-fmt").value = p.api_format || "auto";
+        $$(".js-welcome-preset").forEach((b) => b.classList.toggle("is-active", b === pb));
+      });
+    });
+    $("#btn-welcome-quick-api-save")?.addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      const burl = ($("#inp-welcome-api-url")?.value || "").trim();
+      if (!burl) return toast("请先选择常用接口或填写接口地址");
+      btn.disabled = true;
+      btn.textContent = "连接中…";
+      try {
+        const r = await api("/api/softwares/manual", {
+          method: "POST",
+          body: {
+            name: ($("#inp-welcome-api-name")?.value || "").trim() || "兼容 API 接口",
+            kind: "openai_api",
+            base_url: burl,
+            api_format: $("#sel-welcome-api-fmt")?.value || "auto",
+            models: "",
+            api_key: ($("#inp-welcome-api-key")?.value || "").trim(),
+          },
+        });
+        if (r.softwares) STATE.softwares = r.softwares;
+        if ($("#inp-welcome-api-key")) $("#inp-welcome-api-key").value = "";
+        renderWelcomeModal(false);
+        renderAll();
+        toast("已安全保存并连上首个 AI，点下方「开始使用」即可进入全局管家！");
+      } catch (err) {
+        toast(err.message || "连接接口失败，请检查地址与密钥");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "测试并连接首个 AI";
+      }
+    });
     $("#btn-welcome-start").addEventListener("click", async () => {
       await api("/api/settings", { method: "POST", body: { welcome_completed: true } });
+      STATE.settings.welcome_completed = true;
       closeModal("welcome-dialog");
+      const wfList = (STATE.toolsCatalog && STATE.toolsCatalog.workflow_skills) || [];
+      const onboardWf = wfList.find((w) => w.id === "wf_first_time_onboarding");
+      const anyConn = (STATE.softwares || []).some((s) => s.status === "connected");
+      const activeGrps = (STATE.groups || []).filter((g) => !g.archived);
+      if (onboardWf && onboardWf.enabled && onboardWf.status === "pending" && anyConn && activeGrps.length === 0) {
+        try {
+          const wr = await api("/api/workflows/wf_first_time_onboarding/run", {
+            method: "POST",
+            body: { auto_triggered: true },
+          });
+          if (wr.tools_catalog) STATE.toolsCatalog = wr.tools_catalog;
+          if (wr.message && !STATE.butlerMessages.some((m) => m.id === wr.message.id)) {
+            STATE.butlerMessages.push(wr.message);
+          }
+          openButlerFromWorkflow();
+        } catch (_err) {}
+      }
     });
 
     // Butler header & IME-safe composer (modern-web-guidance: ime-safe-enter-submit)
@@ -16126,12 +16906,16 @@
       toast("正在重新扫描本机 AI 软件与可用模型…");
       const r = await api("/api/softwares/scan", { method: "POST" });
       STATE.softwares = r.softwares;
+      if (Array.isArray(r.dismissed_softwares)) STATE.dismissedSoftwares = r.dismissed_softwares;
       renderAll();
       renderSoftwareManager();
       await renderGlobalSettingsModal();
       const newMap = r.new_models || {};
       const newKeys = Object.keys(newMap);
-      if (newKeys.length) {
+      const disconn = Array.isArray(r.disconnected) ? r.disconnected : [];
+      if (disconn.length) {
+        toast(`扫描完成：${disconn.map((x) => x.name || x.id).join("、")} 已掉线，请检查并重新连接`, 5500);
+      } else if (newKeys.length) {
         toast(`扫描完成，发现新增模型：${newKeys.map((k) => `${k}(+${newMap[k].length})`).join("、")}`, 4500);
       } else {
         toast("本机扫描已完成");
@@ -16513,7 +17297,7 @@
     // Right Sidebar Tabs & Settings Center Sub-Tabs
     bindAccessibleTabs('#right-group-pane [role="tablist"]', "data-rtab", (val) => switchRightGroupTab(val));
     bindAccessibleTabs('#setsec-tools [role="tablist"]', "data-tooltab", (val) => {
-      ["frontend", "platform", "external"].forEach((k) => {
+      ["frontend", "platform", "external", "workflows"].forEach((k) => {
         const p = $(`#tools-panel-${k}`);
         if (p) p.hidden = k !== val;
       });
@@ -17351,6 +18135,7 @@
     closeModal,
     openSettingsCenter,
     closeSettingsCenter,
+    openButlerFromWorkflow,
     onLanguageChanged,
     showInlineAction,
     scrollToMessageNo,
