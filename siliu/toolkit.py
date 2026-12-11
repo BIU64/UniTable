@@ -968,6 +968,40 @@ S17_PLATFORM_TOOL_SPECS: list[dict[str, Any]] = [
 ```
 """,
     },
+    {
+        "id": "request_permission_change",
+        "category": "platform_collab",
+        "file": "tools/request-permission-change.md",
+        "title": "Request permission change (user confirmation required)",
+        "title_zh": "申请调整权限（必须经用户确认）",
+        "summary": "Submit a permission adjustment proposal (`request_permission_change`) for member file/shell tier, direct user contact, or external tool authorization; always renders a mandatory confirmation card.",
+        "capability_zh": "当任务需要更高文件/命令权限、成员直联用户权限或本组微信通道授权时，提交标准权限调整申请卡，由用户在电脑或微信端明确选择「本次临时允许」或「后续持久生效」后由平台统一执行。",
+        "capability_en": "Submit a standardized permission change proposal (member file/shell tier, direct user contact scope, or group external-tool authorization) that always requires explicit user confirmation before taking effect.",
+        "applicability_zh": "适用性参考（非强制）：全局管家派发任务前发现目标成员或协作组权限不足，或成员执行任务被权限拦截时调用，避免盲派或卡死等待。",
+        "applicability_en": "Advisory (not mandatory): Use whenever a task requires higher member file/shell permissions, direct contact scope, or external channel authorization.",
+        "hard_constraints_zh": "强制安全红线：AI 仅能提交申请，绝不能跳过确认直接调高权限；只有用户明确确认后平台才会执行调整，且「本次临时允许」在单轮任务结束后自动收回原权限。",
+        "hard_constraints_en": "Mandatory security rule: AI agents can only propose changes; platform code enforces explicit user confirmation and automatically reverts temporary one-turn grants when the turn ends.",
+        "roles": ["owner", "pm", "worker", "butler"],
+        "doc": """# Platform Tool: Request Permission Change (`request_permission_change`)
+
+- **Category**: Platform Collaboration & Security Tool (mandatory user confirmation gate).
+- **Capability**: Propose adjusting one of three permission types via the platform's unified confirmation card (`action_confirm_card`), supporting both **temporary single-turn allowance (auto-reverted after task completion)** and **persistent change**:
+  1. `member_perm`: member local file/command tier (`"read"` | `"write"` | `"exec"`)
+  2. `direct_contact`: member direct user contact scope (`"none"` | `"desktop"` | `"all"`)
+  3. `external_tool`: group external software channel access (`"authorize"` | `"revoke"`, default `connectorId`: `"wechat_openclaw"`)
+- **Hard boundaries**:
+  - AI agents **never** mutate permissions directly; every call produces a user-confirmed `action_confirm_card` (confirmable on desktop or remotely via WeChat).
+  - Never request `write`/`exec` for an `api_only` member (no local tools).
+  - Required fields: `type`: `"request_permission_change"`, `permissionType`, `requestedValue`, `reason`.
+  - When called by Global Butler (`global_control`), `targetGroup` is required (and `targetMember` is required for `member_perm` / `direct_contact`).
+  - Optional fields: `durationMode` (`"once"` default | `"persistent"`), `connectorId` (default `"wechat_openclaw"`), `title`, `resumeInstruction` (concise task to auto-continue once confirmed).
+
+## Minimal Example
+```siliu-action
+{"type":"request_permission_change","targetGroup":"南京雨花石调研组","targetMember":"群主","permissionType":"member_perm","requestedValue":"exec","durationMode":"once","reason":"需要运行本机转换工具将 Markdown 报告生成 PDF 并核对中文排版","resumeInstruction":"将工作区内的《南京雨花石收藏现状调研报告.md》转换为排版清晰的 PDF 并检查中文字体与表格分页"}
+```
+""",
+    },
 ]
 
 ALL_UI_WIDGET_SPECS: list[dict[str, Any]] = UI_WIDGET_SPECS + PHASE2_UI_WIDGET_SPECS
@@ -1419,6 +1453,7 @@ WIDGET_REQUIRED = {
     "create_snapshot": ["label"],
     "record_memory": ["scope", "text"],
     "contact_user": ["tier", "title", "body", "actionType"],
+    "request_permission_change": ["permissionType", "requestedValue", "reason"],
     "butler_message_owner": ["targetGroup", "text"],
 }
 
@@ -1436,6 +1471,21 @@ def validate_obj(obj):
             return False, "wechat_send_message 至少需要填写 text（文字正文）或 filePath（待发送文件路径）其中之一"
     if t == "update_plan" and obj.get("status") == "done" and not obj.get("evidenceMsgNo"):
         return False, "update_plan 标记为 done 时必须提供真实交付所在的消息编号 evidenceMsgNo"
+    if t == "request_permission_change":
+        pt = str(obj.get("permissionType") or "").strip()
+        rv = str(obj.get("requestedValue") or "").strip()
+        valid_map = {
+            "member_perm": ("read", "write", "exec"),
+            "direct_contact": ("none", "desktop", "all"),
+            "external_tool": ("authorize", "revoke"),
+        }
+        if pt not in valid_map:
+            return False, "request_permission_change 的 permissionType 必须是 member_perm、direct_contact 或 external_tool"
+        if rv not in valid_map[pt]:
+            return False, f"request_permission_change 的 requestedValue 不合法（{pt} 仅支持 {', '.join(valid_map[pt])}）"
+        dm = str(obj.get("durationMode") or "once").strip()
+        if dm not in ("once", "persistent"):
+            return False, "request_permission_change 的 durationMode 必须是 once 或 persistent"
     if t == "schedule_followup":
         if int(obj.get("intervalSec") or 0) < 30:
             return False, "schedule_followup 的 intervalSec 不能小于 30 秒"
@@ -2037,6 +2087,7 @@ def build_toolkit_index_markdown(
         "- `python3 .siliu/toolkit/bin/siliu-tool group-files <groupNameOrId> [subdir]` — list deliverables and readable files inside a collaboration group (read-only).\n"
         "- `python3 .siliu/toolkit/bin/siliu-tool read-group-file <groupNameOrId> <relPath> [--start 0] [--limit 120]` — read a deliverable or workspace file in paginated chunks without truncation (read-only).\n"
         "- Cross-group confirmed actions (`send_message` | `pause_all` | `resume`): emit a `butler_dispatch_card` block so the user confirms before execution.\n"
+        "- Permission change proposals (`member_perm` | `direct_contact` | `external_tool`, mandatory user confirmation with temporary one-turn or persistent option): emit `request_permission_change`.\n"
         "- Clear, unambiguous direct relay or inquiry to a specific Group Owner (group-visible audit trail, max 2 turns, auto-queued if owner busy): emit a `butler_message_owner` block (`{\"type\":\"butler_message_owner\",\"targetGroup\":\"群名或ID\",\"intent\":\"relay\"|\"query\"|\"confirm\",\"text\":\"转达或询问内容\"}`).\n"
         if scope_kind == "global_control"
         else ""
@@ -2661,6 +2712,7 @@ ACTION_REQUIRED_FIELDS: dict[str, list[str]] = {
     "create_snapshot": ["label"],
     "record_memory": ["scope", "text"],
     "contact_user": ["tier", "title", "body", "actionType"],
+    "request_permission_change": ["permissionType", "requestedValue", "reason"],
 }
 
 _BUTLER_ONLY_ACTIONS = {
@@ -2840,6 +2892,26 @@ def validate_action_payload(
             return False, "contact_user 的 actionType 必须是 info、choice、confirm 或 approval"
         if obj.get("actionType") == "choice" and len(list(obj.get("options") or [])) < 2:
             return False, "contact_user 在 actionType 为 choice 时至少需要 2 个 options"
+    elif t == "request_permission_change":
+        pt = str(obj.get("permissionType") or "").strip()
+        rv = str(obj.get("requestedValue") or "").strip()
+        valid_perm_map = {
+            "member_perm": ("read", "write", "exec"),
+            "direct_contact": ("none", "desktop", "all"),
+            "external_tool": ("authorize", "revoke"),
+        }
+        if pt not in valid_perm_map:
+            return False, "request_permission_change 的 permissionType 必须是 member_perm、direct_contact 或 external_tool"
+        if rv not in valid_perm_map[pt]:
+            return False, f"request_permission_change 的 requestedValue 不合法（{pt} 仅支持 {', '.join(valid_perm_map[pt])}）"
+        dm = str(obj.get("durationMode") or "once").strip()
+        if dm not in ("once", "persistent"):
+            return False, "request_permission_change 的 durationMode 必须是 once 或 persistent"
+        if scope_kind == "global_control":
+            if not str(obj.get("targetGroup") or obj.get("groupId") or "").strip():
+                return False, "全局管家发起 request_permission_change 时必须提供 targetGroup（协作组名称或编号）"
+            if pt in ("member_perm", "direct_contact") and not str(obj.get("targetMember") or "").strip():
+                return False, f"全局管家申请调整 {pt} 时必须提供 targetMember（成员名称）"
 
     if t in UI_WIDGET_TYPES:
         built = build_normalized_widget_card({**obj, "type": t}, sender_name=sender_name)

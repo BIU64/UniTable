@@ -733,6 +733,7 @@ class ExternalToolsManager:
         self._broadcaster: Callable[[dict[str, Any]], None] | None = None
         self._poll_task: asyncio.Task[None] | None = None
         self._pending_qr: dict[str, dict[str, Any]] = {}
+        self._temp_authorized_scopes: dict[str, dict[str, Any]] = {}
         self._ensure_defaults()
 
     def attach_runtime(
@@ -1099,7 +1100,50 @@ class ExternalToolsManager:
         cfg = conn.get("config") or {}
         if scope_id == "butler":
             return bool(cfg.get("authorized_butler", True))
-        return str(scope_id) in set(str(x) for x in (cfg.get("authorized_group_ids") or []))
+        sid = str(scope_id)
+        if sid in self._temp_authorized_scopes:
+            return True
+        return sid in set(str(x) for x in (cfg.get("authorized_group_ids") or []))
+
+    def set_group_wechat_authorization(self, group_id: str, authorized: bool) -> dict[str, Any]:
+        """Persistently authorize or revoke a collaboration group's WeChat channel access."""
+        gid = str(group_id or "").strip()
+        if not gid:
+            return {"ok": False, "error": "缺少协作组编号"}
+        conn = self._ensure_defaults()
+        cfg = dict(conn.get("config") or {})
+        cur_ids = [str(x) for x in (cfg.get("authorized_group_ids") or []) if str(x).strip()]
+        if authorized:
+            if gid not in cur_ids:
+                cur_ids.append(gid)
+        else:
+            cur_ids = [x for x in cur_ids if x != gid]
+            self._temp_authorized_scopes.pop(gid, None)
+        cfg["authorized_group_ids"] = cur_ids
+        self.db.upsert_external_connector(
+            WECHAT_CONNECTOR_ID,
+            kind="wechat_ilink",
+            name=str(conn.get("name") or "微信（OpenClaw 官方通道）"),
+            enabled=bool(conn.get("enabled")),
+            status=str(conn.get("status") or "connected"),
+            replace_config=cfg,
+        )
+        self._emit_updated()
+        return {"ok": True, "group_id": gid, "authorized": bool(authorized)}
+
+    def grant_temp_scope_authorization(self, scope_id: str, *, reason: str = "") -> None:
+        sid = str(scope_id or "").strip()
+        if sid:
+            self._temp_authorized_scopes[sid] = {"reason": str(reason or ""), "at": now_iso()}
+            self._emit_updated()
+
+    def revoke_temp_scope_authorization(self, scope_id: str) -> bool:
+        sid = str(scope_id or "").strip()
+        existed = sid in self._temp_authorized_scopes
+        if existed:
+            self._temp_authorized_scopes.pop(sid, None)
+            self._emit_updated()
+        return existed
 
     def get_authorized_external_tools_for_scope(self, scope_id: str) -> list[str]:
         return [WECHAT_CONNECTOR_ID] if self.is_scope_authorized(scope_id) else []
@@ -1840,8 +1884,17 @@ class ExternalToolsManager:
                 cmd_s = (m_sc.group(2) or "").strip()
 
         m_pick = re.match(r"^(?:选|选择|pick|choose)?\s*(\d{1,2})(?:\s+(.+))?$", cmd_s, flags=re.IGNORECASE)
-        is_confirm = cmd_s.lower() in ("确认", "同意", "允许", "通过", "ok", "yes", "confirm", "approve")
-        is_cancel = cmd_s.lower() in ("拒绝", "取消", "暂不", "不同意", "no", "cancel", "reject", "deny")
+        cmd_low = cmd_s.lower().strip()
+        is_confirm_persistent = cmd_low in (
+            "永久", "持久", "长期", "确认永久", "确认 永久", "永久允许", "长期允许", "后续持久生效", "permanent", "persistent",
+        )
+        is_confirm_once = cmd_low in (
+            "临时", "本次", "临时允许", "本次临时允许", "确认临时", "确认 临时", "once", "temp",
+        )
+        is_confirm = is_confirm_once or is_confirm_persistent or cmd_low in (
+            "确认", "同意", "允许", "通过", "ok", "yes", "confirm", "approve",
+        )
+        is_cancel = cmd_low in ("拒绝", "取消", "暂不", "不同意", "no", "cancel", "reject", "deny")
 
         # 0. Exact global short-code targeting (`S17-v0.1` Ch 4.3 — prevents cross-group collisions!)
         if short_code:
@@ -1966,7 +2019,8 @@ class ExternalToolsManager:
                     await self._orch.submit_widget_card(g["id"], m["id"], {"action": "cancel"})
                     return True, f"已取消「{g['name']}」#{m['msg_no']} 的待处理卡片。", g["name"]
                 elif is_confirm and ck in ("external_send_card", "action_confirm_card"):
-                    await self._orch.submit_widget_card(g["id"], m["id"], {"action": "confirm"})
+                    c_payload = self._build_wechat_confirm_payload(c, cmd_s)
+                    await self._orch.submit_widget_card(g["id"], m["id"], c_payload)
                     return True, f"已确认执行「{g['name']}」#{m['msg_no']} 的待确认操作。", g["name"]
                 elif is_confirm and ck in ("choice_card", "matrix_card"):
                     opts = c.get("options") or c.get("columns") or []
@@ -1999,10 +2053,23 @@ class ExternalToolsManager:
                 await self._orch.submit_butler_card_action(bm["id"], {"action": "cancel"})
                 return True, "已取消全局管家当前待确认卡片。", "全局管家"
             if is_confirm and ck in ("butler_group_card", "pref_confirm_card", "external_send_card", "action_confirm_card"):
-                await self._orch.submit_butler_card_action(bm["id"], {"action": "confirm"})
-                return True, "已确认全局管家当前待确认卡片。", "全局管家"
+                c_payload = self._build_wechat_confirm_payload(bc, cmd_s)
+                res_bc = await self._orch.submit_butler_card_action(bm["id"], c_payload)
+                summary_bc = str(((res_bc or {}).get("message") or {}).get("card", {}).get("user_summary") or "")
+                return True, (summary_bc or "已确认全局管家当前待确认卡片。"), "全局管家"
 
         return False, "", ""
+
+    @staticmethod
+    def _build_wechat_confirm_payload(card: dict[str, Any], raw_cmd: str) -> dict[str, Any]:
+        payload: dict[str, Any] = {"action": "confirm"}
+        if isinstance(card.get("permission_change_meta"), dict):
+            low = str(raw_cmd or "").strip().lower()
+            if any(k in low for k in ("永久", "持久", "长期", "permanent", "persistent")):
+                payload["values"] = {"duration_mode": "后续持久生效"}
+            elif any(k in low for k in ("临时", "本次", "once", "temp")):
+                payload["values"] = {"duration_mode": "本次临时允许（任务完成后自动收回）"}
+        return payload
 
     async def _execute_targeted_notification_reply(
         self,
@@ -2048,8 +2115,10 @@ class ExternalToolsManager:
                     await self._orch.submit_butler_card_action(ref_id, {"action": "cancel"})
                     return True, f"已取消 [{sc}] 全局管家待确认卡片。", "全局管家"
                 if is_confirm:
-                    await self._orch.submit_butler_card_action(ref_id, {"action": "confirm"})
-                    return True, f"已确认 [{sc}] 全局管家待确认卡片。", "全局管家"
+                    c_payload = self._build_wechat_confirm_payload(bc, raw_reply)
+                    res_bc = await self._orch.submit_butler_card_action(ref_id, c_payload)
+                    summary_bc = str(((res_bc or {}).get("message") or {}).get("card", {}).get("user_summary") or "")
+                    return True, f"已确认 [{sc}]：{summary_bc or '全局管家待确认卡片已处理'}。", "全局管家"
 
         if gid and ref_id:
             msg = self.db.get_message(ref_id)
@@ -2083,8 +2152,10 @@ class ExternalToolsManager:
                             payload = {"selected_ids": [oid]} if ck == "choice_card" else {"selected_id": oid}
                             await self._orch.submit_widget_card(gid, ref_id, payload)
                             return True, f"已处理 [{sc}]「{gname}」：确认推荐项「{rec.get('label') or oid}」。", gname
-                    await self._orch.submit_widget_card(gid, ref_id, {"action": "confirm"})
-                    return True, f"已确认 [{sc}]「{gname}」的待处理事项。", gname
+                    c_payload = self._build_wechat_confirm_payload(c, raw_reply)
+                    res_gc = await self._orch.submit_widget_card(gid, ref_id, c_payload)
+                    summary_gc = str(((res_gc or {}).get("message") or {}).get("card", {}).get("user_summary") or "")
+                    return True, f"已确认 [{sc}]「{gname}」：{summary_gc or '待处理事项已处理'}。", gname
 
         # Standalone `contact_user` notification (no underlying widget card; acknowledge & route to group if applicable)
         opts = notif.get("options") or []
@@ -2254,6 +2325,10 @@ class ExternalToolsManager:
             if opts:
                 opt_lines = [f"{i}. {o.get('label') or o.get('id')}" for i, o in enumerate(opts[:5], 1)]
                 reply_body += f"\n\n【{c_title}】\n" + "\n".join(opt_lines) + "\n（直接回复「选 1」或「暂不」即可处理）"
+            elif isinstance(b_card.get("permission_change_meta"), dict):
+                act_sum = str(b_card.get("action_summary") or "").strip()
+                sum_line = f"\n{act_sum}" if act_sum else ""
+                reply_body += f"\n\n【待确认：{c_title}】{sum_line}\n回复「确认」（本次临时允许，任务后自动收回）、「永久」（后续持久生效）或「取消」可远程处理。"
             else:
                 reply_body += f"\n\n【待确认：{c_title}】回复「确认」或「取消」可远程处理。"
         return reply_body, "全局管家"

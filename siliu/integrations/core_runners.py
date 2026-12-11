@@ -765,6 +765,7 @@ class CodexSessionRunner:
 
         chunks: list[str] = []
         thoughts: list[str] = []
+        permission_denials: list[dict[str, Any]] = []
         fresh_tokens = 0
         cached_tokens = 0
         seen_usage_totals: set[int] = set()
@@ -806,6 +807,16 @@ class CodexSessionRunner:
                     if is_safe_siliu_tool_invocation(cmd_str, self.cwd):
                         self._send_resp(ev["id"], {"decision": "accept"})
                     elif effective_perm == "read":
+                        req_p = "write" if "filechange" in method.lower() else "exec"
+                        if len(permission_denials) < 5:
+                            permission_denials.append(
+                                {
+                                    "category": "file_edit" if req_p == "write" else "exec_cmd",
+                                    "required_perm": req_p,
+                                    "detail": cmd_str[:180],
+                                    "reason": str(p.get("reason") or method)[:120],
+                                }
+                            )
                         self._send_resp(ev["id"], {"decision": "decline"})
                     elif "filechange" in method.lower() and effective_perm in ("write", "exec"):
                         self._send_resp(ev["id"], {"decision": "accept"})
@@ -904,6 +915,7 @@ class CodexSessionRunner:
             "interrupted": interrupted,
             "timed_out": timed_out,
             "quota": quota_update,
+            "permission_denials": permission_denials,
         }
 
     def close(self) -> None:
@@ -1439,6 +1451,7 @@ class AcpSessionRunner:
 
             chunks: list[str] = []
             thoughts: list[str] = []
+            permission_denials: list[dict[str, Any]] = []
             last_msg_id = ""
             tokens_used = 0
             cached_used = 0
@@ -1597,6 +1610,15 @@ class AcpSessionRunner:
                             denied_subpaths=denied_subpaths,
                         )
                         if effective_perm == "read":
+                            if len(permission_denials) < 5:
+                                permission_denials.append(
+                                    {
+                                        "category": "file_edit",
+                                        "required_perm": "write",
+                                        "detail": str(raw_w)[:180],
+                                        "reason": "写入文件被拦截（当前权限为只能看）",
+                                    }
+                                )
                             self._send_err(ev["id"], "当前成员权限为「只能看」，平台已拦截文件修改操作。")
                         elif not ok_w:
                             self._send_err(ev["id"], reason_w)
@@ -1654,6 +1676,16 @@ class AcpSessionRunner:
                             chosen = allow_opt if verdict["path_ok"] else reject_opt
                             self._send_resp(ev["id"], {"outcome": {"outcome": "selected", "optionId": chosen.get("optionId")}})
                         elif effective_perm == "read":
+                            req_p = "write" if cat == "file_edit" else "exec"
+                            if len(permission_denials) < 5:
+                                permission_denials.append(
+                                    {
+                                        "category": cat,
+                                        "required_perm": req_p,
+                                        "detail": str(cmd_detail)[:180],
+                                        "reason": str(title_str)[:120],
+                                    }
+                                )
                             self._send_resp(ev["id"], {"outcome": {"outcome": "selected", "optionId": reject_opt.get("optionId")}})
                         elif cat == "file_edit" and effective_perm in ("write", "exec"):
                             chosen = allow_opt if verdict["path_ok"] else reject_opt
@@ -1661,6 +1693,15 @@ class AcpSessionRunner:
                                 had_side_effect = True
                             self._send_resp(ev["id"], {"outcome": {"outcome": "selected", "optionId": chosen.get("optionId")}})
                         elif effective_perm == "write" and cat == "exec_cmd":
+                            if len(permission_denials) < 5:
+                                permission_denials.append(
+                                    {
+                                        "category": "exec_cmd",
+                                        "required_perm": "exec",
+                                        "detail": str(cmd_detail)[:180],
+                                        "reason": str(title_str)[:120],
+                                    }
+                                )
                             self._send_resp(ev["id"], {"outcome": {"outcome": "selected", "optionId": reject_opt.get("optionId")}})
                         elif cat == "exec_cmd" and effective_perm == "exec" and not _is_dangerous_command(cmd_detail, danger_patterns, self.cwd):
                             had_side_effect = True
@@ -1734,6 +1775,7 @@ class AcpSessionRunner:
                 "interrupted": interrupted,
                 "timed_out": timed_out,
                 "quota": None,
+                "permission_denials": permission_denials,
                 "diag_info": {
                     "last_activity_label": last_act_label,
                     "read_files_count": read_files_count,

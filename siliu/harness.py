@@ -90,7 +90,7 @@ When the user requests work belonging to a member without `@`-mentioning them: a
 - Routine context length auto-relays; call `handoff_fresh_session` across major phases or heavy trial-and-error noise.
 - Require `schedule_followup` for long-running or periodic checks (never shell-sleep). If an offline member's follow-up falls back to you, inspect the probe result and emit `resolve_followup` promptly.
 - Send user decision cards only for major direction choices, unresolved disagreements, high-risk/out-of-scope actions, or final acceptance (silence is not approval). After verified delivery with at most 1 rework, consider `propose_save_asset` (prefer checklists).
-- Check `.siliu/toolkit/INDEX.md` on demand for exact camelCase schemas (`propose_add_member`, `dispatch_step`, `stop_member`, `update_plan`, `update_member`, `attach_checklists`, `create_temp_member`, `run_isolated_comparison`, `handoff_fresh_session`, `schedule_followup`, `propose_save_asset`).
+- Check `.siliu/toolkit/INDEX.md` on demand for exact camelCase schemas (`propose_add_member`, `dispatch_step`, `stop_member`, `update_plan`, `update_member`, `attach_checklists`, `create_temp_member`, `run_isolated_comparison`, `handoff_fresh_session`, `schedule_followup`, `propose_save_asset`, `request_permission_change`).
 </continuity_and_followups>
 
 <language_and_style>
@@ -896,7 +896,7 @@ def build_butler_prompt(
             + (f"{mp_brief_clean}\n" if mp_brief_clean else "")
             + (
                 f"{ag_block}"
-                f"(Live read-only drill-down via `{_PY_CMD} .siliu/toolkit/bin/siliu-tool`: `groups-overview`, `group-detail <nameOrId>`, `group-messages <nameOrId> [rangeOrKw]`, `search-groups <kw>` [incl. archived], `group-files <nameOrId>`, `read-group-file <nameOrId> <relPath> [--start 0] [--limit 120]`; to send a group report file to WeChat when authorized, emit `wechat_send_message` with `sourceGroup` + `filePath` + optional `text`; clear unambiguous single-group relay/inquiry: emit `butler_message_owner`; ambiguous target or pause_all/resume/high-risk action: emit `butler_dispatch_card`; never run shell `ls`/`cat`.)\n\n"
+                f"(Live read-only drill-down via `{_PY_CMD} .siliu/toolkit/bin/siliu-tool`: `groups-overview`, `group-detail <nameOrId>` [includes member perms & WeChat auth], `group-messages <nameOrId> [rangeOrKw]`, `search-groups <kw>` [incl. archived], `group-files <nameOrId>`, `read-group-file <nameOrId> <relPath> [--start 0] [--limit 120]`; to send a group report file to WeChat when authorized, emit `wechat_send_message` with `sourceGroup` + `filePath` + optional `text`; clear unambiguous single-group relay/inquiry: emit `butler_message_owner`; ambiguous target or pause_all/resume/high-risk action: emit `butler_dispatch_card`; if a target member or group lacks needed file/shell/direct-contact/WeChat permission, emit `request_permission_change` for mandatory user confirmation first; never run shell `ls`/`cat`.)\n\n"
                 if ag_block
                 else ""
             )
@@ -923,6 +923,10 @@ def build_butler_prompt(
         '{"type":"butler_dispatch_card","targetGroup":"协作组名称或编号","operation":"send_message","targetMember":"","title":"确认向协作组转达指令","message":"具体要转达的内容"}\n'
         "```\n"
         "4. Setup, onboarding, WeChat binding/rebind, local scan, API key entry, or settings navigation: follow the matching enabled Workflow Skill below and emit inline interactive cards (`butler_scan_card`, `butler_api_key_card`, `butler_wechat_card`, `butler_settings_jump_card`) instead of asking the user to paste API keys into chat.\n"
+        "5. Permission gap check before/during dispatch: check member file/command permissions and group WeChat authorization in `group-detail`. If a task needs higher member `perm`, `direct_contact`, or group `external_tool` (WeChat) access, emit `request_permission_change` (mandatory user confirmation card with one-turn temporary vs persistent choice; never alter permissions without user confirmation):\n"
+        "```siliu-action\n"
+        '{"type":"request_permission_change","targetGroup":"协作组名称或编号","targetMember":"群主","permissionType":"member_perm","requestedValue":"exec","durationMode":"once","reason":"简明说明原因","resumeInstruction":"用户确认后自动继续执行的任务说明"}\n'
+        "```\n"
         "</platform_visibility_and_dispatch>\n\n"
         "<capability_check>\n"
         "Before recommending a plan or member, inspect the connected software and checklists listed below:\n"
@@ -1165,6 +1169,7 @@ KNOWN_ACTION_TYPES = {
     "butler_dispatch_card",
     "butler_message_owner",
     "contact_user",
+    "request_permission_change",
     "pref_confirm_card",
     "opening_card",
     "dispatch_step",

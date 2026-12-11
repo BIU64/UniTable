@@ -20,7 +20,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
-from .policy import is_within_allowed_roots
+from .policy import classify_software_connection_kind, is_within_allowed_roots
 from .platform_tools_p2 import (
     extract_workspace_document,
     list_workspace_checkpoints,
@@ -590,7 +590,7 @@ class PlatformToolGateway:
                 },
                 {
                     "name": "toolkit_spec",
-                    "description": "Read the exact camelCase field schema and example for any UI widget or platform action (e.g. `choice_card`, `form_card`, `matrix_card`, `checklist_card`, `butler_group_card`, `butler_dispatch_card`, `contact_user`; equivalent to `siliu-tool spec`).",
+                    "description": "Read the exact camelCase field schema and example for any UI widget or platform action (e.g. `choice_card`, `form_card`, `matrix_card`, `checklist_card`, `butler_group_card`, `butler_dispatch_card`, `request_permission_change`, `contact_user`; equivalent to `siliu-tool spec`).",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
@@ -622,7 +622,7 @@ class PlatformToolGateway:
                 },
                 {
                     "name": "toolkit_emit",
-                    "description": "Validate and submit any SiLiu frontend UI widget or platform action payload using the exact same JSON schema as `siliu-tool emit` / `siliu-action` (e.g. `choice_card`, `form_card`, `matrix_card`, `butler_group_card`, `butler_dispatch_card`, `butler_message_owner`, `contact_user`, `dispatch_step`, `update_plan`). Call `toolkit_spec` first if unsure of exact camelCase fields; returns immediate validation feedback so you can fix mistakes in-turn.",
+                    "description": "Validate and submit any SiLiu frontend UI widget or platform action payload using the exact same JSON schema as `siliu-tool emit` / `siliu-action` (e.g. `choice_card`, `form_card`, `matrix_card`, `butler_group_card`, `butler_dispatch_card`, `butler_message_owner`, `request_permission_change`, `contact_user`, `dispatch_step`, `update_plan`). Call `toolkit_spec` first if unsure of exact camelCase fields; returns immediate validation feedback so you can fix mistakes in-turn.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
@@ -983,10 +983,18 @@ class PlatformToolGateway:
         deliverables = _merge_group_deliverables(grp)
         pm_board = grp.get("pm_board") or {}
 
+        wechat_authorized = bool(self.external_tools and self.external_tools.is_scope_authorized(gid))
+        sw_cache: dict[str, dict[str, Any]] = {
+            str(s.get("id") or ""): s for s in (self.db.list_softwares() or []) if isinstance(s, dict)
+        }
+        perm_cn_map = {"read": "只能看", "write": "能改文件", "exec": "能执行命令"}
+        dc_cn_map = {"none": "关闭", "desktop": "仅桌面", "all": "桌面与远程"}
+
         lines = [
             f"# 协作组详情：{grp['name']}（`{gid}` · {summary['status_label']}）",
             f"- **主目标**：{grp.get('goal') or '（未填写）'}",
             f"- **绑定目录**：{grp.get('folder_path') or '（无独立目录）'}",
+            f"- **外部软件授权**：微信通道（{'已授权' if wechat_authorized else '未授权'}）",
             f"- **总体状态**：{summary['status_text'] or summary['status_label']}（共 {summary['message_count']} 条消息，最近更新：{summary['updated_at']}）",
         ]
         if plan:
@@ -1011,11 +1019,34 @@ class PlatformToolGateway:
             lines.append("\n## 待你确认事项")
             for pc in summary["pending_cards"]:
                 lines.append(f"- #{pc['msg_no']} [{pc['card_kind']}] {pc['title']}")
+        members_data: list[dict[str, Any]] = []
         if members:
-            lines.append("\n## 成员当前状态")
+            lines.append("\n## 成员当前状态与权限")
             for m in members:
                 rk = "群主" if m.get("is_owner") else ("项目经理" if m.get("role_kind") == "pm" else "成员")
-                lines.append(f"- {m['name']}（{rk} · {m.get('state','idle')} · {m.get('action_text','空闲')}）")
+                m_perm = str(m.get("perm") or "read")
+                m_dc = str(m.get("direct_user_contact_scope") or "none")
+                m_sw_id = str(m.get("sw_id") or "")
+                m_conn_kind = classify_software_connection_kind(sw_cache.get(m_sw_id))
+                lines.append(
+                    f"- {m['name']}（{rk} · 权限：{perm_cn_map.get(m_perm, m_perm)} [`{m_perm}`] · "
+                    f"直联用户：{dc_cn_map.get(m_dc, m_dc)} [`{m_dc}`] · 软件：`{m_sw_id}` [{m_conn_kind}] · "
+                    f"{m.get('state','idle')} · {m.get('action_text','空闲')}）"
+                )
+                members_data.append(
+                    {
+                        "id": m["id"],
+                        "name": m["name"],
+                        "role_kind": m.get("role_kind"),
+                        "is_owner": bool(m.get("is_owner")),
+                        "state": m.get("state"),
+                        "action_text": m.get("action_text"),
+                        "perm": m_perm,
+                        "direct_user_contact_scope": m_dc,
+                        "sw_id": m_sw_id,
+                        "connection_kind": m_conn_kind,
+                    }
+                )
         if deliverables:
             lines.append("\n## 已登记交付物")
             for dl in deliverables[:15]:
@@ -1054,10 +1085,8 @@ class PlatformToolGateway:
                 "summary": summary,
                 "plan": plan,
                 "pm_board": pm_board,
-                "members": [
-                    {"id": m["id"], "name": m["name"], "role_kind": m.get("role_kind"), "is_owner": bool(m.get("is_owner")), "state": m.get("state"), "action_text": m.get("action_text")}
-                    for m in members
-                ],
+                "members": members_data,
+                "wechat_authorized": wechat_authorized,
                 "deliverables": deliverables[:20],
                 "consensus": consensus[-10:],
                 "has_wiki": bool(wiki_excerpt),

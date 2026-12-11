@@ -124,6 +124,9 @@ class V5Orchestrator:
         self._onboarding_groups: set[str] = set()
         self._deferred_worker_completions: dict[str, list[tuple[str, str]]] = {}
         self._active_disk_write_members: set[str] = set()
+        self._pending_temp_perm_grants: dict[str, dict[str, Any]] = {}
+        self._pending_temp_direct_contact_grants: dict[str, dict[str, Any]] = {}
+        self._pending_temp_ext_grants: dict[str, dict[str, Any]] = {}
         self._butler_lock = asyncio.Lock()
         self._butler_task: asyncio.Task[Any] | None = None
         self._active_butler_msg_id: str = ""
@@ -1305,6 +1308,16 @@ class V5Orchestrator:
                         card_obj = built_d
                     elif err_d:
                         clean_text = (clean_text + f"\n\n（跨群指令未生成确认卡：{err_d}）").strip()
+                elif atype == "request_permission_change":
+                    built_p, err_p = self._build_permission_change_confirm_card(
+                        act,
+                        proposer="全局管家",
+                        source_channel=source_channel,
+                    )
+                    if built_p:
+                        card_obj = built_p
+                    elif err_p:
+                        clean_text = (clean_text + f"\n\n（权限调整申请未生成确认卡：{err_p}）").strip()
                 elif atype == "butler_message_owner" and self.butler_hub:
                     relay_res = await self.butler_hub.send_message_to_group_owner(
                         group_id_or_name=str(act.get("targetGroup") or act.get("groupId") or act.get("groupName") or ""),
@@ -1925,6 +1938,28 @@ class V5Orchestrator:
                     updated = self.db.update_butler_message(bmsg_id, {"card": card})
                     self.emit("butler_message_updated", {"message": updated})
                     return {"ok": True, "message": updated, "target_group_id": disp_res.get("group_id", "")}
+                if isinstance(card.get("permission_change_meta"), dict):
+                    perm_res = await self._execute_confirmed_permission_change(
+                        card["permission_change_meta"],
+                        values=action_payload.get("values") if isinstance(action_payload.get("values"), dict) else None,
+                        edited_body=edited_body,
+                        actor="butler_confirmed",
+                    )
+                    if not perm_res.get("ok"):
+                        return {"ok": False, "error": perm_res.get("error") or "权限调整执行失败"}
+                    card["status"] = "confirmed"
+                    card["submission"] = action_payload
+                    card["user_summary"] = perm_res.get("summary") or "已按确认调整权限"
+                    updated = self.db.update_butler_message(bmsg_id, {"card": card})
+                    self.emit("butler_message_updated", {"message": updated})
+                    if self.user_comm:
+                        self.user_comm.mark_handled(ref_id=bmsg_id, handled_via="desktop")
+                    return {
+                        "ok": True,
+                        "message": updated,
+                        "target_group_id": perm_res.get("group_id", ""),
+                        "duration_mode": perm_res.get("duration_mode", "once"),
+                    }
             summary_txt = self._summarize_widget_submission(card, action_payload)
             card["status"] = "confirmed"
             card["submission"] = action_payload
@@ -2060,6 +2095,462 @@ class V5Orchestrator:
             "group_id": target_gid,
             "summary": f"已转达给「{grp['name']}」的 {tgt_lbl}：{clean_body[:60]}",
         }
+
+    # -------------------- Unified Permission Change Request & Mandatory Confirmation Executor --------------------
+    def _build_permission_change_confirm_card(
+        self,
+        act: dict[str, Any],
+        *,
+        default_group_id: str = "",
+        default_member_name: str = "",
+        proposer: str = "全局管家",
+        source_channel: str = "desktop",
+    ) -> tuple[dict[str, Any] | None, str]:
+        """Build a standardized user-confirmed `action_confirm_card` for any permission adjustment proposal."""
+        ref = str(
+            act.get("targetGroup")
+            or act.get("target_group")
+            or act.get("groupId")
+            or act.get("group_id")
+            or default_group_id
+            or ""
+        ).strip()
+        if not ref:
+            return None, "缺少目标协作组名称或编号"
+        try:
+            if self.tool_gateway:
+                grp = self.tool_gateway._resolve_group_by_ref(ref, include_archived=True)
+            else:
+                grp = self.db.get_group(ref) or next(
+                    (g for g in self.db.list_groups(include_archived=True) if ref.lower() in str(g.get("name") or "").lower()),
+                    None,
+                )
+                if not grp:
+                    raise ValueError(f"未找到与「{ref}」匹配的协作组。")
+        except Exception as exc:
+            return None, str(exc)
+
+        if grp.get("archived"):
+            return None, f"协作组「{grp['name']}」已归档，当前为只读状态，无法调整权限。"
+
+        perm_type = str(act.get("permissionType") or act.get("permission_type") or "").strip().lower()
+        req_val = str(act.get("requestedValue") or act.get("requested_value") or "").strip().lower()
+        reason = str(act.get("reason") or "").strip() or "当前任务需要对应操作权限"
+        resume_instruction = str(
+            act.get("resumeInstruction") or act.get("resume_instruction") or act.get("message") or ""
+        ).strip()
+        req_dur = str(act.get("durationMode") or act.get("duration_mode") or "once").strip().lower()
+        if req_dur not in ("once", "persistent"):
+            req_dur = "once"
+
+        opt_once = "本次临时允许（任务完成后自动收回）"
+        opt_persist = "后续持久生效"
+
+        perm_cn = {"read": "只能看", "write": "能改文件", "exec": "能执行命令"}
+        dc_cn = {"none": "关闭直联", "desktop": "仅桌面直联", "all": "桌面与远程直联"}
+        ext_cn = {"authorize": "允许使用微信通道", "revoke": "收回微信通道授权"}
+
+        members = grp.get("members") or self.db.list_members(group_id=grp["id"])
+        target_m: dict[str, Any] | None = None
+        connector_id = str(act.get("connectorId") or act.get("connector_id") or "wechat_openclaw").strip() or "wechat_openclaw"
+        from_val = ""
+        from_label = ""
+        to_label = ""
+        target_label = ""
+        force_persistent = False
+
+        if perm_type in ("member_perm", "direct_contact"):
+            raw_mname = str(act.get("targetMember") or act.get("target_member") or default_member_name or "").lstrip("@").strip()
+            if raw_mname:
+                target_m = next((m for m in members if m["name"] == raw_mname or m["id"] == raw_mname), None)
+            if not target_m and not raw_mname:
+                target_m = next((m for m in members if m.get("is_owner")), None) or (members[0] if members else None)
+            if not target_m:
+                return None, f"协作组「{grp['name']}」中未找到成员「{raw_mname or '群主'}」。"
+            target_label = target_m["name"]
+
+            if perm_type == "member_perm":
+                if req_val not in ("read", "write", "exec"):
+                    return None, "member_perm 仅支持 read / write / exec。"
+                sw = self.db.get_software(target_m.get("sw_id", ""))
+                conn_kind = classify_software_connection_kind(sw)
+                if conn_kind == "api_only" and req_val in ("write", "exec"):
+                    return None, f"成员「{target_m['name']}」绑定的是纯推理接口（不支持本机文件与命令操作），无法调高为「{perm_cn[req_val]}」。"
+                from_val = str(target_m.get("perm") or "read")
+                if from_val == req_val:
+                    return None, f"成员「{target_m['name']}」当前已是「{perm_cn.get(req_val, req_val)}」权限，无需重复调整。"
+                from_label = perm_cn.get(from_val, from_val)
+                to_label = perm_cn.get(req_val, req_val)
+                perm_order = {"read": 0, "write": 1, "exec": 2}
+                if perm_order.get(req_val, 0) < perm_order.get(from_val, 0):
+                    force_persistent = True
+            else:
+                if req_val not in ("none", "desktop", "all"):
+                    return None, "direct_contact 仅支持 none / desktop / all。"
+                if target_m.get("is_owner"):
+                    ov = str(grp.get("owner_direct_contact_override") or "inherit")
+                    from_val = "all" if ov == "allow" else ("none" if ov == "butler" else str(target_m.get("direct_user_contact_scope") or "none"))
+                else:
+                    from_val = str(target_m.get("direct_user_contact_scope") or "none")
+                if (not target_m.get("is_owner")) and from_val == req_val:
+                    return None, f"成员「{target_m['name']}」当前已是「{dc_cn.get(req_val, req_val)}」，无需重复调整。"
+                from_label = dc_cn.get(from_val, from_val)
+                to_label = dc_cn.get(req_val, req_val)
+                if req_val == "none":
+                    force_persistent = True
+        elif perm_type == "external_tool":
+            if req_val not in ("authorize", "revoke"):
+                return None, "external_tool 仅支持 authorize 或 revoke。"
+            target_label = "微信通道" if connector_id == "wechat_openclaw" else connector_id
+            is_auth_now = bool(self.external_tools and self.external_tools.is_scope_authorized(grp["id"]))
+            if req_val == "authorize" and is_auth_now:
+                return None, f"协作组「{grp['name']}」已获得「{target_label}」授权，无需重复申请。"
+            if req_val == "revoke" and not is_auth_now:
+                return None, f"协作组「{grp['name']}」当前未开启「{target_label}」授权，无需收回。"
+            from_val = "authorize" if is_auth_now else "revoke"
+            from_label = "已授权使用微信通道" if is_auth_now else "未授权使用微信通道"
+            to_label = ext_cn.get(req_val, req_val)
+            if req_val == "revoke":
+                force_persistent = True
+        else:
+            return None, "不支持的权限类型（仅支持 member_perm、direct_contact 或 external_tool）。"
+
+        default_opt = opt_persist if (force_persistent or req_dur == "persistent") else opt_once
+        dur_options = [opt_persist] if force_persistent else [opt_once, opt_persist]
+        title_str = str(act.get("title") or "").strip() or f"申请调整权限：{grp['name']} · {target_label}"
+        summary_str = f"当前「{from_label}」 → 申请调整为「{to_label}」｜原因：{reason}"
+        return {
+            "card_kind": "action_confirm_card",
+            "status": "pending",
+            "title": title_str,
+            "target_app": "思流权限管控",
+            "recipient": f"{grp['name']} · {target_label}",
+            "action_summary": summary_str,
+            "risk_level": "destructive",
+            "body_text": resume_instruction,
+            "editable_fields": [
+                {
+                    "key": "duration_mode",
+                    "label": "生效方式",
+                    "kind": "select",
+                    "value": default_opt,
+                    "options": dur_options,
+                }
+            ],
+            "allow_draft_save": False,
+            "confirm_label": "确认调整权限",
+            "proposer": proposer,
+            "permission_change_meta": {
+                "request_id": f"permreq-{uuid.uuid4().hex[:8]}",
+                "group_id": grp["id"],
+                "group_name": grp["name"],
+                "permission_type": perm_type,
+                "member_id": target_m["id"] if target_m else "",
+                "member_name": target_m["name"] if target_m else "",
+                "connector_id": connector_id,
+                "from_value": from_val,
+                "to_value": req_val,
+                "from_label": from_label,
+                "to_label": to_label,
+                "default_duration_mode": "persistent" if (force_persistent or req_dur == "persistent") else "once",
+                "reason": reason,
+                "resume_instruction": resume_instruction,
+                "source_channel": source_channel,
+                "proposer": proposer,
+            },
+        }, ""
+
+    async def _execute_confirmed_permission_change(
+        self,
+        meta: dict[str, Any],
+        *,
+        values: dict[str, Any] | None = None,
+        edited_body: str = "",
+        actor: str = "user_confirmed",
+    ) -> dict[str, Any]:
+        """Execute a permission change ONLY after explicit user confirmation on a pending `action_confirm_card`."""
+        gid = str(meta.get("group_id") or "").strip()
+        grp = self.db.get_group(gid)
+        if not grp:
+            return {"ok": False, "error": "目标协作组不存在或已被删除。"}
+        if grp.get("archived"):
+            return {"ok": False, "error": f"协作组「{grp['name']}」已归档，当前为只读状态。"}
+
+        perm_type = str(meta.get("permission_type") or "").strip().lower()
+        to_val = str(meta.get("to_value") or "").strip().lower()
+        from_val = str(meta.get("from_value") or "").strip().lower()
+        to_label = str(meta.get("to_label") or to_val)
+        from_label = str(meta.get("from_label") or from_val)
+        reason = str(meta.get("reason") or "").strip()
+        mid = str(meta.get("member_id") or "").strip()
+        m_name = str(meta.get("member_name") or "").strip()
+        connector_id = str(meta.get("connector_id") or "wechat_openclaw").strip() or "wechat_openclaw"
+
+        raw_dur = ""
+        if isinstance(values, dict):
+            raw_dur = str(values.get("duration_mode") or "").strip()
+        if not raw_dur:
+            raw_dur = "persistent" if meta.get("default_duration_mode") == "persistent" else "once"
+        dur_low = raw_dur.lower()
+        duration_mode = "persistent" if any(k in dur_low for k in ("持久", "永久", "长期", "persistent", "permanent")) else "once"
+
+        target_m = self.db.get_member(mid) if mid else None
+        if perm_type in ("member_perm", "direct_contact") and not target_m:
+            return {"ok": False, "error": f"未找到目标成员「{m_name or mid}」。"}
+
+        dur_cn = "后续持久生效" if duration_mode == "persistent" else "本次临时允许（任务完成后自动收回）"
+        notice_text = ""
+
+        if perm_type == "member_perm" and target_m:
+            perm_order = {"read": 0, "write": 1, "exec": 2}
+            if perm_order.get(to_val, 0) < perm_order.get(str(target_m.get("perm") or "read"), 0):
+                duration_mode = "persistent"
+                dur_cn = "后续持久生效"
+            if duration_mode == "persistent":
+                if perm_order.get(to_val, 0) < perm_order.get(str(target_m.get("perm") or "read"), 0) and target_m.get("state") in ("running", "waiting_write"):
+                    await self.interrupt_member(gid, target_m["id"])
+                upd_m = self.db.update_member(target_m["id"], {"perm": to_val}) or target_m
+                if upd_m.get("workspace_mode") == "isolated" and to_val in ("write", "exec"):
+                    self.workspace.ensure_member_workspace(grp, upd_m)
+                self._pending_temp_perm_grants.pop(target_m["id"], None)
+            else:
+                self._pending_temp_perm_grants[target_m["id"]] = {
+                    "group_id": gid,
+                    "member_id": target_m["id"],
+                    "member_name": target_m["name"],
+                    "from_value": from_val or str(target_m.get("perm") or "read"),
+                    "from_label": from_label,
+                    "to_value": to_val,
+                    "to_label": to_label,
+                    "reason": reason,
+                }
+            notice_text = f"【已按用户确认调整权限】成员「{target_m['name']}」的权限已调整为「{to_label}」（{dur_cn}）。"
+        elif perm_type == "direct_contact" and target_m:
+            if to_val == "none":
+                duration_mode = "persistent"
+                dur_cn = "后续持久生效"
+            if duration_mode == "persistent":
+                if target_m.get("is_owner"):
+                    ov_val = "allow" if to_val in ("desktop", "all") else "butler"
+                    self.db.update_group(gid, {"owner_direct_contact_override": ov_val})
+                self.db.update_member(target_m["id"], {"direct_user_contact_scope": to_val})
+                if self.user_comm:
+                    self.user_comm.revoke_temp_direct_contact(target_m["id"])
+                    self.user_comm._emit_updated()
+                self._pending_temp_direct_contact_grants.pop(target_m["id"], None)
+            else:
+                if self.user_comm:
+                    self.user_comm.grant_temp_direct_contact(target_m["id"], to_val)
+                self._pending_temp_direct_contact_grants[target_m["id"]] = {
+                    "group_id": gid,
+                    "member_id": target_m["id"],
+                    "member_name": target_m["name"],
+                    "from_value": from_val,
+                    "from_label": from_label,
+                    "to_value": to_val,
+                    "to_label": to_label,
+                }
+            notice_text = f"【已按用户确认调整权限】成员「{target_m['name']}」的直联权限已调整为「{to_label}」（{dur_cn}）。"
+        elif perm_type == "external_tool":
+            if not self.external_tools:
+                return {"ok": False, "error": "外部软件工具模块未启用。"}
+            if to_val == "revoke":
+                duration_mode = "persistent"
+                dur_cn = "后续持久生效"
+            if duration_mode == "persistent":
+                res_wx = self.external_tools.set_group_wechat_authorization(gid, authorized=(to_val == "authorize"))
+                if not res_wx.get("ok"):
+                    return {"ok": False, "error": res_wx.get("error") or "微信通道授权修改失败"}
+                self._pending_temp_ext_grants.pop(gid, None)
+            else:
+                self.external_tools.grant_temp_scope_authorization(gid, reason=reason)
+                self._pending_temp_ext_grants[gid] = {
+                    "group_id": gid,
+                    "group_name": grp["name"],
+                    "connector_id": connector_id,
+                    "reason": reason,
+                }
+            notice_text = f"【已按用户确认调整权限】本协作组已调整外部通道权限：「{to_label}」（{dur_cn}）。"
+        else:
+            return {"ok": False, "error": "未知的权限调整类型。"}
+
+        n_msg = self.db.add_message(
+            {
+                "group_id": gid,
+                "sender_id": "system",
+                "sender_name": "权限调整通知",
+                "kind": "notice",
+                "text": notice_text,
+                "card": {
+                    "card_kind": "notice",
+                    "level": "important",
+                    "summary": notice_text,
+                    "detail": f"原因：{reason}" if reason else "",
+                },
+            }
+        )
+        self._append_and_emit_message(grp, n_msg)
+        self.recompute_group_status(gid)
+
+        resume_txt = str(edited_body if edited_body else (meta.get("resume_instruction") or "")).strip()
+        resumed = False
+        if resume_txt:
+            members = grp.get("members") or self.db.list_members(group_id=gid)
+            dispatch_m = target_m or next((m for m in members if m.get("is_owner")), None) or (members[0] if members else None)
+            if dispatch_m:
+                if actor == "butler_confirmed" and dispatch_m.get("is_owner") and self.butler_hub:
+                    await self.butler_hub.send_message_to_group_owner(
+                        group_id_or_name=gid,
+                        text=f"用户已确认调整权限（{to_label}，{dur_cn}），请继续完成以下任务：\n{resume_txt}",
+                        intent="relay",
+                        source_channel=str(meta.get("source_channel") or "butler"),
+                    )
+                    resumed = True
+                else:
+                    await self.send_user_message(
+                        group_id=gid,
+                        text=f"@{dispatch_m['name']} 权限已按确认调整为「{to_label}」（{dur_cn}），请继续执行：{resume_txt}",
+                        explicit_targets=[dispatch_m["name"]],
+                    )
+                    resumed = True
+
+        summary_tail = "，已自动继续刚才的任务" if resumed else ""
+        return {
+            "ok": True,
+            "group_id": gid,
+            "duration_mode": duration_mode,
+            "resumed": resumed,
+            "summary": f"已调整「{grp['name']}」权限为「{to_label}」（{dur_cn}）{summary_tail}",
+        }
+
+    async def _handle_permission_denial_escalation(
+        self,
+        *,
+        group: dict[str, Any],
+        member: dict[str, Any],
+        denials: list[dict[str, Any]],
+        user_msg_ids: list[str],
+        direct_texts: list[str],
+    ) -> dict[str, Any] | None:
+        """Turn a runtime permission denial into a mandatory user-confirmed permission card (Butler + WeChat or Group)."""
+        if not denials:
+            return None
+        req_perm = "exec" if any(d.get("required_perm") == "exec" for d in denials) else "write"
+        first_detail = str(denials[0].get("detail") or denials[0].get("reason") or "受限本机操作").strip()
+        perm_cn = {"read": "只能看", "write": "能改文件", "exec": "能执行命令"}.get(req_perm, req_perm)
+        reason = f"执行任务时因缺少「{perm_cn}」权限被平台拦截（受阻操作：{first_detail[:90]}）"
+
+        # Determine whether this turn originated from Global Butler / WeChat relay
+        from_butler_relay = False
+        source_channel = "desktop"
+        orig_text = ""
+        for uid in reversed(user_msg_ids or []):
+            um = self.db.get_message(uid)
+            if um:
+                em = um.get("exec_meta") or {}
+                if em.get("butler_relay"):
+                    from_butler_relay = True
+                    source_channel = str(em.get("source_channel") or "butler")
+                if not orig_text and (um.get("text") or "").strip():
+                    orig_text = str(um.get("text") or "").strip()
+        if not orig_text and direct_texts:
+            orig_text = "\n".join(str(x).strip() for x in direct_texts if str(x).strip())[:500]
+
+        card, err = self._build_permission_change_confirm_card(
+            {
+                "targetGroup": group["id"],
+                "targetMember": member["name"],
+                "permissionType": "member_perm",
+                "requestedValue": req_perm,
+                "durationMode": "once",
+                "reason": reason,
+                "resumeInstruction": orig_text[:600],
+            },
+            default_group_id=group["id"],
+            default_member_name=member["name"],
+            proposer="全局管家" if from_butler_relay else member["name"],
+            source_channel=source_channel,
+        )
+        if not card:
+            return None
+
+        if from_butler_relay:
+            b_text = (
+                f"协作组「{group['name']}」的「{member['name']}」在执行刚才的任务时，因缺少「{perm_cn}」权限被系统拦截（{first_detail[:80]}）。\n"
+                f"需要你明确确认后再放行：默认「本次临时允许（任务完成后自动收回）」，也可以在卡片里切换为「后续持久生效」。确认后会自动续跑刚才的任务。"
+            )
+            bmsg = self.db.add_butler_message(
+                {
+                    "sender": "butler",
+                    "text": b_text,
+                    "card": card,
+                }
+            )
+            self.emit("butler_message_added", {"message": bmsg})
+            try:
+                self.db.add_butler_event_run(
+                    {
+                        "event_type": "permission_blocked_escalation",
+                        "group_id": group["id"],
+                        "input_snapshot": {"member_id": member["id"], "required_perm": req_perm, "detail": first_detail[:180]},
+                        "decision": {"decision": "notify_now", "butler_msg_id": bmsg["id"]},
+                        "status": "done",
+                        "finished_at": now_iso(),
+                    }
+                )
+            except Exception:
+                pass
+            if self.user_comm:
+                await self.user_comm.dispatch_notification(
+                    caller_role="butler",
+                    caller_id="butler",
+                    caller_name="全局管家",
+                    group_id=group["id"],
+                    group_name=group["name"],
+                    tier="L1",
+                    l1_subtype="high_risk_approval",
+                    title=card["title"],
+                    body=(
+                        f"「{group['name']}」的 {member['name']} 执行任务时因缺少「{perm_cn}」权限被拦截。"
+                        f"回复「确认」可本次临时允许（任务后自动收回），回复「永久」可后续持久生效，回复「取消」则保持原权限。"
+                    ),
+                    action_type="confirm",
+                    ref_kind="butler_message",
+                    ref_id=bmsg["id"],
+                )
+            return bmsg
+
+        g_msg = self.db.add_message(
+            {
+                "group_id": group["id"],
+                "sender_id": "system",
+                "sender_name": "权限调整申请",
+                "kind": "text",
+                "needs_me": True,
+                "text": f"「{member['name']}」刚才因缺少「{perm_cn}」权限被平台拦截。如需继续，请在下方选择「本次临时允许」或「后续持久生效」并确认：",
+                "card": card,
+            }
+        )
+        self._append_and_emit_message(group, g_msg)
+        self.recompute_group_status(group["id"])
+        if self.user_comm:
+            await self.user_comm.dispatch_notification(
+                caller_role="system",
+                caller_id="system",
+                caller_name="权限调整申请",
+                group_id=group["id"],
+                group_name=group["name"],
+                tier="L2",
+                title=card["title"],
+                body=(
+                    f"「{group['name']}」的 {member['name']} 缺少「{perm_cn}」权限被拦截。"
+                    f"回复「确认」可本次临时允许（任务后自动收回），回复「永久」可后续持久生效，回复「取消」则不调整。"
+                ),
+                action_type="confirm",
+                ref_kind="group_message",
+                ref_id=g_msg["id"],
+            )
+        return g_msg
 
     # -------------------- Group Creation & Auto-Test Onboarding (S03 Ch 2, U-11, U-12) --------------------
     async def create_group_with_onboarding(
@@ -3495,7 +3986,13 @@ class V5Orchestrator:
         pub_rel = self.workspace.public_log_rel_path(grp["name"])
 
         role_kind = "owner" if member.get("is_owner") else (member.get("role_kind") or "worker")
+        active_temp_perm = self._pending_temp_perm_grants.pop(member_id, None)
+        active_temp_dc = self._pending_temp_direct_contact_grants.pop(member_id, None)
+        active_temp_ext = self._pending_temp_ext_grants.pop(group_id, None)
+        if active_temp_perm and not effective_perm_override:
+            effective_perm_override = str(active_temp_perm.get("to_value") or "")
         eff_perm_early = effective_perm_override or member.get("perm", "read")
+        member_for_turn = {**member, "perm": eff_perm_early} if eff_perm_early != member.get("perm") else member
         if (
             eff_perm_early in ("write", "exec")
             and grp.get("folder_path")
@@ -3520,6 +4017,10 @@ class V5Orchestrator:
                 }
             )
             self._append_and_emit_message(grp, miss_msg)
+            if active_temp_dc and self.user_comm:
+                self.user_comm.revoke_temp_direct_contact(member_id)
+            if active_temp_ext and self.external_tools:
+                self.external_tools.revoke_temp_scope_authorization(group_id)
             self.recompute_group_status(group_id)
             return
 
@@ -3537,7 +4038,7 @@ class V5Orchestrator:
         settings_cur = self.db.get_settings()
         disabled_skills_cur = list(settings_cur.get("disabled_skills") or [])
         custom_chks = self.db.list_custom_assets("checklist")
-        effective_folder_pre = self.workspace.ensure_member_workspace(grp, member)
+        effective_folder_pre = self.workspace.ensure_member_workspace(grp, member_for_turn)
         pre_denied_paths = self._compute_denied_blind_subpaths(grp, member)
         try:
             sync_workspace_toolkit(
@@ -3585,7 +4086,7 @@ class V5Orchestrator:
 
         pkg = build_delivery_package(
             group=grp,
-            member=member,
+            member=member_for_turn,
             all_messages=all_msgs,
             direct_user_texts=direct_texts,
             quote_obj=quote_obj,
@@ -3617,7 +4118,7 @@ class V5Orchestrator:
                 self.emit("message_updated", {"group_id": group_id, "message": updated_um})
 
         # Phase-2 (`D-34`): Isolated copy writers & read-only turns execute WITHOUT competing for the shared folder lock!
-        effective_folder = self.workspace.ensure_member_workspace(grp, member)
+        effective_folder = self.workspace.ensure_member_workspace(grp, member_for_turn)
         eff_perm = effective_perm_override or member.get("perm", "read")
         if grp.get("pre_edit_readonly") and not direct_from_user and eff_perm in ("write", "exec") and not brief:
             eff_perm = "read"
@@ -3668,7 +4169,7 @@ class V5Orchestrator:
 
             def _rebuild_full_prompt_on_recreate() -> str:
                 nonlocal pkg
-                fresh_m = dict(member)
+                fresh_m = dict(member_for_turn)
                 fresh_m["ext_session_id"] = ""
                 fresh_m["synced_context"] = {}
                 rebuilt_pkg = build_delivery_package(
@@ -4060,6 +4561,7 @@ class V5Orchestrator:
                         "create_snapshot",
                         "record_memory",
                         "contact_user",
+                        "request_permission_change",
                     }
                     worker_allowed_acts = [
                         a
@@ -4079,6 +4581,16 @@ class V5Orchestrator:
                         await self._handle_owner_actions(group_id, member, final_msg, worker_allowed_acts, direct_from_user=direct_from_user)
                     if not auto_reset_dead_session:
                         await self._after_worker_finished(group_id, member, final_msg)
+
+                perm_denials = list(res.get("permission_denials") or [])
+                if perm_denials and not any(a.get("type") == "request_permission_change" for a in actions):
+                    await self._handle_permission_denial_escalation(
+                        group=grp,
+                        member=member,
+                        denials=perm_denials,
+                        user_msg_ids=user_msg_ids,
+                        direct_texts=direct_texts,
+                    )
 
         except asyncio.CancelledError:
             self.db.update_member(member_id, {"state": "idle", "action_text": "已停止"})
@@ -4109,6 +4621,31 @@ class V5Orchestrator:
                 self._active_msg_by_member.pop(member_id, None)
             if needs_write_lock:
                 self.workspace.release_write_lock(grp["folder_path"], member_id)
+            # Automatically revert any single-turn temporary permissions granted for this turn
+            reverted_notes: list[str] = []
+            if active_temp_perm:
+                from_lbl = str(active_temp_perm.get("from_label") or active_temp_perm.get("from_value") or "原权限")
+                reverted_notes.append(f"成员「{member['name']}」的本次临时权限已自动收回，恢复为「{from_lbl}」")
+            if active_temp_dc and self.user_comm:
+                self.user_comm.revoke_temp_direct_contact(member_id)
+                reverted_notes.append(f"成员「{member['name']}」的本次临时直联权限已自动收回")
+            if active_temp_ext and self.external_tools:
+                self.external_tools.revoke_temp_scope_authorization(group_id)
+                reverted_notes.append("本协作组的本次临时微信通道授权已自动收回")
+            if reverted_notes:
+                rev_txt = "；".join(reverted_notes) + "。"
+                grp_rev = self.db.get_group(group_id) or grp
+                rev_msg = self.db.add_message(
+                    {
+                        "group_id": group_id,
+                        "sender_id": "system",
+                        "sender_name": "临时权限收回",
+                        "kind": "notice",
+                        "text": rev_txt,
+                        "card": {"card_kind": "notice", "level": "info", "summary": rev_txt, "detail": ""},
+                    }
+                )
+                self._append_and_emit_message(grp_rev, rev_msg)
             self.recompute_group_status(group_id)
             # Drain next queued item for this member + any group-waiting staged items (`D-43` sequential FIFO!)
             asyncio.create_task(self._drain_after_turn_finished(group_id, member_id))
@@ -5491,17 +6028,115 @@ class V5Orchestrator:
                     self.recompute_group_status(group_id)
                 else:
                     err_txt = wx_res.get("error") or "微信发送被拦截"
-                    w_notice = self.db.add_message(
+                    wx_card_built = None
+                    if not self.external_tools.is_scope_authorized(group_id):
+                        wx_resume_parts = []
+                        if str(act.get("filePath") or act.get("file_path") or "").strip():
+                            wx_resume_parts.append(f"文件 `{str(act.get('filePath') or act.get('file_path')).strip()}`")
+                        if str(act.get("text") or "").strip():
+                            wx_resume_parts.append(f"文字「{str(act.get('text')).strip()[:120]}」")
+                        wx_resume = f"通过微信发送{'与'.join(wx_resume_parts)}" if wx_resume_parts else "通过微信发送刚才准备好的内容"
+                        wx_card_built, _ = self._build_permission_change_confirm_card(
+                            {
+                                "targetGroup": group_id,
+                                "permissionType": "external_tool",
+                                "requestedValue": "authorize",
+                                "connectorId": "wechat_openclaw",
+                                "durationMode": "once",
+                                "reason": "本协作组尚未开启微信通道授权，确认后可发送当前内容或文件",
+                                "resumeInstruction": wx_resume,
+                            },
+                            default_group_id=group_id,
+                            default_member_name=owner["name"],
+                            proposer=owner["name"],
+                        )
+                    if wx_card_built:
+                        p_msg = self.db.add_message(
+                            {
+                                "group_id": group_id,
+                                "sender_id": "system",
+                                "sender_name": "权限调整申请",
+                                "kind": "text",
+                                "needs_me": True,
+                                "text": "当前协作组尚未获得微信通道授权，已拦截本次外发。如需放行，请在下方选择「本次临时允许」或「后续持久生效」并确认：",
+                                "card": wx_card_built,
+                            }
+                        )
+                        self._append_and_emit_message(grp, p_msg)
+                        self.notify_system("cards", f"{grp['name']} 申请开通微信通道授权", wx_card_built.get("title") or "", group_id)
+                        self.recompute_group_status(group_id)
+                    else:
+                        w_notice = self.db.add_message(
+                            {
+                                "group_id": group_id,
+                                "sender_id": "system",
+                                "sender_name": "外部软件权限提醒",
+                                "kind": "notice",
+                                "text": err_txt,
+                                "card": {"card_kind": "notice", "level": "warn", "summary": err_txt, "detail": ""},
+                            }
+                        )
+                        self._append_and_emit_message(grp, w_notice)
+
+            # 9.5b Unified Platform Tool: Request Permission Change (mandatory user confirmation card)
+            elif atype == "request_permission_change":
+                p_card, p_err = self._build_permission_change_confirm_card(
+                    act,
+                    default_group_id=group_id,
+                    default_member_name=owner["name"],
+                    proposer=owner["name"],
+                )
+                if p_card:
+                    cur_om = self.db.get_message(owner_msg["id"]) or owner_msg
+                    if cur_om.get("card"):
+                        p_msg = self.db.add_message(
+                            {
+                                "group_id": group_id,
+                                "sender_id": owner["id"],
+                                "sender_name": owner["name"],
+                                "sender_role": owner.get("role_title") or "",
+                                "kind": "text",
+                                "needs_me": True,
+                                "text": "已发起权限调整申请，需经你明确确认后才会生效：",
+                                "card": p_card,
+                            }
+                        )
+                        self._append_and_emit_message(grp, p_msg)
+                        ref_msg_id = p_msg["id"]
+                    else:
+                        upd_pm = self.db.update_message(owner_msg["id"], {"card": p_card, "needs_me": True})
+                        self.emit("message_updated", {"group_id": group_id, "message": upd_pm})
+                        ref_msg_id = owner_msg["id"]
+                    self.recompute_group_status(group_id)
+                    if self.user_comm:
+                        await self.user_comm.dispatch_notification(
+                            caller_role="system",
+                            caller_id="system",
+                            caller_name="权限调整申请",
+                            group_id=group_id,
+                            group_name=grp.get("name", ""),
+                            tier="L2",
+                            title=p_card["title"],
+                            body=(
+                                f"{p_card.get('action_summary', '')}。"
+                                "回复「确认」可本次临时允许（任务后自动收回），回复「永久」可后续持久生效，回复「取消」则不调整。"
+                            ),
+                            action_type="confirm",
+                            ref_kind="group_message",
+                            ref_id=ref_msg_id,
+                        )
+                elif p_err:
+                    e_notice = self.db.add_message(
                         {
                             "group_id": group_id,
                             "sender_id": "system",
-                            "sender_name": "外部软件权限提醒",
+                            "sender_name": "权限调整提醒",
                             "kind": "notice",
-                            "text": err_txt,
-                            "card": {"card_kind": "notice", "level": "warn", "summary": err_txt, "detail": ""},
+                            "text": f"权限调整申请未生成确认卡：{p_err}",
+                            "card": {"card_kind": "notice", "level": "warn", "summary": p_err, "detail": ""},
                         }
                     )
-                    self._append_and_emit_message(grp, w_notice)
+                    self._append_and_emit_message(grp, e_notice)
 
             # 9.6 Platform Tool: Pre-Change Multi-File Safety Snapshot (`create_snapshot`, `S15-v0.2`)
             elif atype == "create_snapshot":
@@ -7489,6 +8124,29 @@ class V5Orchestrator:
                 )
                 if not sent.get("ok"):
                     return {"ok": False, "error": sent.get("error") or "微信发送失败"}
+            if isinstance(card.get("permission_change_meta"), dict):
+                perm_res = await self._execute_confirmed_permission_change(
+                    card["permission_change_meta"],
+                    values=payload.get("values") if isinstance(payload.get("values"), dict) else None,
+                    edited_body=str(card.get("body_text") or ""),
+                    actor="group_confirmed",
+                )
+                if not perm_res.get("ok"):
+                    return {"ok": False, "error": perm_res.get("error") or "权限调整执行失败"}
+                card["status"] = "confirmed"
+                card["submission"] = payload
+                card["user_summary"] = perm_res.get("summary") or "已按确认调整权限"
+                upd = self.db.update_message(msg_id, {"card": card, "needs_me": False})
+                self.emit("message_updated", {"group_id": group_id, "message": upd})
+                if self.user_comm:
+                    self.user_comm.mark_handled(ref_id=msg_id, handled_via="desktop")
+                self.recompute_group_status(group_id)
+                return {
+                    "ok": True,
+                    "message": upd,
+                    "duration_mode": perm_res.get("duration_mode", "once"),
+                    "resumed": bool(perm_res.get("resumed")),
+                }
 
         summary_txt = self._summarize_widget_submission(card, payload)
         card["status"] = "confirmed"

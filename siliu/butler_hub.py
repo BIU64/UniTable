@@ -77,6 +77,14 @@ BUTLER_EVENT_BRIEFS: dict[str, dict[str, str]] = {
         ),
         "output_schema": '{"decision":"notify_now","summary_text":"冲突说明与建议","reason":"跨群同目录写入冲突"}',
     },
+    "permission_blocked_escalation": {
+        "title": "协作组成员权限受阻上报",
+        "brief": (
+            "某协作组成员在执行任务时因权限不足被平台底层拦截。系统已准备权限调整确认卡交由用户决定是否临时放开或长期生效。"
+            "请用两句平实中文说明哪一组哪位成员、缺什么权限、为什么要调整。"
+        ),
+        "output_schema": '{"decision":"notify_now","summary_text":"简明权限申请说明","reason":"权限不足被平台拦截"}',
+    },
 }
 
 
@@ -339,6 +347,9 @@ class ButlerHub:
             for m in msgs[-6:]
         ]
 
+        ext_mgr = getattr(self._orch, "external_tools", None) if self._orch else None
+        wechat_authorized = bool(ext_mgr and ext_mgr.is_scope_authorized(gid))
+
         return {
             "ok": True,
             "status": "ok",
@@ -349,6 +360,7 @@ class ButlerHub:
             "status_text": grp.get("status_text") or "",
             "all_paused": bool(grp.get("all_paused")),
             "owner_direct_contact_override": grp.get("owner_direct_contact_override") or "inherit",
+            "wechat_authorized": wechat_authorized,
             "plan": plan_steps,
             "members": members_summary,
             "pending_cards": pending_cards,

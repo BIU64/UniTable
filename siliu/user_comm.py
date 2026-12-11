@@ -136,6 +136,17 @@ class UserCommManager:
         self._broadcaster: Callable[[dict[str, Any]], None] | None = None
         self._desktop_online_fn: Callable[[], bool] | None = None
         self._last_desktop_presence_at: float = 0.0
+        self._temp_direct_contact_scopes: dict[str, str] = {}
+
+    def grant_temp_direct_contact(self, member_id: str, scope: str) -> None:
+        mid = str(member_id or "").strip()
+        sc = str(scope or "").strip().lower()
+        if mid and sc in ("desktop", "all"):
+            self._temp_direct_contact_scopes[mid] = sc
+
+    def revoke_temp_direct_contact(self, member_id: str) -> bool:
+        mid = str(member_id or "").strip()
+        return self._temp_direct_contact_scopes.pop(mid, None) is not None
 
     def attach_runtime(
         self,
@@ -515,6 +526,15 @@ class UserCommManager:
             }
 
         if role == "owner":
+            temp_sc = self._temp_direct_contact_scopes.get(str(caller_id or "").strip(), "")
+            if temp_sc in ("desktop", "all"):
+                return {
+                    "decision": "allow_direct",
+                    "allowed_channel_scope": temp_sc,
+                    "audit_in_group": False,
+                    "bypassed_l1": False,
+                    "reason": "本次任务已获用户临时放行群主直联权限（任务结束后自动收回）",
+                }
             grp = self.db.get_group(group_id) if group_id else None
             override = str((grp or {}).get("owner_direct_contact_override") or "inherit")
             if override == "allow":
@@ -554,7 +574,8 @@ class UserCommManager:
 
         # Ordinary / PM / temporary member: hard-blocked unless explicitly whitelisted in member settings
         member = self.db.get_member(caller_id) if caller_id else None
-        scope = str((member or {}).get("direct_user_contact_scope") or "none").strip().lower()
+        temp_sc = self._temp_direct_contact_scopes.get(str(caller_id or "").strip(), "")
+        scope = temp_sc if temp_sc in ("desktop", "all") else str((member or {}).get("direct_user_contact_scope") or "none").strip().lower()
         if scope in ("desktop", "all"):
             return {
                 "decision": "allow_direct",
