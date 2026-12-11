@@ -61,6 +61,7 @@ from .providers import (
     find_existing_app_bundle,
     find_local_chrome_binary,
     probe_openai_compatible_models,
+    sanitize_subprocess_env,
 )
 from .pty_runner import PtyInteractiveRunner
 from .web_browser import WebToolBrowserRunner, launch_standalone_chrome_profile
@@ -108,11 +109,10 @@ BUILTIN_SOFTWARE_LABELS: dict[str, str] = {
 
 
 def _merge_non_interactive_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    env = dict(os.environ)
-    env.update(_NON_INTERACTIVE_PROBE_ENV)
+    merged_extra = dict(_NON_INTERACTIVE_PROBE_ENV)
     if extra:
-        env.update(extra)
-    return env
+        merged_extra.update(extra)
+    return sanitize_subprocess_env(extra=merged_extra)
 
 
 def _open_folder_in_os(folder_path: str) -> bool:
@@ -509,10 +509,13 @@ class SoftwareRegistry:
         return updated
 
     def scan_single_software(self, sw_id: str) -> list[dict[str, Any]]:
-        """Explicitly probe and refresh one software on user action (restoring it if dismissed)."""
+        """Explicitly probe and refresh one software on user action (restoring it if dismissed
+        and closing stale cached runners so same-device account switches take effect immediately).
+        """
         sid = str(sw_id or "").strip()
         if not sid:
             return self.db.list_softwares()
+        self.close_runners_for_software(sid)
         self.db.restore_dismissed_software(sid)
         return self.scan_local_softwares(mode="single", target_sw_ids={sid})
 
@@ -525,6 +528,9 @@ class SoftwareRegistry:
         """Discover local CLI tools, desktop apps, web tools, and HTTP model servers safely.
 
         Modes:
+        - ``boot``: one-time startup check — probes softwares currently ``connected`` AND any
+          software previously connected with an active ``disconnected_alert`` so transient
+          outages recover automatically on restart without waking never-connected CLIs.
         - ``periodic``: background 6-hour refresh — ONLY probes softwares currently in
           ``connected`` state to sync new models/quotas and detect unexpected logouts.
           Never spawns unconnected or unconfigured CLIs.
@@ -542,6 +548,12 @@ class SoftwareRegistry:
         if target_set:
             dismissed_set -= target_set
 
+        def _is_disconnected_recoverable(prev_sw: dict[str, Any] | None) -> bool:
+            if not prev_sw or prev_sw.get("status") == "connected":
+                return False
+            ex = prev_sw.get("extra") or {}
+            return bool(ex.get("ever_connected") and ex.get("disconnected_alert"))
+
         def _should_include(sw_id: str) -> bool:
             if target_set is not None:
                 return sw_id in target_set
@@ -550,6 +562,9 @@ class SoftwareRegistry:
             if norm_mode == "periodic":
                 prev = existing_map.get(sw_id)
                 return bool(prev and prev.get("status") == "connected")
+            if norm_mode == "boot":
+                prev = existing_map.get(sw_id)
+                return bool(prev and (prev.get("status") == "connected" or _is_disconnected_recoverable(prev)))
             return True
 
         def _should_active_probe(sw_id: str, prev_sw: dict[str, Any] | None, *, safe_readonly: bool = False) -> bool:
@@ -557,9 +572,11 @@ class SoftwareRegistry:
                 return True
             if prev_sw and prev_sw.get("status") == "connected":
                 return True
+            if norm_mode == "boot" and _is_disconnected_recoverable(prev_sw):
+                return True
             if prev_sw and str((prev_sw.get("extra") or {}).get("api_key") or "").strip():
                 return True
-            if norm_mode == "periodic":
+            if norm_mode in ("periodic", "boot"):
                 return False
             if safe_readonly:
                 return True
@@ -1364,6 +1381,8 @@ class SoftwareRegistry:
                         "reason": str(item.get("status_detail") or "连接已断开，请重新登录")[:120],
                     }
                 )
+            elif prev_status != "connected" and item.get("status") == "connected":
+                self.close_runners_for_software(item["id"])
             if item["status"] != "not_found":
                 self.db.log_diagnostic(
                     f"扫描 {item['name']}：{item['status_detail']}",

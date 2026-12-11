@@ -23,6 +23,7 @@ from ..policy import (
     is_within_allowed_roots,
 )
 from .artifacts import collect_new_artifacts, snapshot_workspace_files
+from .providers import sanitize_subprocess_env
 
 
 def _popen_process_group_kwargs() -> dict[str, Any]:
@@ -509,7 +510,7 @@ class CodexSessionRunner:
             text=True,
             bufsize=1,
             cwd=self.cwd,
-            env=os.environ.copy(),
+            env=sanitize_subprocess_env(),
             **_popen_process_group_kwargs(),
         )
         self._responses.clear()
@@ -1115,8 +1116,7 @@ class AcpSessionRunner:
         self.close()
         self._closed_by_caller = False
         pathlib.Path(self.cwd).mkdir(parents=True, exist_ok=True)
-        env = os.environ.copy()
-        env.update(self.extra_env)
+        env = sanitize_subprocess_env(extra=self.extra_env)
         self.proc = subprocess.Popen(
             self.cmd,
             stdin=subprocess.PIPE,
@@ -2014,8 +2014,7 @@ class ClaudeCodeRunner:
                 final_prompt = f"{final_prompt}\n\n[Attached local image paths to inspect with Read tool: {', '.join(str(x) for x in img_refs)}]"
 
         async def _exec_once(sid: str, resume_flag: bool, text_in: str) -> dict[str, Any]:
-            env = dict(os.environ)
-            env.update(self.extra_env)
+            env = sanitize_subprocess_env(extra=self.extra_env)
             args = _build_args(sid, resume_flag)
             proc = subprocess.Popen(
                 args,

@@ -18,6 +18,27 @@ _PROGRAM_FILES = pathlib.Path(os.environ.get("ProgramFiles") or "C:/Program File
 _PROGRAM_FILES_X86 = pathlib.Path(os.environ.get("ProgramFiles(x86)") or "C:/Program Files (x86)")
 
 
+_HOST_AGENT_ENV_PREFIXES = ("ANTIGRAVITY_", "AGY_REQUIRE_")
+_HOST_AGENT_ENV_EXACT = frozenset({"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"})
+
+
+def sanitize_subprocess_env(
+    base_env: dict[str, str] | None = None,
+    extra: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Return a clean subprocess env stripped of nested host-agent control variables."""
+    src = os.environ if base_env is None else base_env
+    cleaned = {
+        k: v
+        for k, v in src.items()
+        if k not in _HOST_AGENT_ENV_EXACT
+        and not any(k.startswith(pfx) for pfx in _HOST_AGENT_ENV_PREFIXES)
+    }
+    if extra:
+        cleaned.update(extra)
+    return cleaned
+
+
 def _cli_candidates(bin_name: str, extra: list[pathlib.Path] | None = None) -> list[pathlib.Path]:
     out: list[pathlib.Path] = list(extra or [])
     out.extend(

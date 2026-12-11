@@ -264,6 +264,104 @@ class TestSoftwareProbeAndDisconnect(unittest.TestCase):
         self.assertIn('"Recheck Connection"', i18n_js)
         self.assertIn('"Hidden Local Apps ($1)"', i18n_js)
 
+    def test_06_boot_recovery_runner_reset_and_env_sanitization(self) -> None:
+        from siliu.integrations.providers import sanitize_subprocess_env
+
+        # 1. Nested host-agent control vars are stripped while preserving regular user env
+        cleaned = sanitize_subprocess_env(
+            base_env={
+                "PATH": "/usr/bin",
+                "HOME": "/tmp/demo",
+                "ANTIGRAVITY_AGENT": "1",
+                "ANTIGRAVITY_CSRF_TOKEN": "tok",
+                "AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP": "1",
+                "CLAUDECODE": "1",
+                "CLAUDE_CODE_ENTRYPOINT": "cli",
+            },
+            extra={"NO_BROWSER": "true"},
+        )
+        self.assertEqual(cleaned.get("PATH"), "/usr/bin")
+        self.assertEqual(cleaned.get("NO_BROWSER"), "true")
+        self.assertNotIn("ANTIGRAVITY_AGENT", cleaned)
+        self.assertNotIn("ANTIGRAVITY_CSRF_TOKEN", cleaned)
+        self.assertNotIn("AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP", cleaned)
+        self.assertNotIn("CLAUDECODE", cleaned)
+        self.assertNotIn("CLAUDE_CODE_ENTRYPOINT", cleaned)
+
+        # 2. Boot mode re-probes previously connected softwares carrying disconnect alert,
+        #    never probes never-connected softwares, and clears stale runners on single recheck.
+        with tempfile.TemporaryDirectory() as tmp:
+            db = SiLiuV5DB(pathlib.Path(tmp))
+            try:
+                reg = SoftwareRegistry(db)
+                db.upsert_software(
+                    {
+                        "id": "antigravity",
+                        "name": "Antigravity",
+                        "kind": "acp",
+                        "binary_path": "/usr/local/bin/agy",
+                        "status": "needs_login",
+                        "status_detail": "已安装，需要登录",
+                        "models": ["gemini-2.5-flash"],
+                        "default_model": "gemini-2.5-flash",
+                        "sort_order": 1,
+                        "extra": {
+                            "ever_connected": True,
+                            "disconnected_alert": True,
+                            "disconnected_reason": "临时断连",
+                        },
+                    }
+                )
+                db.upsert_software(
+                    {
+                        "id": "hermes",
+                        "name": "Hermes Agent",
+                        "kind": "acp",
+                        "binary_path": "/usr/local/bin/hermes",
+                        "status": "needs_login",
+                        "status_detail": "已安装，尚未接入",
+                        "models": ["default"],
+                        "default_model": "default",
+                        "sort_order": 8,
+                    }
+                )
+
+                def _fake_find_exec(_cands, bin_name):
+                    if bin_name == "agy":
+                        return "/usr/local/bin/agy"
+                    if bin_name == "hermes":
+                        return "/usr/local/bin/hermes"
+                    return ""
+
+                ok_proc = mock.Mock(returncode=0, stdout="gemini-2.5-flash\tFlash\ngemini-2.5-pro\tPro\n", stderr="")
+                with (
+                    mock.patch("siliu.integrations.registry._find_exec", side_effect=_fake_find_exec),
+                    mock.patch("siliu.integrations.registry.subprocess.run", return_value=ok_proc) as m_sub,
+                    mock.patch("siliu.integrations.registry.AcpSessionRunner") as m_acp,
+                ):
+                    reg.scan_local_softwares(mode="boot")
+                    # Never-connected Hermes must NOT be spawned on boot
+                    self.assertEqual(m_acp.call_count, 0)
+                    # Previously connected + alerted Antigravity IS re-probed and recovers
+                    self.assertEqual(m_sub.call_count, 1)
+                    agy = db.get_software("antigravity")
+                    assert agy is not None
+                    self.assertEqual(agy["status"], "connected")
+                    self.assertFalse((agy.get("extra") or {}).get("disconnected_alert"))
+
+                    # Manual single recheck closes cached runners for that software only
+                    stale_agy = mock.Mock(sw_id="antigravity")
+                    active_codex = mock.Mock(sw_id="codex")
+                    reg._runners["butler:antigravity"] = stale_agy
+                    reg._runners["mem-1:codex"] = active_codex
+                    reg.scan_single_software("antigravity")
+                    stale_agy.close.assert_called_once()
+                    active_codex.close.assert_not_called()
+                    self.assertNotIn("butler:antigravity", reg._runners)
+                    self.assertIn("mem-1:codex", reg._runners)
+            finally:
+                db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -215,12 +215,16 @@ class V5AppServer:
 
         async def _loop_runner() -> None:
             await asyncio.sleep(2.0)
+            first_pass = True
             while True:
                 try:
                     loop = asyncio.get_running_loop()
-                    # Background discovery ONLY refreshes softwares already connected in UniTable
-                    # so unconnected local CLIs (e.g. Gemini CLI) are never spawned repeatedly.
-                    await loop.run_in_executor(None, lambda: self.registry.scan_local_softwares(mode="periodic"))
+                    # First pass after startup (`boot`) refreshes connected softwares AND retries
+                    # previously connected softwares carrying a disconnect alert; subsequent 6h
+                    # passes (`periodic`) only refresh currently connected softwares.
+                    scan_mode = "boot" if first_pass else "periodic"
+                    first_pass = False
+                    await loop.run_in_executor(None, lambda m=scan_mode: self.registry.scan_local_softwares(mode=m))
                     new_map = dict(self.registry.last_new_models or {})
                     disconn_list = list(self.registry.last_disconnected_softwares or [])
                     sw_payload = self._softwares_with_members()
