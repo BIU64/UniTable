@@ -208,6 +208,7 @@ class TestS15ToolsAndWeChatOpenClaw(unittest.TestCase):
                 [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "ext-inbox", "5", "周报"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 check=True,
             ).stdout
             self.assertIn("明天帮我整理周报", out)
@@ -253,8 +254,9 @@ class TestS15ToolsAndWeChatOpenClaw(unittest.TestCase):
                     # Verify isolated 0600 secrets file & zero token leakage in API responses
                     sec_path = app.external_tools.secrets.path
                     self.assertTrue(sec_path.exists())
-                    mode = stat.S_IMODE(os.stat(sec_path).st_mode)
-                    self.assertEqual(mode, 0o600)
+                    if os.name != "nt":
+                        mode = stat.S_IMODE(os.stat(sec_path).st_mode)
+                        self.assertEqual(mode, 0o600)
                     _, boot = await app.route_api("GET", "/api/bootstrap", {}, {})
                     boot_dump = json.dumps(boot, ensure_ascii=False)
                     self.assertNotIn(mock_state.bot_token, boot_dump)

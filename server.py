@@ -287,6 +287,10 @@ class V5AppServer:
             except Exception:
                 pass
         self._ws_clients.clear()
+        try:
+            self.db.close()
+        except Exception:
+            pass
 
     async def handle_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:

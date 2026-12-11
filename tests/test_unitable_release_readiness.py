@@ -627,7 +627,7 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
                 continue
             if p.suffix.lower() in (".pyc", ".png", ".jpg", ".jpeg", ".webp", ".mp4", ".db", ".sqlite", ".zip"):
                 continue
-            rel = str(p.relative_to(ROOT))
+            rel = p.relative_to(ROOT).as_posix()
             txt = p.read_text(encoding="utf-8", errors="replace")
             if rel != ".github/workflows/ci.yml" and priv_re.search(txt):
                 priv_hits.append(rel)

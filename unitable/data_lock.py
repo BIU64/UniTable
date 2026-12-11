@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import sys
+import threading
 import time
 from typing import Any
 
@@ -18,6 +19,9 @@ try:
     import fcntl
 except Exception:  # pragma: no cover - Windows fallback
     fcntl = None  # type: ignore
+
+_IN_PROCESS_LOCK_GUARD = threading.Lock()
+_IN_PROCESS_HELD_PATHS: set[pathlib.Path] = set()
 
 
 def _pid_is_alive(pid: int) -> bool:
@@ -61,6 +65,14 @@ class DataDirLock:
 
     def acquire(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        with _IN_PROCESS_LOCK_GUARD:
+            if self.lock_path in _IN_PROCESS_HELD_PATHS:
+                info = self._read_existing_info()
+                old_pid = info.get("pid") or os.getpid()
+                old_port = info.get("port") or "未知"
+                raise DataDirLockError(
+                    f"数据目录 {self.data_dir} 已被另一个正在运行的 UniTable 实例占用（PID={old_pid}，端口={old_port}）。"
+                )
         fp = open(self.lock_path, "a+", encoding="utf-8")
         try:
             if fcntl is not None:
@@ -99,6 +111,8 @@ class DataDirLock:
             fp.flush()
             self._fp = fp
             self._acquired = True
+            with _IN_PROCESS_LOCK_GUARD:
+                _IN_PROCESS_HELD_PATHS.add(self.lock_path)
         except Exception:
             try:
                 fp.close()
@@ -130,6 +144,8 @@ class DataDirLock:
         if not self._acquired:
             return
         self._acquired = False
+        with _IN_PROCESS_LOCK_GUARD:
+            _IN_PROCESS_HELD_PATHS.discard(self.lock_path)
         fp = self._fp
         self._fp = None
         if fp is not None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import pathlib
 import re
 import shlex
@@ -186,6 +187,17 @@ def is_within_allowed_roots(
 _SHELL_CHAIN_METACHARS_RE = re.compile(r"[;&|`><\n\r]|\$\(")
 
 
+def _split_shell_tokens(cmd: str) -> list[str]:
+    """Cross-platform shell tokenization that preserves Windows backslashes."""
+    if os.name == "nt":
+        raw_toks = shlex.split(cmd, posix=False)
+        return [
+            t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"') else t
+            for t in raw_toks
+        ]
+    return shlex.split(cmd, posix=True)
+
+
 def _strip_benign_cd_and_stderr(raw: str, ws_root: pathlib.Path) -> str | None:
     """Safely strip an optional leading `cd <ws_root> && ` and/or trailing `2>&1` from a `unitable-tool` call.
     Returns the inner command string, or None if anything outside that exact safe pattern appears.
@@ -206,7 +218,7 @@ def _strip_benign_cd_and_stderr(raw: str, ws_root: pathlib.Path) -> str | None:
         if not cd_part or not rest_part or _SHELL_CHAIN_METACHARS_RE.search(cd_part):
             return None
         try:
-            cd_toks = shlex.split(cd_part)
+            cd_toks = _split_shell_tokens(cd_part)
         except Exception:
             return None
         if len(cd_toks) != 2 or cd_toks[0] != "cd":
@@ -230,7 +242,7 @@ def is_safe_unitable_tool_invocation(cmd_text: str, workspace_root: str | pathli
     if not clean_cmd:
         return False
     try:
-        tokens = shlex.split(clean_cmd)
+        tokens = _split_shell_tokens(clean_cmd)
     except Exception:
         return False
     if not tokens:

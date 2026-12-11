@@ -1414,6 +1414,13 @@ import pathlib
 import re
 import sys
 
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 TOOLKIT_DIR = pathlib.Path(__file__).resolve().parent.parent
 UNITABLE_DIR = TOOLKIT_DIR.parent
 
@@ -2211,11 +2218,11 @@ def sync_workspace_toolkit(
 
     def _render_cli(tok_f: str, ob_name: str) -> str:
         return (
-            _UNITABLE_TOOL_CLI_SOURCE.replace("__UNITABLE_APP_ROOT__", app_root_str, 1)
-            .replace("__UNITABLE_GATEWAY_URL__", (gateway_url or "").strip(), 1)
-            .replace("__UNITABLE_SCOPE_TOKEN_FILE__", (tok_f or "").strip(), 1)
-            .replace("__UNITABLE_OUTBOX_NAME__", ob_name, 1)
-            .replace("__UNITABLE_DENIED_SUBPATHS_JSON__", denied_json, 1)
+            _UNITABLE_TOOL_CLI_SOURCE.replace('"__UNITABLE_APP_ROOT__"', json.dumps(app_root_str), 1)
+            .replace('"__UNITABLE_GATEWAY_URL__"', json.dumps((gateway_url or "").strip()), 1)
+            .replace('"__UNITABLE_SCOPE_TOKEN_FILE__"', json.dumps((tok_f or "").strip()), 1)
+            .replace('"__UNITABLE_OUTBOX_NAME__"', json.dumps(ob_name), 1)
+            .replace('"""__UNITABLE_DENIED_SUBPATHS_JSON__"""', json.dumps(denied_json), 1)
         )
 
     # Always keep default `unitable-tool` updated; when `member_id` is provided, also emit an isolated

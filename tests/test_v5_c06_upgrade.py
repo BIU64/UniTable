@@ -483,19 +483,20 @@ class TestV5C06Upgrade(unittest.TestCase):
         )
         tool_bin = str(proj / ".unitable" / "toolkit" / "bin" / "unitable-tool")
 
-        r_models = subprocess.run([tool_bin, "models"], cwd=str(proj), capture_output=True, text=True, check=True)
+        r_models = subprocess.run([sys.executable, tool_bin, "models"], cwd=str(proj), capture_output=True, text=True, encoding="utf-8", check=True)
         self.assertIn("Codex 已连接", r_models.stdout)
 
-        r_assets = subprocess.run([tool_bin, "assets"], cwd=str(proj), capture_output=True, text=True, check=True)
+        r_assets = subprocess.run([sys.executable, tool_bin, "assets"], cwd=str(proj), capture_output=True, text=True, encoding="utf-8", check=True)
         self.assertIn("chk-demo", r_assets.stdout)
 
         env = dict(os.environ, UNITABLE_OUTBOX_ID="turn-test-10")
         subprocess.run(
-            [tool_bin, "emit", '{"type":"resolve_followup","followupId":"fup-demo","action":"complete","summary":"已完成核查"}'],
+            [sys.executable, tool_bin, "emit", '{"type":"resolve_followup","followupId":"fup-demo","action":"complete","summary":"已完成核查"}'],
             cwd=str(proj),
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=True,
         )
         drained = drain_toolkit_outbox(str(proj))

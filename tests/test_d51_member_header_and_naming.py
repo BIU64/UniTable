@@ -436,6 +436,7 @@ console.log(JSON.stringify(out));
             ["node", "-e", node_code, str(web_dir / "app.js")],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=True,
         )
         res = json.loads(proc.stdout.strip())

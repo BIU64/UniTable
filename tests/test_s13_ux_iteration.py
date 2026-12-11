@@ -261,6 +261,7 @@ console.log("NODE_VERIFY_OK");
                     self.assertEqual(updated_d["card"]["selected_id"], "B")
                 finally:
                     reg.close_all()
+                    db.close()
 
             asyncio.run(run_flow())
 

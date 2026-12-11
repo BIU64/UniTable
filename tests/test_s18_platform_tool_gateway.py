@@ -147,7 +147,8 @@ class TestS18PlatformToolGateway(unittest.TestCase):
                     tok_file_a = pathlib.Path(a_kwargs["scope_token_file"])
                     self.assertTrue(tok_file_a.exists())
                     self.assertFalse(tok_file_a.resolve().is_relative_to(ws_a.resolve()))
-                    self.assertEqual(stat.S_IMODE(os.stat(tok_file_a).st_mode), 0o600)
+                    if os.name != "nt":
+                        self.assertEqual(stat.S_IMODE(os.stat(tok_file_a).st_mode), 0o600)
 
                     # Read-only policy allows new unitable-tool commands while blocking ls/cat
                     self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool group-detail 硬件品牌", butler_ws))

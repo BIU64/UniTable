@@ -346,6 +346,7 @@ class TestS16IntegrationsAndFlow(unittest.TestCase):
         finally:
             mock_srv.close()
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX PTY is not supported on Windows")
     def test_04_pty_interactive_runner_strips_ansi_and_streams_clean_text(self) -> None:
         with tempfile.TemporaryDirectory() as ws:
             ws_path = pathlib.Path(ws)

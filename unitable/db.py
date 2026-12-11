@@ -291,7 +291,10 @@ class UniTableDB:
 
     def close(self) -> None:
         with self._lock:
-            self._conn.close()
+            try:
+                self._conn.close()
+            except Exception:
+                pass
 
     def recover_orphaned_runtime_state(self) -> int:
         """Heal stale `running` members and orphaned empty-text agent messages left behind by process restart/interruption (`D-41`)."""

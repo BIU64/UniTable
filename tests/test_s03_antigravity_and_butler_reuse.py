@@ -129,7 +129,7 @@ class TestS03AntigravityAndButlerReuse(unittest.TestCase):
                 return fake_ps
             return fake_lsof
 
-        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}), \
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home), "USERPROFILE": str(fake_home)}), \
              mock.patch("unitable.integrations.core_runners.subprocess.run", side_effect=_fake_run), \
              mock.patch("unitable.integrations.core_runners.os.path.exists", return_value=True):
             res = _probe_runner_liveness(_DummyProc(424242), "antigravity", sid, [])
@@ -148,7 +148,7 @@ class TestS03AntigravityAndButlerReuse(unittest.TestCase):
         old_log_ts = time.time() - 22.0
         os.utime(acp_log, (old_log_ts, old_log_ts))
 
-        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}), \
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home), "USERPROFILE": str(fake_home)}), \
              mock.patch("unitable.integrations.core_runners.subprocess.run", side_effect=_fake_run), \
              mock.patch("unitable.integrations.core_runners.os.path.exists", return_value=True):
             res2 = _probe_runner_liveness(_DummyProc(424242), "antigravity", sid, [])

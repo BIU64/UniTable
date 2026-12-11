@@ -200,6 +200,7 @@ class TestS15Phase2Tools(unittest.TestCase):
                     [sys.executable, str(tool_bin), "validate", json.dumps(sample, ensure_ascii=False)],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
                     check=True,
                 )
                 self.assertIn("校验通过", p.stdout)
@@ -211,62 +212,65 @@ class TestS15Phase2Tools(unittest.TestCase):
                 ws_dir = tmp_p / "ws"
                 ws_dir.mkdir()
                 app = V5AppServer(data_dir=tmp_p / "data", auto_scan_on_boot=False)
-                grp = app.db.create_group({"name": "卡片验证组", "goal": "测试第二期卡片", "folder_path": str(ws_dir)})
-                gid = grp["id"]
+                try:
+                    grp = app.db.create_group({"name": "卡片验证组", "goal": "测试第二期卡片", "folder_path": str(ws_dir)})
+                    gid = grp["id"]
 
-                # 1. action_confirm_card -> save draft only
-                m_acc = app.db.add_message({"group_id": gid, "sender_id": "m1", "sender_name": "文案", "kind": "text", "text": "请确认", "card": c_acc})
-                st1, res1 = await app.route_api(
-                    "POST",
-                    f"/api/groups/{gid}/widgets/{m_acc['id']}",
-                    {},
-                    {"action": "draft", "values": {"subject": "第47周进度（草稿）"}, "body_text": "已微调正文"},
-                )
-                self.assertEqual(st1, 200)
-                self.assertEqual(res1["message"]["card"]["status"], "draft_saved")
-                self.assertIn("仅保存草稿", res1["message"]["card"]["user_summary"])
+                    # 1. action_confirm_card -> save draft only
+                    m_acc = app.db.add_message({"group_id": gid, "sender_id": "m1", "sender_name": "文案", "kind": "text", "text": "请确认", "card": c_acc})
+                    st1, res1 = await app.route_api(
+                        "POST",
+                        f"/api/groups/{gid}/widgets/{m_acc['id']}",
+                        {},
+                        {"action": "draft", "values": {"subject": "第47周进度（草稿）"}, "body_text": "已微调正文"},
+                    )
+                    self.assertEqual(st1, 200)
+                    self.assertEqual(res1["message"]["card"]["status"], "draft_saved")
+                    self.assertIn("仅保存草稿", res1["message"]["card"]["user_summary"])
 
-                # 2. diff_review_card -> accept 1, keep 1 with comment
-                m_diff = app.db.add_message({"group_id": gid, "sender_id": "m1", "sender_name": "审阅", "kind": "text", "text": "请逐块看", "card": c_diff})
-                st2, res2 = await app.route_api(
-                    "POST",
-                    f"/api/groups/{gid}/widgets/{m_diff['id']}",
-                    {},
-                    {
-                        "action": "confirm",
-                        "decisions": [
-                            {"id": "h1", "decision": "accept", "comment": ""},
-                            {"id": "h2", "decision": "keep", "comment": "维持原条款"},
-                        ],
-                    },
-                )
-                self.assertEqual(st2, 200)
-                sum2 = res2["message"]["card"]["user_summary"]
-                self.assertIn("接受 1 处", sum2)
-                self.assertIn("保留原样 1 处", sum2)
-                self.assertIn("维持原条款", sum2)
+                    # 2. diff_review_card -> accept 1, keep 1 with comment
+                    m_diff = app.db.add_message({"group_id": gid, "sender_id": "m1", "sender_name": "审阅", "kind": "text", "text": "请逐块看", "card": c_diff})
+                    st2, res2 = await app.route_api(
+                        "POST",
+                        f"/api/groups/{gid}/widgets/{m_diff['id']}",
+                        {},
+                        {
+                            "action": "confirm",
+                            "decisions": [
+                                {"id": "h1", "decision": "accept", "comment": ""},
+                                {"id": "h2", "decision": "keep", "comment": "维持原条款"},
+                            ],
+                        },
+                    )
+                    self.assertEqual(st2, 200)
+                    sum2 = res2["message"]["card"]["user_summary"]
+                    self.assertIn("接受 1 处", sum2)
+                    self.assertIn("保留原样 1 处", sum2)
+                    self.assertIn("维持原条款", sum2)
 
-                # 3. resource_picker_card
-                m_rpc = app.db.add_message({"group_id": gid, "sender_id": "m1", "sender_name": "检索", "kind": "text", "text": "选资料", "card": c_rpc})
-                st3, res3 = await app.route_api(
-                    "POST",
-                    f"/api/groups/{gid}/widgets/{m_rpc['id']}",
-                    {},
-                    {"action": "confirm", "selected_paths": ["docs/a.md", "docs/b.md"]},
-                )
-                self.assertEqual(st3, 200)
-                self.assertIn("docs/a.md", res3["message"]["card"]["user_summary"])
+                    # 3. resource_picker_card
+                    m_rpc = app.db.add_message({"group_id": gid, "sender_id": "m1", "sender_name": "检索", "kind": "text", "text": "选资料", "card": c_rpc})
+                    st3, res3 = await app.route_api(
+                        "POST",
+                        f"/api/groups/{gid}/widgets/{m_rpc['id']}",
+                        {},
+                        {"action": "confirm", "selected_paths": ["docs/a.md", "docs/b.md"]},
+                    )
+                    self.assertEqual(st3, 200)
+                    self.assertIn("docs/a.md", res3["message"]["card"]["user_summary"])
 
-                # 4. data_view_card selectable
-                m_dvc = app.db.add_message({"group_id": gid, "sender_id": "m1", "sender_name": "分析", "kind": "text", "text": "选行", "card": c_dvc})
-                st4, res4 = await app.route_api(
-                    "POST",
-                    f"/api/groups/{gid}/widgets/{m_dvc['id']}",
-                    {},
-                    {"action": "confirm", "selected_indices": [0], "selected_rows": [{"name": "方案A", "price": 99}]},
-                )
-                self.assertEqual(st4, 200)
-                self.assertIn("方案A", res4["message"]["card"]["user_summary"])
+                    # 4. data_view_card selectable
+                    m_dvc = app.db.add_message({"group_id": gid, "sender_id": "m1", "sender_name": "分析", "kind": "text", "text": "选行", "card": c_dvc})
+                    st4, res4 = await app.route_api(
+                        "POST",
+                        f"/api/groups/{gid}/widgets/{m_dvc['id']}",
+                        {},
+                        {"action": "confirm", "selected_indices": [0], "selected_rows": [{"name": "方案A", "price": 99}]},
+                    )
+                    self.assertEqual(st4, 200)
+                    self.assertIn("方案A", res4["message"]["card"]["user_summary"])
+                finally:
+                    await app.shutdown()
 
         asyncio.run(_run_submits())
 
@@ -285,72 +289,76 @@ class TestS15Phase2Tools(unittest.TestCase):
                 (ws / "budget.csv").write_text("item,cost\nA,100\n", encoding="utf-8")
 
                 app = V5AppServer(data_dir=tmp_p / "data", auto_scan_on_boot=False)
-                grp = app.db.create_group({"name": "快照测试组", "goal": "安全快照", "folder_path": str(ws)})
-                gid = grp["id"]
-                owner = app.db.add_member({"group_id": gid, "name": "群主", "role_kind": "owner", "role_title": "协调人", "is_owner": True, "sw_id": "claude", "model": "sonnet"})
-                sync_workspace_toolkit(str(ws))
+                try:
+                    grp = app.db.create_group({"name": "快照测试组", "goal": "安全快照", "folder_path": str(ws)})
+                    gid = grp["id"]
+                    owner = app.db.add_member({"group_id": gid, "name": "群主", "role_kind": "owner", "role_title": "协调人", "is_owner": True, "sw_id": "claude", "model": "sonnet"})
+                    sync_workspace_toolkit(str(ws))
 
-                # Trigger create_snapshot via orchestrator action pipeline
-                seed_msg = app.db.add_message({"group_id": gid, "sender_id": owner["id"], "sender_name": owner["name"], "kind": "text", "text": "准备批量修改"})
-                await app.orch._handle_owner_actions(
-                    gid,
-                    owner,
-                    seed_msg,
-                    [{"type": "create_snapshot", "label": "批量改稿前"}],
-                    direct_from_user=True,
-                )
-                msgs = app.db.list_messages(gid)
-                snap_msgs = [m for m in msgs if isinstance(m.get("card"), dict) and m["card"].get("card_kind") == "snapshot_card"]
-                self.assertEqual(len(snap_msgs), 1)
-                ckpt_id = snap_msgs[0]["card"]["checkpoint_id"]
-                self.assertEqual(snap_msgs[0]["card"]["file_count"], 2)
+                    # Trigger create_snapshot via orchestrator action pipeline
+                    seed_msg = app.db.add_message({"group_id": gid, "sender_id": owner["id"], "sender_name": owner["name"], "kind": "text", "text": "准备批量修改"})
+                    await app.orch._handle_owner_actions(
+                        gid,
+                        owner,
+                        seed_msg,
+                        [{"type": "create_snapshot", "label": "批量改稿前"}],
+                        direct_from_user=True,
+                    )
+                    msgs = app.db.list_messages(gid)
+                    snap_msgs = [m for m in msgs if isinstance(m.get("card"), dict) and m["card"].get("card_kind") == "snapshot_card"]
+                    self.assertEqual(len(snap_msgs), 1)
+                    ckpt_id = snap_msgs[0]["card"]["checkpoint_id"]
+                    self.assertEqual(snap_msgs[0]["card"]["file_count"], 2)
 
-                # Verify CLI allowlist & listing
-                self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool snapshot-list", ws))
-                cli_out = subprocess.run(
-                    [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "snapshot-list"],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                ).stdout
-                self.assertIn(ckpt_id, cli_out)
+                    # Verify CLI allowlist & listing
+                    self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool snapshot-list", ws))
+                    cli_out = subprocess.run(
+                        [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "snapshot-list"],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        check=True,
+                    ).stdout
+                    self.assertIn(ckpt_id, cli_out)
 
-                # Modify files after snapshot
-                (ws / "docs" / "plan.md").write_text("误改后的内容 v2\n", encoding="utf-8")
-                (ws / "budget.csv").write_text("item,cost\nA,9999\n", encoding="utf-8")
+                    # Modify files after snapshot
+                    (ws / "docs" / "plan.md").write_text("误改后的内容 v2\n", encoding="utf-8")
+                    (ws / "budget.csv").write_text("item,cost\nA,9999\n", encoding="utf-8")
 
-                # Restore via REST API (passing snapshot card msg_id)
-                st_r, res_r = await app.route_api(
-                    "POST",
-                    f"/api/groups/{gid}/checkpoints/{ckpt_id}/restore",
-                    {},
-                    {"msg_id": snap_msgs[0]["id"]},
-                )
-                self.assertEqual(st_r, 200)
-                self.assertTrue(res_r["ok"])
-                self.assertEqual(res_r["restored_count"], 2)
-                self.assertTrue(res_r["backup_checkpoint_id"].startswith("ckpt-"))
+                    # Restore via REST API (passing snapshot card msg_id)
+                    st_r, res_r = await app.route_api(
+                        "POST",
+                        f"/api/groups/{gid}/checkpoints/{ckpt_id}/restore",
+                        {},
+                        {"msg_id": snap_msgs[0]["id"]},
+                    )
+                    self.assertEqual(st_r, 200)
+                    self.assertTrue(res_r["ok"])
+                    self.assertEqual(res_r["restored_count"], 2)
+                    self.assertTrue(res_r["backup_checkpoint_id"].startswith("ckpt-"))
 
-                # Original files restored
-                self.assertEqual((ws / "docs" / "plan.md").read_text(encoding="utf-8"), "初始方案 v1\n")
-                self.assertEqual((ws / "budget.csv").read_text(encoding="utf-8"), "item,cost\nA,100\n")
+                    # Original files restored
+                    self.assertEqual((ws / "docs" / "plan.md").read_text(encoding="utf-8"), "初始方案 v1\n")
+                    self.assertEqual((ws / "budget.csv").read_text(encoding="utf-8"), "item,cost\nA,100\n")
 
-                # Safety backup captured the pre-restore state
-                bk_file = ws / ".unitable" / "checkpoints" / res_r["backup_checkpoint_id"] / "files" / "docs" / "plan.md"
-                self.assertEqual(bk_file.read_text(encoding="utf-8"), "误改后的内容 v2\n")
+                    # Safety backup captured the pre-restore state
+                    bk_file = ws / ".unitable" / "checkpoints" / res_r["backup_checkpoint_id"] / "files" / "docs" / "plan.md"
+                    self.assertEqual(bk_file.read_text(encoding="utf-8"), "误改后的内容 v2\n")
 
-                # Snapshot card message updated with restored_at
-                upd_snap = app.db.get_message(snap_msgs[0]["id"])
-                self.assertTrue(upd_snap["card"].get("restored_at"))
+                    # Snapshot card message updated with restored_at
+                    upd_snap = app.db.get_message(snap_msgs[0]["id"])
+                    self.assertTrue(upd_snap["card"].get("restored_at"))
 
-                # Path traversal rejected
-                st_bad, _ = await app.route_api(
-                    "POST",
-                    f"/api/groups/{gid}/checkpoints",
-                    {},
-                    {"label": "越界测试", "paths": ["../outside.txt"]},
-                )
-                self.assertEqual(st_bad, 400)
+                    # Path traversal rejected
+                    st_bad, _ = await app.route_api(
+                        "POST",
+                        f"/api/groups/{gid}/checkpoints",
+                        {},
+                        {"label": "越界测试", "paths": ["../outside.txt"]},
+                    )
+                    self.assertEqual(st_bad, 400)
+                finally:
+                    await app.shutdown()
 
         asyncio.run(_run())
 
@@ -368,43 +376,47 @@ class TestS15Phase2Tools(unittest.TestCase):
                 _write_sample_pdf(ws / "invoice.pdf", "Invoice Total 1280 USD")
 
                 app = V5AppServer(data_dir=tmp_p / "data", auto_scan_on_boot=False)
-                grp = app.db.create_group({"name": "文档解析组", "goal": "离线解析", "folder_path": str(ws)})
-                gid = grp["id"]
-                sync_workspace_toolkit(str(ws))
+                try:
+                    grp = app.db.create_group({"name": "文档解析组", "goal": "离线解析", "folder_path": str(ws)})
+                    gid = grp["id"]
+                    sync_workspace_toolkit(str(ws))
 
-                st1, r1 = await app.route_api("POST", f"/api/groups/{gid}/tools/extract-doc", {}, {"rel_path": "review.docx"})
-                self.assertEqual(st1, 200)
-                self.assertIn("季度项目复盘摘要", r1["text"])
-                self.assertIn("前端卡片", r1["text"])
+                    st1, r1 = await app.route_api("POST", f"/api/groups/{gid}/tools/extract-doc", {}, {"rel_path": "review.docx"})
+                    self.assertEqual(st1, 200)
+                    self.assertIn("季度项目复盘摘要", r1["text"])
+                    self.assertIn("前端卡片", r1["text"])
 
-                st2, r2 = await app.route_api("POST", f"/api/groups/{gid}/tools/extract-doc", {}, {"rel_path": "budget.xlsx", "sheet": "预算明细"})
-                self.assertEqual(st2, 200)
-                self.assertEqual(r2["sheets"], ["预算明细", "备注说明"])
-                self.assertIn("服务器", r2["text"])
-                self.assertIn("1200", r2["text"])
+                    st2, r2 = await app.route_api("POST", f"/api/groups/{gid}/tools/extract-doc", {}, {"rel_path": "budget.xlsx", "sheet": "预算明细"})
+                    self.assertEqual(st2, 200)
+                    self.assertEqual(r2["sheets"], ["预算明细", "备注说明"])
+                    self.assertIn("服务器", r2["text"])
+                    self.assertIn("1200", r2["text"])
 
-                st3, r3 = await app.route_api("POST", f"/api/groups/{gid}/tools/extract-doc", {}, {"rel_path": "metrics.csv"})
-                self.assertEqual(st3, 200)
-                self.assertIn("Alpha", r3["text"])
+                    st3, r3 = await app.route_api("POST", f"/api/groups/{gid}/tools/extract-doc", {}, {"rel_path": "metrics.csv"})
+                    self.assertEqual(st3, 200)
+                    self.assertIn("Alpha", r3["text"])
 
-                st4, r4 = await app.route_api("POST", f"/api/groups/{gid}/tools/extract-doc", {}, {"rel_path": "invoice.pdf"})
-                self.assertEqual(st4, 200)
-                self.assertIn("Invoice Total 1280 USD", r4["text"])
+                    st4, r4 = await app.route_api("POST", f"/api/groups/{gid}/tools/extract-doc", {}, {"rel_path": "invoice.pdf"})
+                    self.assertEqual(st4, 200)
+                    self.assertIn("Invoice Total 1280 USD", r4["text"])
 
-                # Outside workspace blocked
-                st_out, r_out = await app.route_api("POST", f"/api/groups/{gid}/tools/extract-doc", {}, {"rel_path": "../outside_secret.txt"})
-                self.assertEqual(st_out, 400)
-                self.assertFalse(r_out["ok"])
+                    # Outside workspace blocked
+                    st_out, r_out = await app.route_api("POST", f"/api/groups/{gid}/tools/extract-doc", {}, {"rel_path": "../outside_secret.txt"})
+                    self.assertEqual(st_out, 400)
+                    self.assertFalse(r_out["ok"])
 
-                # CLI allowlist & invocation
-                self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool extract-doc review.docx", ws))
-                cli_out = subprocess.run(
-                    [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "extract-doc", "review.docx"],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                ).stdout
-                self.assertIn("季度项目复盘摘要", cli_out)
+                    # CLI allowlist & invocation
+                    self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool extract-doc review.docx", ws))
+                    cli_out = subprocess.run(
+                        [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "extract-doc", "review.docx"],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        check=True,
+                    ).stdout
+                    self.assertIn("季度项目复盘摘要", cli_out)
+                finally:
+                    await app.shutdown()
 
         asyncio.run(_run())
 
@@ -419,50 +431,54 @@ class TestS15Phase2Tools(unittest.TestCase):
                 _write_sample_xlsx(ws / "budget.xlsx")
 
                 app = V5AppServer(data_dir=tmp_p / "data", auto_scan_on_boot=False)
-                grp = app.db.create_group({"name": "计算组", "goal": "精准核算", "folder_path": str(ws)})
-                gid = grp["id"]
-                sync_workspace_toolkit(str(ws))
+                try:
+                    grp = app.db.create_group({"name": "计算组", "goal": "精准核算", "folder_path": str(ws)})
+                    gid = grp["id"]
+                    sync_workspace_toolkit(str(ws))
 
-                st1, r1 = await app.route_api("POST", f"/api/groups/{gid}/tools/calc", {}, {"expr": "pct_change(120, 150)"})
-                self.assertEqual(st1, 200)
-                self.assertEqual(r1["formatted"], "25")
+                    st1, r1 = await app.route_api("POST", f"/api/groups/{gid}/tools/calc", {}, {"expr": "pct_change(120, 150)"})
+                    self.assertEqual(st1, 200)
+                    self.assertEqual(r1["formatted"], "25")
 
-                st2, r2 = await app.route_api("POST", f"/api/groups/{gid}/tools/calc", {}, {"expr": "median([10, 40, 20]) + days_between('2026-01-01', '2026-01-31')"})
-                self.assertEqual(st2, 200)
-                self.assertEqual(r2["formatted"], "50")
+                    st2, r2 = await app.route_api("POST", f"/api/groups/{gid}/tools/calc", {}, {"expr": "median([10, 40, 20]) + days_between('2026-01-01', '2026-01-31')"})
+                    self.assertEqual(st2, 200)
+                    self.assertEqual(r2["formatted"], "50")
 
-                # CSV & XLSX column summary
-                st3, r3 = await app.route_api("POST", f"/api/groups/{gid}/tools/calc", {}, {"rel_path": "clean_sales.csv", "column": "revenue"})
-                self.assertEqual(st3, 200)
-                self.assertEqual(r3["sum"], 5400)
-                self.assertEqual(r3["avg"], 1800)
+                    # CSV & XLSX column summary
+                    st3, r3 = await app.route_api("POST", f"/api/groups/{gid}/tools/calc", {}, {"rel_path": "clean_sales.csv", "column": "revenue"})
+                    self.assertEqual(st3, 200)
+                    self.assertEqual(r3["sum"], 5400)
+                    self.assertEqual(r3["avg"], 1800)
 
-                st4, r4 = await app.route_api("POST", f"/api/groups/{gid}/tools/calc", {}, {"rel_path": "budget.xlsx", "column": "金额", "sheet": "预算明细"})
-                self.assertEqual(st4, 200)
-                self.assertEqual(r4["sum"], 1500)
+                    st4, r4 = await app.route_api("POST", f"/api/groups/{gid}/tools/calc", {}, {"rel_path": "budget.xlsx", "column": "金额", "sheet": "预算明细"})
+                    self.assertEqual(st4, 200)
+                    self.assertEqual(r4["sum"], 1500)
 
-                # Injection & DoS attempts MUST be blocked
-                for bad_expr in (
-                    "__import__('os').system('echo pwned')",
-                    "open('/etc/passwd').read()",
-                    "10 ** 10000",
-                    "().__class__.__bases__",
-                    "[x for x in range(10)]",
-                ):
-                    st_b, r_b = await app.route_api("POST", f"/api/groups/{gid}/tools/calc", {}, {"expr": bad_expr})
-                    self.assertEqual(st_b, 400, f"Expected 400 for unsafe expr: {bad_expr}")
-                    self.assertFalse(r_b["ok"])
+                    # Injection & DoS attempts MUST be blocked
+                    for bad_expr in (
+                        "__import__('os').system('echo pwned')",
+                        "open('/etc/passwd').read()",
+                        "10 ** 10000",
+                        "().__class__.__bases__",
+                        "[x for x in range(10)]",
+                    ):
+                        st_b, r_b = await app.route_api("POST", f"/api/groups/{gid}/tools/calc", {}, {"expr": bad_expr})
+                        self.assertEqual(st_b, 400, f"Expected 400 for unsafe expr: {bad_expr}")
+                        self.assertFalse(r_b["ok"])
 
-                # CLI allowlist & invocation
-                self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool calc 'pct(30, 120)'", ws))
-                self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool calc-col clean_sales.csv revenue", ws))
-                cli_calc = subprocess.run(
-                    [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "calc", "pct(30, 120)"],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                ).stdout
-                self.assertIn("= 25", cli_calc)
+                    # CLI allowlist & invocation
+                    self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool calc 'pct(30, 120)'", ws))
+                    self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool calc-col clean_sales.csv revenue", ws))
+                    cli_calc = subprocess.run(
+                        [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "calc", "pct(30, 120)"],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        check=True,
+                    ).stdout
+                    self.assertIn("= 25", cli_calc)
+                finally:
+                    await app.shutdown()
 
         asyncio.run(_run())
 
@@ -475,57 +491,61 @@ class TestS15Phase2Tools(unittest.TestCase):
                 (ws / ".unitable" / "wiki" / "decisions.md").write_text("# 项目决策\n采用本地 SQLite 存储历史记录。\n", encoding="utf-8")
 
                 app = V5AppServer(data_dir=tmp_p / "data", auto_scan_on_boot=False)
-                app.db.save_new_preference_version(
-                    version_label="vTest",
-                    fixed_rules=["所有对外报价必须先经人工核对 SQLite 导出表。"],
-                    summary_text="偏好简洁直接的表格输出。",
-                    topics=[{"title": "写作风格", "content": "少用修饰词，直接给数字。"}],
-                )
-                grp = app.db.create_group({"name": "记忆桥接组", "goal": "跨层检索", "folder_path": str(ws)})
-                gid = grp["id"]
-                app.db.update_group(gid, {"consensus": ["数据库统一选用 SQLite 方案。"]})
-                owner = app.db.add_member({"group_id": gid, "name": "群主", "role_kind": "owner", "role_title": "协调人", "is_owner": True, "sw_id": "claude", "model": "sonnet"})
-                sync_workspace_toolkit(str(ws), prefs=app.db.get_current_preferences())
+                try:
+                    app.db.save_new_preference_version(
+                        version_label="vTest",
+                        fixed_rules=["所有对外报价必须先经人工核对 SQLite 导出表。"],
+                        summary_text="偏好简洁直接的表格输出。",
+                        topics=[{"title": "写作风格", "content": "少用修饰词，直接给数字。"}],
+                    )
+                    grp = app.db.create_group({"name": "记忆桥接组", "goal": "跨层检索", "folder_path": str(ws)})
+                    gid = grp["id"]
+                    app.db.update_group(gid, {"consensus": ["数据库统一选用 SQLite 方案。"]})
+                    owner = app.db.add_member({"group_id": gid, "name": "群主", "role_kind": "owner", "role_title": "协调人", "is_owner": True, "sw_id": "claude", "model": "sonnet"})
+                    sync_workspace_toolkit(str(ws), prefs=app.db.get_current_preferences())
 
-                # Search across all 3 layers via REST API
-                st_s, res_s = await app.route_api("GET", f"/api/groups/{gid}/tools/search-memory", {"q": "SQLite", "scope": "all"}, {})
-                self.assertEqual(st_s, 200)
-                layers = {h["layer"] for h in res_s["hits"]}
-                self.assertIn("global_rule", layers)
-                self.assertIn("project_wiki", layers)
-                self.assertIn("group_consensus", layers)
+                    # Search across all 3 layers via REST API
+                    st_s, res_s = await app.route_api("GET", f"/api/groups/{gid}/tools/search-memory", {"q": "SQLite", "scope": "all"}, {})
+                    self.assertEqual(st_s, 200)
+                    layers = {h["layer"] for h in res_s["hits"]}
+                    self.assertIn("global_rule", layers)
+                    self.assertIn("project_wiki", layers)
+                    self.assertIn("group_consensus", layers)
 
-                # CLI search-memory allowlist & run
-                self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool search-memory SQLite", ws))
-                cli_mem = subprocess.run(
-                    [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "search-memory", "SQLite"],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                ).stdout
-                self.assertIn("decisions.md", cli_mem)
+                    # CLI search-memory allowlist & run
+                    self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool search-memory SQLite", ws))
+                    cli_mem = subprocess.run(
+                        [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "search-memory", "SQLite"],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        check=True,
+                    ).stdout
+                    self.assertIn("decisions.md", cli_mem)
 
-                # Record memory via orchestrator action: global -> pending_notes (does NOT overwrite fixed_rules), project -> jsonl
-                rules_before = list(app.db.get_current_preferences()["fixed_rules"])
-                seed_msg = app.db.add_message({"group_id": gid, "sender_id": owner["id"], "sender_name": owner["name"], "kind": "text", "text": "记录两条经验"})
-                await app.orch._handle_owner_actions(
-                    gid,
-                    owner,
-                    seed_msg,
-                    [
-                        {"type": "record_memory", "scope": "global", "category": "style", "text": "周报结论放在第一段"},
-                        {"type": "record_memory", "scope": "project", "category": "decision", "text": "导出 CSV 统一加 UTF-8 BOM"},
-                    ],
-                    direct_from_user=True,
-                )
-                prefs_after = app.db.get_current_preferences()
-                self.assertEqual(prefs_after["fixed_rules"], rules_before)
-                self.assertTrue(any("周报结论放在第一段" in str(n.get("text", "")) for n in prefs_after["pending_notes"]))
+                    # Record memory via orchestrator action: global -> pending_notes (does NOT overwrite fixed_rules), project -> jsonl
+                    rules_before = list(app.db.get_current_preferences()["fixed_rules"])
+                    seed_msg = app.db.add_message({"group_id": gid, "sender_id": owner["id"], "sender_name": owner["name"], "kind": "text", "text": "记录两条经验"})
+                    await app.orch._handle_owner_actions(
+                        gid,
+                        owner,
+                        seed_msg,
+                        [
+                            {"type": "record_memory", "scope": "global", "category": "style", "text": "周报结论放在第一段"},
+                            {"type": "record_memory", "scope": "project", "category": "decision", "text": "导出 CSV 统一加 UTF-8 BOM"},
+                        ],
+                        direct_from_user=True,
+                    )
+                    prefs_after = app.db.get_current_preferences()
+                    self.assertEqual(prefs_after["fixed_rules"], rules_before)
+                    self.assertTrue(any("周报结论放在第一段" in str(n.get("text", "")) for n in prefs_after["pending_notes"]))
 
-                inbox_file = ws / ".unitable" / "wiki" / "inbox" / "project_notes.jsonl"
-                self.assertTrue(inbox_file.exists())
-                lines = [json.loads(ln) for ln in inbox_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
-                self.assertTrue(any("UTF-8 BOM" in ln["text"] for ln in lines))
+                    inbox_file = ws / ".unitable" / "wiki" / "inbox" / "project_notes.jsonl"
+                    self.assertTrue(inbox_file.exists())
+                    lines = [json.loads(ln) for ln in inbox_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                    self.assertTrue(any("UTF-8 BOM" in ln["text"] for ln in lines))
+                finally:
+                    await app.shutdown()
 
         asyncio.run(_run())
 
