@@ -15,21 +15,21 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer
-from siliu.harness import (
+from unitable.harness import (
     build_butler_prompt,
     build_delivery_package,
     build_owner_opening_prompt,
 )
-from siliu.memory_engine import (
+from unitable.memory_engine import (
     DeterministicWikiLinter,
     ProjectWikiStore,
 )
-from siliu.platform_tools_p2 import record_memory_note, search_layered_memory
+from unitable.platform_tools_p2 import record_memory_note, search_layered_memory
 
 
 class TestS14MemoryWikiAndDream(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="siliu_s14_test_")
+        self._tmp = tempfile.TemporaryDirectory(prefix="unitable_s14_test_")
         self.base = pathlib.Path(self._tmp.name)
         self.app = V5AppServer(data_dir=self.base / "data", auto_scan_on_boot=False)
         self.db = self.app.db
@@ -106,7 +106,7 @@ class TestS14MemoryWikiAndDream(unittest.TestCase):
         code_arch, _ = self._req("PATCH", f"/api/groups/{gid_a}", {"archived": True})
         self.assertEqual(code_arch, 200)
         self.assertTrue((proj_dir / ".gitignore").exists())
-        self.assertIn(".siliu/", (proj_dir / ".gitignore").read_text(encoding="utf-8"))
+        self.assertIn(".unitable/", (proj_dir / ".gitignore").read_text(encoding="utf-8"))
 
         code_w, wiki_ov = self._req("GET", f"/api/groups/{gid_a}/wiki")
         self.assertEqual(code_w, 200)
@@ -133,7 +133,7 @@ class TestS14MemoryWikiAndDream(unittest.TestCase):
             direct_user_texts=["开始评估"],
             pref_summary="Plain Chinese",
         )
-        self.assertIn("### Project Wiki & Finding Aid (`.siliu/wiki/INDEX.md`)", pkg_1["full_prompt"])
+        self.assertIn("### Project Wiki & Finding Aid (`.unitable/wiki/INDEX.md`)", pkg_1["full_prompt"])
         self.assertIn("src/auth.py", pkg_1["full_prompt"])
 
         mem_b_turn2 = dict(mem_b)
@@ -222,7 +222,7 @@ class TestS14MemoryWikiAndDream(unittest.TestCase):
     def test_03_deterministic_linter_snapshots_conflicts_and_zero_cost_idle_dream(self) -> None:
         proj = self.base / "engine_repo"
         proj.mkdir(parents=True)
-        old_file = proj / "siliu" / "legacy_mod.py"
+        old_file = proj / "unitable" / "legacy_mod.py"
         old_file.parent.mkdir(parents=True)
         old_file.write_text("x = 1\n", encoding="utf-8")
 
@@ -232,7 +232,7 @@ class TestS14MemoryWikiAndDream(unittest.TestCase):
         # Record two conflicting project notes + one valid file reference
         record_memory_note(db=self.db, workspace_root=proj, group_id=gid, scope="project", category="decision", text="默认端口：8765", msg_no=3)
         record_memory_note(db=self.db, workspace_root=proj, group_id=gid, scope="project", category="decision", text="默认端口：9090", msg_no=5)
-        record_memory_note(db=self.db, workspace_root=proj, group_id=gid, scope="project", category="fact", text="旧逻辑位于 `siliu/legacy_mod.py`（昨天核对）", msg_no=6)
+        record_memory_note(db=self.db, workspace_root=proj, group_id=gid, scope="project", category="fact", text="旧逻辑位于 `unitable/legacy_mod.py`（昨天核对）", msg_no=6)
 
         # Manual consolidate #1
         code_c1, res_c1 = self._req("POST", f"/api/groups/{gid}/wiki/consolidate", {"mode": "fast", "force": False})
@@ -243,10 +243,10 @@ class TestS14MemoryWikiAndDream(unittest.TestCase):
         self.assertNotIn("昨天", ov1["index_markdown"])
         self.assertLessEqual(ov1["lint"]["index_lines"], 150)
 
-        # Delete `siliu/legacy_mod.py` -> DeterministicWikiLinter detects missing path with 0 Tokens!
+        # Delete `unitable/legacy_mod.py` -> DeterministicWikiLinter detects missing path with 0 Tokens!
         old_file.unlink()
         lint_check = DeterministicWikiLinter.inspect(proj)
-        self.assertTrue(any(m["path"] == "siliu/legacy_mod.py" for m in lint_check["missing_paths"]))
+        self.assertTrue(any(m["path"] == "unitable/legacy_mod.py" for m in lint_check["missing_paths"]))
 
         # Resolve conflict via API -> creates snapshot of previous state & updates INDEX.md
         conf_id = ov1["conflicts"][0]["id"]
@@ -267,7 +267,7 @@ class TestS14MemoryWikiAndDream(unittest.TestCase):
         self.assertEqual(code_rb, 200)
         self.assertEqual(len(res_rb["overview"]["conflicts"]), 1)
 
-        # Path traversal write outside `.siliu/wiki/` is hard-blocked
+        # Path traversal write outside `.unitable/wiki/` is hard-blocked
         store = ProjectWikiStore(proj)
         with self.assertRaises(PermissionError):
             store.write_page("../../hacked.md", "# bad")
@@ -364,7 +364,7 @@ class TestS14MemoryWikiAndDream(unittest.TestCase):
         code_dr, res_dr = self._req("POST", "/api/memory/dream-run", {"manual_force": True})
         self.assertEqual(code_dr, 200)
         self.assertGreaterEqual(res_dr["consolidated_count"], 1)
-        self.assertTrue((ws_auto / ".siliu" / "wiki" / "INDEX.md").exists())
+        self.assertTrue((ws_auto / ".unitable" / "wiki" / "INDEX.md").exists())
 
         # 2. All-role 5-block profile baseline: Butler & Group Owner opening turn see redlines/dislikes/background
         self._req(

@@ -29,7 +29,7 @@
   let importPreviewCache = null;
 
   function host() {
-    return window.SiLiuHost || null;
+    return window.UniTableHost || null;
   }
 
   function classifySwKindClient(sw) {
@@ -1365,7 +1365,7 @@
     const { STATE, $, $$, esc, api, toast, currentGroup } = h;
     const panel = $("#tpl-panel-checklists");
     if (!panel) return;
-    const isEn = Boolean(window.SiLiuI18n && window.SiLiuI18n.getLang() === "en");
+    const isEn = Boolean(window.UniTableI18n && window.UniTableI18n.getLang() === "en");
     const allList = (STATE.assets && (STATE.assets.skills || STATE.assets.checklists)) || [];
 
     const sourceTabs = [
@@ -1776,7 +1776,7 @@
         </div>
         <div class="mcard-meta" style="margin-top:4px">
           当前外部会话编号：<code>${esc(member.ext_session_id || "尚未开启（首次发言时自动创建）")}</code>
-          · 历任老会话记录：<strong>${pastSessions.length}</strong> 段（完整对话自动归档在项目目录 <code>.siliu/sessions/</code> 下）
+          · 历任老会话记录：<strong>${pastSessions.length}</strong> 段（完整对话自动归档在项目目录 <code>.unitable/sessions/</code> 下）
         </div>
         ${
           (member.last_handoff && member.last_handoff.handoff_rel_path) || member.last_handoff_rel_path
@@ -1987,7 +1987,7 @@
     const h = host();
     if (!h) return;
     const { STATE, $, $$, esc, api, toast } = h;
-    const isEn = Boolean(window.SiLiuI18n && window.SiLiuI18n.getLang() === "en");
+    const isEn = Boolean(window.UniTableI18n && window.UniTableI18n.getLang() === "en");
     if (!STATE.toolsCatalog && !toolsCatalogFetching) {
       toolsCatalogFetching = true;
       api("/api/tools/catalog")
@@ -2114,7 +2114,7 @@
       `;
       pPlat.querySelectorAll(".js-jump-user-comm").forEach((btn) => {
         btn.addEventListener("click", () => {
-          window.SiLiuHost?.openSettingsCenter?.("notifications");
+          window.UniTableHost?.openSettingsCenter?.("notifications");
         });
       });
     }
@@ -2145,8 +2145,8 @@
         if (!wechatQrActiveState) return "";
         const qst = wechatQrActiveState.status || "wait";
         const svg =
-          wechatQrActiveState.qr_content && window.SiLiuQrLocal
-            ? window.SiLiuQrLocal.renderQrSvg(wechatQrActiveState.qr_content, 196)
+          wechatQrActiveState.qr_content && window.UniTableQrLocal
+            ? window.UniTableQrLocal.renderQrSvg(wechatQrActiveState.qr_content, 196)
             : "";
         const stText =
           qst === "scaned"
@@ -2429,7 +2429,7 @@
       });
 
       $(".js-wx-jump-uc", pExt)?.addEventListener("click", () => {
-        window.SiLiuHost?.openSettingsCenter?.("notifications");
+        window.UniTableHost?.openSettingsCenter?.("notifications");
       });
 
       $(".btn-wx-save-cfg", pExt)?.addEventListener("click", async (e) => {
@@ -2637,7 +2637,7 @@
             if (r.message && !STATE.butlerMessages.some((m) => m.id === r.message.id)) {
               STATE.butlerMessages.push(r.message);
             }
-            window.SiLiuHost?.openButlerFromWorkflow?.();
+            window.UniTableHost?.openButlerFromWorkflow?.();
             toast("已在全局管家开启流程引导");
           } catch (err) {
             toast(err.message || "启动流程失败");
@@ -2767,7 +2767,7 @@
     const h = host();
     if (!h || !containerEl) return;
     const { esc } = h;
-    const isEn = Boolean(window.SiLiuI18n && window.SiLiuI18n.getLang() === "en");
+    const isEn = Boolean(window.UniTableI18n && window.UniTableI18n.getLang() === "en");
     const prof = findModelProfileClient(modelId);
     if (!prof) {
       containerEl.innerHTML = "";
@@ -2804,7 +2804,7 @@
     const { STATE, $, $$, esc, api, toast } = h;
     const root = $("#models-subpanel-profiles");
     if (!root) return;
-    const isEn = Boolean(window.SiLiuI18n && window.SiLiuI18n.getLang() === "en");
+    const isEn = Boolean(window.UniTableI18n && window.UniTableI18n.getLang() === "en");
     const isDebug = Boolean(STATE.debugMode);
 
     if (forceFetch || !Array.isArray(STATE.modelProfiles) || STATE.modelProfiles.length === 0) {
@@ -3712,7 +3712,7 @@
     });
   }
 
-  window.SiLiuV4Workbench = {
+  window.UniTableWorkbench = {
     bindStaticEvents,
     classifyPendingCard,
     getActiveDockedChoiceUid,

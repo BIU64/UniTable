@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .db import SiLiuV5DB, now_iso
+from .db import UniTableDB, now_iso
 
 WORKFLOW_STATE_SETTING_KEY = "workflow_skills_state"
 
@@ -112,7 +112,7 @@ BUILTIN_WORKFLOW_SKILLS: list[dict[str, Any]] = [
             "- **Goal**: Let the user bind, rebind, disconnect, or test WeChat (OpenClaw official channel) right inside Global Butler chat.\n"
             "- **Rules**:\n"
             "  1. **Never tell the user you cannot help rebind WeChat.** Immediately emit `butler_wechat_card` using the exact fenced JSON block below so the user can inspect status, generate/refresh a local QR code, disconnect old credentials, or send a test notice right inside chat:\n"
-            "```siliu-action\n"
+            "```unitable-action\n"
             '{"type":"butler_wechat_card","title":"微信（OpenClaw 官方通道）绑定与换绑","subtitle":"可直接点「重新扫码换绑」或先「断开并清除凭证」再绑定新微信号。","showNotificationsJump":true}\n'
             "```\n"
             "  2. Remind the user clearly: after binding a new WeChat account, send any one message from mobile WeChat to the bot so the outbound reply token is activated.\n"
@@ -164,11 +164,11 @@ BUILTIN_WORKFLOW_SKILLS: list[dict[str, Any]] = [
             "- **Rules**:\n"
             "  1. Never ask the user to paste an API key or secret token in chat text.\n"
             "  2. If checking local tools or fixing a disconnect, emit `butler_scan_card`:\n"
-            "```siliu-action\n"
+            "```unitable-action\n"
             '{"type":"butler_scan_card","title":"本机 AI 软件扫描与连接状态","showApiShortcut":true}\n'
             "```\n"
             "  3. If the user wants to add DeepSeek, Anthropic Claude, Volcengine, Hunyuan, xAI, OpenRouter, Ollama, LM Studio, or any custom API endpoint, emit `butler_api_key_card` (with optional `preset`):\n"
-            "```siliu-action\n"
+            "```unitable-action\n"
             '{"type":"butler_api_key_card","title":"安全接入兼容 API 接口","preset":"deepseek_api"}\n'
             "```\n"
             "  4. If they need fine-grained model selection or usage stats, emit `butler_settings_jump_card` targeting `models`.\n"
@@ -264,13 +264,13 @@ def get_workflow_skill_definition(wf_id: str) -> dict[str, Any] | None:
     return _builtin_map().get(str(wf_id or "").strip())
 
 
-def get_workflow_skills_state_map(db: SiLiuV5DB) -> dict[str, dict[str, Any]]:
+def get_workflow_skills_state_map(db: UniTableDB) -> dict[str, dict[str, Any]]:
     raw = (db.get_settings() or {}).get(WORKFLOW_STATE_SETTING_KEY, {})
     return dict(raw) if isinstance(raw, dict) else {}
 
 
 def set_workflow_skill_state(
-    db: SiLiuV5DB,
+    db: UniTableDB,
     wf_id: str,
     *,
     enabled: bool | None = None,
@@ -309,7 +309,7 @@ def set_workflow_skill_state(
 
 
 def list_workflow_skills(
-    db: SiLiuV5DB,
+    db: UniTableDB,
     *,
     softwares: list[dict[str, Any]] | None = None,
     wechat_status: dict[str, Any] | None = None,
@@ -400,7 +400,7 @@ def match_workflow_skill_for_text(user_text: str, enabled_ids: set[str]) -> dict
 
 
 def get_matched_enabled_workflow(
-    db: SiLiuV5DB,
+    db: UniTableDB,
     user_text: str,
     *,
     softwares: list[dict[str, Any]] | None = None,
@@ -413,7 +413,7 @@ def get_matched_enabled_workflow(
 
 
 def build_butler_workflow_skills_prompt_block(
-    db: SiLiuV5DB,
+    db: UniTableDB,
     *,
     user_text: str = "",
     softwares: list[dict[str, Any]] | None = None,

@@ -304,8 +304,8 @@ def build_followup_wakeup_prompt(
         f"1. Still running normally with no error and attempts remain (`{att} < {max_a}`): write 1–2 concise lines in plain Chinese (do not spam logs) and emit `action: \"defer\"`.\n"
         "2. Target completed as expected: confirm concisely in plain Chinese and emit `action: \"complete\"`.\n"
         f"3. Error detected, service down, or this is the final attempt (`{att} >= {max_a}`) without completion: do not choose `defer` (deferring on the final attempt wrongly closes the task); explain the concrete root cause in plain Chinese and emit `action: \"alert_user\"`.\n\n"
-        "Append one valid `siliu-action` block at the end (`summary` in plain daily Chinese):\n"
-        "```siliu-action\n"
+        "Append one valid `unitable-action` block at the end (`summary` in plain daily Chinese):\n"
+        "```unitable-action\n"
         f'{{"type":"resolve_followup","followupId":"{fid}","action":"complete","summary":"一句话写明核查结论或需用户处理的具体报错根因"}}\n'
         "```"
     )

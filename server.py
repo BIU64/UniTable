@@ -19,27 +19,27 @@ import urllib.parse
 import webbrowser
 from typing import Any
 
-from siliu.asset_registry import (
+from unitable.asset_registry import (
     BUILTIN_CHECKLISTS,
     BUILTIN_MEMBER_TEMPLATES,
     build_model_intelligence_report,
     clean_and_scan_external_asset,
 )
-from siliu.data_lock import DataDirLock, DataDirLockError
-from siliu.workflow_skills import list_workflow_skills, set_workflow_skill_state
-from siliu.integrations import (
+from unitable.data_lock import DataDirLock, DataDirLockError
+from unitable.workflow_skills import list_workflow_skills, set_workflow_skill_state
+from unitable.integrations import (
     BUILTIN_SOFTWARE_LABELS,
     COMPATIBLE_API_PRESETS,
     WEB_TOOL_PRESETS,
     SoftwareRegistry,
     probe_openai_compatible_models,
 )
-from siliu.db import DEFAULT_BUTLER_WELCOME_TEXT, DEFAULT_BUTLER_WELCOME_TEXT_EN, SiLiuV5DB, now_hm, now_iso
-from siliu.external_tools import ExternalToolsManager
-from siliu.followup_engine import validate_followup_spec
-from siliu.harness import CARDS_INDEX_DOC, MEMBER_GROUP_RULES_TEXT, build_delivery_package
-from siliu.model_catalog import enrich_software_with_model_specs, resolve_member_model_and_effort
-from siliu.model_profiles import (
+from unitable.db import DEFAULT_BUTLER_WELCOME_TEXT, DEFAULT_BUTLER_WELCOME_TEXT_EN, UniTableDB, now_hm, now_iso
+from unitable.external_tools import ExternalToolsManager
+from unitable.followup_engine import validate_followup_spec
+from unitable.harness import CARDS_INDEX_DOC, MEMBER_GROUP_RULES_TEXT, build_delivery_package
+from unitable.model_catalog import enrich_software_with_model_specs, resolve_member_model_and_effort
+from unitable.model_profiles import (
     EVAL_DIMENSIONS,
     MODEL_TASK_CATEGORIES,
     canonicalize_model_id,
@@ -49,14 +49,14 @@ from siliu.model_profiles import (
     render_model_adaptation_layer,
     resolve_model_profile,
 )
-from siliu.orchestrator import V5Orchestrator
-from siliu.memory_engine import (
+from unitable.orchestrator import V5Orchestrator
+from unitable.memory_engine import (
     ProjectWikiStore,
     export_agents_md_content,
     scan_local_external_rule_files,
     should_enable_project_wiki,
 )
-from siliu.platform_tools_p2 import (
+from unitable.platform_tools_p2 import (
     create_workspace_checkpoint,
     extract_workspace_document,
     list_workspace_checkpoints,
@@ -66,14 +66,14 @@ from siliu.platform_tools_p2 import (
     search_layered_memory,
     summarize_table_column,
 )
-from siliu.policy import redact_software_for_client, validate_checklist_compatibility
-from siliu.skills_engine import discover_all_skills, to_dsh_kebab_name, write_custom_skill_bundle
-from siliu.butler_hub import ButlerHub
-from siliu.tool_gateway import PlatformToolGateway, build_active_groups_index_for_butler
-from siliu.toolkit import build_tools_catalog_payload
-from siliu.user_comm import UserCommManager
-from siliu.workspace import WorkspaceManager
-from siliu.ws_protocol import compute_accept_key, encode_ws_frame, read_ws_frame
+from unitable.policy import redact_software_for_client, validate_checklist_compatibility
+from unitable.skills_engine import discover_all_skills, to_dsh_kebab_name, write_custom_skill_bundle
+from unitable.butler_hub import ButlerHub
+from unitable.tool_gateway import PlatformToolGateway, build_active_groups_index_for_butler
+from unitable.toolkit import build_tools_catalog_payload
+from unitable.user_comm import UserCommManager
+from unitable.workspace import WorkspaceManager
+from unitable.ws_protocol import compute_accept_key, encode_ws_frame, read_ws_frame
 
 ROOT_DIR = pathlib.Path(__file__).resolve().parent
 WEB_DIR = ROOT_DIR / "web"
@@ -159,7 +159,7 @@ class V5AppServer:
         debug_mode: bool = False,
         listen_host: str = "127.0.0.1",
     ):
-        self.db = SiLiuV5DB(data_dir)
+        self.db = UniTableDB(data_dir)
         self.workspace = WorkspaceManager(self.db)
         self.registry = SoftwareRegistry(self.db)
         self.orch = V5Orchestrator(self.db, self.registry, self.workspace)
@@ -372,11 +372,10 @@ class V5AppServer:
             if not is_public_static:
                 bearer_val = headers.get("authorization", "")
                 bearer_tok = bearer_val[7:].strip() if bearer_val.lower().startswith("bearer ") else ""
-                scope_tok = headers.get("x-siliu-scope-token") or headers.get("x-unitable-scope-token") or bearer_tok
+                scope_tok = headers.get("x-unitable-scope-token") or bearer_tok
                 is_valid_scope_rpc = path.startswith("/api/platform-tools/") and bool(self.tool_gateway.verify_token(scope_tok))
                 supplied = (
                     headers.get("x-unitable-token")
-                    or headers.get("x-siliu-token")
                     or bearer_tok
                     or query.get("token", "")
                 ).strip()
@@ -735,7 +734,7 @@ class V5AppServer:
         # Unified Scoped Local Platform Tool Gateway & MCP JSON-RPC (`S18-v0.1`)
         if method == "POST" and path == "/api/platform-tools/rpc":
             req_hdrs = {k.lower(): v for k, v in (headers or {}).items()}
-            scope_tok = req_hdrs.get("x-siliu-scope-token") or req_hdrs.get("authorization", "").removeprefix("Bearer ").strip()
+            scope_tok = req_hdrs.get("x-unitable-scope-token") or req_hdrs.get("authorization", "").removeprefix("Bearer ").strip()
             scope = self.tool_gateway.verify_token(scope_tok)
             if not scope:
                 return 403, {"ok": False, "error": "缺少或无效的平台视野令牌，已拒绝访问本地平台工具网关。"}
@@ -751,13 +750,13 @@ class V5AppServer:
 
         if method == "POST" and path == "/api/platform-tools/mcp":
             req_hdrs = {k.lower(): v for k, v in (headers or {}).items()}
-            scope_tok = req_hdrs.get("x-siliu-scope-token") or req_hdrs.get("authorization", "").removeprefix("Bearer ").strip()
+            scope_tok = req_hdrs.get("x-unitable-scope-token") or req_hdrs.get("authorization", "").removeprefix("Bearer ").strip()
             scope = self.tool_gateway.verify_token(scope_tok)
             if not scope:
                 return 403, {
                     "jsonrpc": "2.0",
                     "id": body.get("id"),
-                    "error": {"code": -32001, "message": "Invalid or missing SiLiu platform scope token."},
+                    "error": {"code": -32001, "message": "Invalid or missing UniTable platform scope token."},
                 }
             return 200, self.tool_gateway.handle_mcp_rpc(scope, body)
 
@@ -2536,7 +2535,6 @@ class V5AppServer:
             self.db.data_dir.expanduser().resolve(),
             self.db.workspaces_dir.expanduser().resolve(),
             (pathlib.Path.home() / "Documents" / "UniTable-Workspaces").resolve(),
-            (pathlib.Path.home() / "Documents" / "SiLiu-Workspaces").resolve(),
         ]
         try:
             sys_tmp = pathlib.Path(tempfile.gettempdir()).resolve()
@@ -2960,7 +2958,7 @@ async def run_server(
     open_browser: bool = False,
 ) -> None:
     if host not in LOOPBACK_HOSTS and not (auth_token or "").strip():
-        raise ValueError("安全限制：监听非本机回环地址时必须通过 --auth-token 或环境变量 UNITABLE_AUTH_TOKEN / SILIU_AUTH_TOKEN 设置访问令牌。")
+        raise ValueError("安全限制：监听非本机回环地址时必须通过 --auth-token 或环境变量 UNITABLE_AUTH_TOKEN 设置访问令牌。")
     dir_lock = DataDirLock(data_dir, host=host, port=port)
     dir_lock.acquire()
     app: V5AppServer | None = None
@@ -3004,11 +3002,11 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8768)
     parser.add_argument(
         "--data-dir",
-        default=os.environ.get("UNITABLE_DATA_DIR", str(ROOT_DIR / ".siliu_data")),
+        default=os.environ.get("UNITABLE_DATA_DIR", str(ROOT_DIR / ".unitable_data")),
     )
     parser.add_argument(
         "--auth-token",
-        default=os.environ.get("UNITABLE_AUTH_TOKEN", os.environ.get("SILIU_AUTH_TOKEN", "")),
+        default=os.environ.get("UNITABLE_AUTH_TOKEN", ""),
     )
     parser.add_argument("--skip-boot-scan", action="store_true")
     parser.add_argument(
@@ -3020,7 +3018,7 @@ def main() -> None:
     parser.add_argument(
         "--debug",
         action="store_true",
-        default=_env_truthy(os.environ.get("UNITABLE_DEBUG", os.environ.get("SILIU_DEBUG", ""))),
+        default=_env_truthy(os.environ.get("UNITABLE_DEBUG", "")),
         help="开启调试模式（在设置中心展示特殊场景演示与核对工具）",
     )
     args = parser.parse_args()

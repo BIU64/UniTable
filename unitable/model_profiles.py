@@ -5,7 +5,7 @@ Provides:
 - Built-in authoritative multi-dimensional capability baselines (6 capability dims + 3 engineering dims);
 - Dedicated per-model / per-family Markdown prompt files with no artificial token ceiling,
   supporting export/download, external import (with optional 4-step safety cleaning),
-  and workspace projection (`.siliu/model_profiles/<slug>.md`) for native CLI software loading;
+  and workspace projection (`.unitable/model_profiles/<slug>.md`) for native CLI software loading;
 - Dual delivery rendering: `file_reference` (downstream native software reads the projected `.md` file)
   vs `inline` (concise prompt or `api_only` pure-inference endpoints);
 - Per-task subtle user preference aggregation across 6 everyday collaboration task categories.
@@ -539,7 +539,7 @@ BUILTIN_MODEL_FAMILIES: dict[str, dict[str, Any]] = {
         "strengths_zh": [
             "复杂逻辑推演、方案对比挑错与严谨中文论述能力突出",
             "性价比高，非常适合担任多方独立对比与换人只读核对成员",
-            "DeepSeek Harness 配合思流只读锁与动态代批，权限边界清晰",
+            "DeepSeek Harness 配合UniTable只读锁与动态代批，权限边界清晰",
         ],
         "strengths_en": [
             "Strong deep logical reasoning, design trade-off auditing, and crisp Chinese prose",
@@ -1185,7 +1185,7 @@ def build_default_markdown_from_sections(
     user_extra_note: str = "",
 ) -> str:
     """Render a clean, human-readable standalone Markdown model prompt file (no token ceiling)."""
-    src_line = ", ".join(sources) if sources else f"SiLiu Family Baseline ({family_id})"
+    src_line = ", ".join(sources) if sources else f"UniTable Family Baseline ({family_id})"
     lines = [
         "---",
         f"profile_key: {profile_key}",
@@ -1541,15 +1541,15 @@ def resolve_model_profile(
 
 
 def project_model_prompt_file(workspace_root: str | Path, resolved_profile: dict[str, Any]) -> str:
-    """Project the active model's dedicated `.md` guidance file into `<workspace>/.siliu/model_profiles/<slug>.md`."""
+    """Project the active model's dedicated `.md` guidance file into `<workspace>/.unitable/model_profiles/<slug>.md`."""
     ws = Path(str(workspace_root or "").strip())
     if not str(workspace_root or "").strip():
         return ""
-    prof_dir = ws / ".siliu" / "model_profiles"
+    prof_dir = ws / ".unitable" / "model_profiles"
     prof_dir.mkdir(parents=True, exist_ok=True)
 
     slug = model_slug(resolved_profile.get("profile_key") or resolved_profile.get("canonical_model_id") or "model")
-    rel_path = f".siliu/model_profiles/{slug}.md"
+    rel_path = f".unitable/model_profiles/{slug}.md"
     target = prof_dir / f"{slug}.md"
     content = str(resolved_profile.get("full_markdown") or "").strip() + "\n"
 
@@ -1557,11 +1557,11 @@ def project_model_prompt_file(workspace_root: str | Path, resolved_profile: dict
     if not target.exists() or _sha12(target.read_text(encoding="utf-8", errors="ignore")) != _sha12(content):
         target.write_text(content, encoding="utf-8")
 
-    # Maintain lightweight INDEX.md inside `.siliu/model_profiles/`
+    # Maintain lightweight INDEX.md inside `.unitable/model_profiles/`
     index_path = prof_dir / "INDEX.md"
     existing_files = sorted(p.name for p in prof_dir.glob("*.md") if p.name != "INDEX.md")
     idx_lines = [
-        "# SiLiu Model Adaptation Prompt Files",
+        "# UniTable Model Adaptation Prompt Files",
         "",
         "Each file below contains dedicated model-specific guidance for a model active in this workspace.",
         "",
@@ -1986,13 +1986,13 @@ def build_butler_model_assessment_prompt(dossier: dict[str, Any]) -> str:
         "Decision rule:\n"
         "1. If there are no meaningful changes, too few samples, or current profiles/preferences are already appropriate, "
         "DO NOT ask the user for confirmation. Output ONLY one noop block:\n"
-        "```siliu-action\n"
+        "```unitable-action\n"
         '{"type":"model_assessment_noop","reason":"一句话平实说明当前无需改动"}\n'
         "```\n"
         "2. ONLY when a clear, durable update is warranted (new unprofiled model needing initial strengths/weaknesses/prompt rules, "
         "or repeated feedback showing a stable task preference or recurring pitfall), write a concise plain-Chinese explanation "
         "and append ONE `pref_confirm_card` block (all user-facing text in plain daily Chinese; write `Token`):\n"
-        "```siliu-action\n"
+        "```unitable-action\n"
         '{"type":"pref_confirm_card","card_scope":"model_preference","title":"模型偏好与优化提示词更新确认","summary_after":"","items":[{"topic":"模型偏好（模型名）","before":"原状态","after":"建议更新的偏好结论或纠偏要点","reason":"具体反馈或新模型依据","model_update":{"profile_key":"canonical-model-id","task_category":"coding","manual_level":"high","append_md":"## [butler-learned] Optional concise rule\\nConcrete guidance..."}}]}\n'
         "```\n"
         "</model_preference_assessment>"

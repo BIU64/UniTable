@@ -26,8 +26,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer  # noqa: E402
-from siliu.harness import build_butler_prompt, build_delivery_package  # noqa: E402
-from siliu.skills_engine import (  # noqa: E402
+from unitable.harness import build_butler_prompt, build_delivery_package  # noqa: E402
+from unitable.skills_engine import (  # noqa: E402
     build_available_skills_catalog_block,
     discover_all_skills,
     filter_skills_for_member,
@@ -37,7 +37,7 @@ from siliu.skills_engine import (  # noqa: E402
     to_dsh_kebab_name,
     write_custom_skill_bundle,
 )
-from siliu.tool_gateway import PlatformScope  # noqa: E402
+from unitable.tool_gateway import PlatformScope  # noqa: E402
 
 
 class TestS19ConsolidationAndDshSkills(unittest.TestCase):
@@ -135,7 +135,7 @@ class TestS19ConsolidationAndDshSkills(unittest.TestCase):
 
             skills = discover_all_skills(
                 workspace_root=str(proj_root),
-                data_dir=tmp_p / "siliu_data",
+                data_dir=tmp_p / "unitable_data",
                 home_dir=fake_home,
                 include_home_roots=True,
                 force_refresh=True,
@@ -152,7 +152,7 @@ class TestS19ConsolidationAndDshSkills(unittest.TestCase):
             ok, rendered_xml, matched = lookup_and_render_skill(
                 "db-migration-guard",
                 workspace_root=str(proj_root),
-                data_dir=tmp_p / "siliu_data",
+                data_dir=tmp_p / "unitable_data",
                 home_dir=fake_home,
                 include_home_roots=True,
             )

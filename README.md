@@ -117,11 +117,11 @@ unitable
 | :--- | :--- | :--- |
 | `--host` | `127.0.0.1` | Bind address (always pair non-loopback hosts with `--auth-token`) |
 | `--port` | `8768` | HTTP & WebSocket listening port |
-| `--data-dir` (`UNITABLE_DATA_DIR`) | `./.siliu_data` (`~/UniTableData` via `start.*`) | Local SQLite database, backups, memory, and secrets directory |
+| `--data-dir` (`UNITABLE_DATA_DIR`) | `./.unitable_data` (`~/UniTableData` via `start.*`) | Local SQLite database, backups, memory, and secrets directory |
 | `--open` | `false` | Automatically open the workbench in your default browser once listening |
-| `--auth-token` (`UNITABLE_AUTH_TOKEN` / `SILIU_AUTH_TOKEN`) | *(empty)* | Enable token login for `/api/*` and `/ws` |
+| `--auth-token` (`UNITABLE_AUTH_TOKEN`) | *(empty)* | Enable token login for `/api/*` and `/ws` |
 | `--skip-boot-scan` | `false` | Skip automatic local AI software discovery on startup |
-| `--debug` (`SILIU_DEBUG=1`) | `false` | Enable debug/demo tools in Settings |
+| `--debug` (`UNITABLE_DEBUG=1`) | `false` | Enable debug/demo tools in Settings |
 
 Example with access token and custom port:
 
@@ -137,7 +137,7 @@ All automated tests run completely offline without calling paid AI accounts:
 
 ```bash
 # Python syntax check
-python3 -m py_compile server.py siliu/*.py siliu/integrations/*.py
+python3 -m py_compile server.py unitable/*.py unitable/integrations/*.py
 
 # Frontend JS syntax check (optional, requires Node.js)
 node --check web/app.js web/i18n.js web/qr_local.js web/v4_workbench.js
@@ -153,7 +153,7 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 ```text
 .
 ├── server.py               # Zero-dependency async HTTP + WebSocket server & CLI entry
-├── siliu/                  # Orchestrator, connectors, permissions, memory, skills, tool gateway
+├── unitable/               # Orchestrator, connectors, permissions, memory, skills, tool gateway
 │   ├── integrations/       # Local CLI/ACP/CDP/Web runners and dual-protocol API engine
 │   └── data/               # Baseline model evaluation metadata
 ├── web/                    # Vanilla Web workbench UI (HTML / CSS / JS / i18n)

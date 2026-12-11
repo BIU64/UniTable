@@ -18,7 +18,7 @@ from .asset_registry import (
 )
 from .connectors import SoftwareRegistry
 from .db import (
-    SiLiuV5DB,
+    UniTableDB,
     clean_short_duty,
     derive_role_nickname,
     now_hm,
@@ -38,8 +38,8 @@ from .harness import (
     build_owner_coordinator_prompt,
     build_owner_draft_member_prompt,
     build_owner_opening_prompt,
-    extract_siliu_actions,
-    extract_siliu_actions_detailed,
+    extract_unitable_actions,
+    extract_unitable_actions_detailed,
     verify_brief_quotes,
 )
 from .model_catalog import enrich_software_with_model_specs, resolve_member_model_and_effort
@@ -109,7 +109,7 @@ from .workspace import WorkspaceManager
 class V5Orchestrator:
     """Coordinates real local AI turns, 4-part context delivery, workspace locks, approvals, and undo rollbacks."""
 
-    def __init__(self, db: SiLiuV5DB, registry: SoftwareRegistry, workspace: WorkspaceManager):
+    def __init__(self, db: UniTableDB, registry: SoftwareRegistry, workspace: WorkspaceManager):
         self.db = db
         self.registry = registry
         self.workspace = workspace
@@ -360,7 +360,7 @@ class V5Orchestrator:
             rid = br.get("id") or ""
             for p_name in br.get("member_names") or []:
                 if p_name and p_name != member.get("name"):
-                    denied.append(str(pathlib.Path(ws_root) / ".siliu" / "blind_drafts" / rid / p_name))
+                    denied.append(str(pathlib.Path(ws_root) / ".unitable" / "blind_drafts" / rid / p_name))
         return denied
 
     def build_model_profiles_catalog(self) -> list[dict[str, Any]]:
@@ -570,7 +570,7 @@ class V5Orchestrator:
             noop_reason = ""
 
             if used_live_butler and raw_reply.strip():
-                clean_reply, acts = extract_siliu_actions(raw_reply)
+                clean_reply, acts = extract_unitable_actions(raw_reply)
                 noop_act = next((a for a in acts if a.get("type") == "model_assessment_noop"), None)
                 pref_act = next((a for a in acts if a.get("type") == "pref_confirm_card"), None)
                 if pref_act and (pref_act.get("items") or []):
@@ -1163,13 +1163,13 @@ class V5Orchestrator:
                             raw_sys.split("[User Message]", 1)[0].strip()
                             + "\n\n[Native Platform Tools Note]\n"
                             + "You are running over a direct inference API without local shell or file access. "
-                            + "Ignore references to reading `.siliu/toolkit/` files or running `python3 .siliu/toolkit/bin/siliu-tool` in a terminal; "
+                            + "Ignore references to reading `.unitable/toolkit/` files or running `python3 .unitable/toolkit/bin/unitable-tool` in a terminal; "
                             + "instead call the attached unified platform tools directly:\n"
                             + "- Live data: `groups_overview`, `group_detail`, `group_messages`, `search_groups`, `group_files`, `read_group_file`, `search_memory`, `ext_inbox`.\n"
                             + "- Unified toolkit: `toolkit_list` (browse enabled frontend UI widgets & platform tools), "
                             + "`toolkit_spec` (read exact camelCase fields for any widget/action such as `choice_card`, `form_card`, `matrix_card`, `butler_group_card`, `butler_dispatch_card`, `contact_user`), "
                             + "`toolkit_assets` / `toolkit_read_asset` (browse/read Skills), and "
-                            + "`toolkit_emit` (validate and submit any UI widget or platform action using the same JSON schema; fixes missing fields in-turn, no need to repeat a fenced `siliu-action` block afterwards)."
+                            + "`toolkit_emit` (validate and submit any UI widget or platform action using the same JSON schema; fixes missing fields in-turn, no need to repeat a fenced `unitable-action` block afterwards)."
                         )
                         hist_pool = list(history)
                         if hist_pool and hist_pool[-1].get("sender") == "user" and str(hist_pool[-1].get("text") or "").strip() == user_text.strip():
@@ -1278,7 +1278,7 @@ class V5Orchestrator:
             was_timed_out = bool(res.get("timed_out"))
 
             clean_text, parsed_actions, action_parse_errors = (
-                extract_siliu_actions_detailed(raw_reply) if raw_reply else ("", [], [])
+                extract_unitable_actions_detailed(raw_reply) if raw_reply else ("", [], [])
             )
             outbox_acts = drain_toolkit_outbox(str(self.db.workspaces_dir / "_butler")) if not was_user_interrupted else []
             api_emitted_acts = list(res.get("emitted_actions") or []) if not was_user_interrupted else []
@@ -2011,7 +2011,7 @@ class V5Orchestrator:
             "card_kind": "action_confirm_card",
             "status": "pending",
             "title": str(act.get("title") or f"确认{op_labels[op]}：{grp['name']}"),
-            "target_app": "思流协作组",
+            "target_app": "UniTable 协作组",
             "recipient": recipient,
             "action_summary": f"动作类型：{op_labels[op]}（确认后会在目标群聊留痕，对方正忙时自动排队，不强行打断）",
             "risk_level": "destructive" if op == "pause_all" else "external_send",
@@ -2223,7 +2223,7 @@ class V5Orchestrator:
             "card_kind": "action_confirm_card",
             "status": "pending",
             "title": title_str,
-            "target_app": "思流权限管控",
+            "target_app": "UniTable 权限管控",
             "recipient": f"{grp['name']} · {target_label}",
             "action_summary": summary_str,
             "risk_level": "destructive",
@@ -2753,7 +2753,7 @@ class V5Orchestrator:
                 opening_thought = str(res.get("thought") or "")
                 done_opening_meta = dict(res.get("exec_meta") or {})
                 done_opening_meta["active"] = False
-                clean_intro, acts = extract_siliu_actions(raw_text)
+                clean_intro, acts = extract_unitable_actions(raw_text)
                 parsed_opening = next((a for a in acts if a.get("type") == "opening_card"), None)
                 fresh_owner = self.db.get_member(owner["id"]) or owner
                 seed_pkg = build_delivery_package(
@@ -4063,7 +4063,7 @@ class V5Orchestrator:
             pass
         # Clear any stale `.read_skills.jsonl` from previous turn before starting
         try:
-            (pathlib.Path(effective_folder_pre) / ".siliu" / "toolkit" / ".read_skills.jsonl").unlink(missing_ok=True)
+            (pathlib.Path(effective_folder_pre) / ".unitable" / "toolkit" / ".read_skills.jsonl").unlink(missing_ok=True)
         except Exception:
             pass
         att_summary_txt, turn_img_payloads = self._prepare_attachments_for_turn(effective_folder_pre, attached_files)
@@ -4248,7 +4248,7 @@ class V5Orchestrator:
             )
 
             raw_out = res.get("text", "")
-            clean_out, parsed_member_acts, action_parse_errors = extract_siliu_actions_detailed(raw_out)
+            clean_out, parsed_member_acts, action_parse_errors = extract_unitable_actions_detailed(raw_out)
             outbox_items = drain_toolkit_outbox(effective_folder, member_id=str(member.get("id") or ""))
             api_emitted_member_acts = list(res.get("emitted_actions") or [])
             actions: list[dict[str, Any]] = []
@@ -4260,11 +4260,11 @@ class V5Orchestrator:
                     actions.append(cand_m)
             was_interrupted = bool(res.get("interrupted")) or (reply_msg["id"] in self._interrupted_msg_ids)
 
-            # 1-shot inline repair if model wrote an explicit `siliu-action / siliu-ui` block with invalid JSON (`R09` Appendix A #6)
+            # 1-shot inline repair if model wrote an explicit `unitable-action / unitable-ui` block with invalid JSON (`R09` Appendix A #6)
             if action_parse_errors and not actions and not was_interrupted and sw["kind"] in NATIVE_RUNNER_KINDS:
                 try:
                     repair_prompt = (
-                        f"The `siliu-action` / `siliu-ui` block at the end of your previous reply failed JSON parsing ({action_parse_errors[0]}). "
+                        f"The `unitable-action` / `unitable-ui` block at the end of your previous reply failed JSON parsing ({action_parse_errors[0]}). "
                         "Output only the corrected valid JSON block with no repeated prose."
                     )
                     rep_res = await self._execute_member_llm_call(
@@ -4278,7 +4278,7 @@ class V5Orchestrator:
                         denied_subpaths=denied_paths,
                         effective_perm_override="read",
                     )
-                    _, rep_acts, _ = extract_siliu_actions_detailed(rep_res.get("text", ""))
+                    _, rep_acts, _ = extract_unitable_actions_detailed(rep_res.get("text", ""))
                     if rep_acts:
                         actions = rep_acts
                         action_parse_errors = []
@@ -4292,9 +4292,9 @@ class V5Orchestrator:
                     try:
                         close_prompt = (
                             f"Your reply for follow-up `{followup_id}` omitted the mandatory `resolve_followup` action. "
-                            'Output only one valid `siliu-action` JSON block (no repeated prose), choosing `"defer"` (running normally with attempts left), '
+                            'Output only one valid `unitable-action` JSON block (no repeated prose), choosing `"defer"` (running normally with attempts left), '
                             '`"complete"` (finished), or `"alert_user"` (error or final attempt reached without completion, stating the concrete cause in `summary`, written in plain daily Chinese):\n'
-                            "```siliu-action\n"
+                            "```unitable-action\n"
                             f'{{"type":"resolve_followup","followupId":"{followup_id}","action":"defer","summary":"简明核查结论或具体报错原因"}}\n'
                             "```"
                         )
@@ -4308,7 +4308,7 @@ class V5Orchestrator:
                             effective_cwd=effective_folder,
                             effective_perm_override="read",
                         )
-                        _, cl_acts, _ = extract_siliu_actions_detailed(cl_res.get("text", ""))
+                        _, cl_acts, _ = extract_unitable_actions_detailed(cl_res.get("text", ""))
                         actions.extend(cl_acts)
                         closing = check_followup_closing_action(actions, followup_id)
                     except Exception:
@@ -4399,7 +4399,7 @@ class V5Orchestrator:
 
             # Collect any Skills read on demand during this turn (`S19-v0.1` Ch 2 — lightweight trace in process fold bar)
             loaded_skill_refs: list[str] = list(res.get("loaded_skills") or [])
-            read_skills_file = pathlib.Path(effective_folder) / ".siliu" / "toolkit" / ".read_skills.jsonl"
+            read_skills_file = pathlib.Path(effective_folder) / ".unitable" / "toolkit" / ".read_skills.jsonl"
             if read_skills_file.exists():
                 try:
                     for rln in read_skills_file.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -4492,7 +4492,7 @@ class V5Orchestrator:
                     final_msg["time_str"],
                     final_msg["text"],
                 )
-                # Archive turn to `.siliu/sessions/<member>-<sid>.md` (`R09-v2.3` Topic A)
+                # Archive turn to `.unitable/sessions/<member>-<sid>.md` (`R09-v2.3` Topic A)
                 try:
                     archive_member_turn_to_workspace(
                         folder_path=grp["folder_path"],
@@ -4919,7 +4919,7 @@ class V5Orchestrator:
                         continue
                     diff_files: list[tuple[str, int, str]] = []
                     for rel_p, (mt, content) in cur_state.items():
-                        if rel_p.startswith(".siliu/"):
+                        if rel_p.startswith(".unitable/"):
                             continue
                         old_item = prev_state.get(rel_p)
                         if old_item is None:
@@ -5253,7 +5253,7 @@ class V5Orchestrator:
                 parts = [p for p in rp_norm.split("/") if p]
                 if len(parts) >= 2:
                     local_skill_reads.append(parts[-2])
-            elif ".siliu/toolkit/checklists/" in rp_norm and rp_norm.endswith(".md") and not rp_norm.endswith("CHECKLISTS_INDEX.md"):
+            elif ".unitable/toolkit/checklists/" in rp_norm and rp_norm.endswith(".md") and not rp_norm.endswith("CHECKLISTS_INDEX.md"):
                 local_skill_reads.append(pathlib.Path(rp_norm).stem)
             self.workspace.mark_member_read_files(member["id"], [rel_path])
 
@@ -5347,7 +5347,7 @@ class V5Orchestrator:
             )
             member_api_system = (
                 "You are running over a direct inference API without local shell or direct file-edit access. "
-                "Ignore references to reading `.siliu/toolkit/` files or running `python3 .siliu/toolkit/bin/siliu-tool` in a terminal; "
+                "Ignore references to reading `.unitable/toolkit/` files or running `python3 .unitable/toolkit/bin/unitable-tool` in a terminal; "
                 "instead call the attached unified platform tools directly (`group_detail`, `group_messages`, `search_memory`, "
                 "`toolkit_list`, `toolkit_spec`, `toolkit_assets`, `toolkit_read_asset`, `toolkit_emit`, and workspace helpers when attached). "
                 "Use `toolkit_emit` to validate and submit any UI widget or platform action in-turn using the exact same JSON schema."
@@ -7002,7 +7002,7 @@ class V5Orchestrator:
                             "1. Verified completed work (with `#msgNo` evidence);\n"
                             "2. Current blockers, unmerged copy conflicts, or unverified risks (write `无明显风险` only when genuinely clear);\n"
                             "3. Items waiting on a user decision (write `当前无需你介入拍板` if none).\n\n"
-                            "Keep your chat note concise and append a `pm_board` `siliu-action` block (`goalProgress`, `stepSummary`, `risks`, `needsUser` in plain daily Chinese)."
+                            "Keep your chat note concise and append a `pm_board` `unitable-action` block (`goalProgress`, `stepSummary`, `risks`, `needsUser` in plain daily Chinese)."
                         ),
                     )
                 )
@@ -7766,7 +7766,7 @@ class V5Orchestrator:
                 )
             self.db.add_member_usage(owner["id"], int(res.get("tokens", 40)), cached_tokens=int(res.get("cached_tokens", 0)))
             self._emit_software_with_members(sw_owner["id"])
-            _, acts = extract_siliu_actions(res.get("text", ""))
+            _, acts = extract_unitable_actions(res.get("text", ""))
             draft = next((a for a in acts if a.get("type") == "propose_add_member"), None)
         except Exception as exc:
             self.db.log_diagnostic("群主代拟新成员失败", str(exc), level="warn", sw_id=sw_owner["id"], group_id=group_id)
@@ -7899,7 +7899,7 @@ class V5Orchestrator:
                 )
             self.db.add_member_usage(drafter["id"], int(res.get("tokens", 40)), cached_tokens=int(res.get("cached_tokens", 0)))
             self._emit_software_with_members(sw_drafter["id"])
-            _, acts = extract_siliu_actions(res.get("text", ""))
+            _, acts = extract_unitable_actions(res.get("text", ""))
             draft = next((a for a in acts if a.get("type") == "propose_plan_step"), None)
         except Exception as exc:
             self.db.log_diagnostic(f"{drafter['name']} 代拟规划步骤失败", str(exc), level="warn", sw_id=sw_drafter["id"], group_id=group_id)
@@ -8372,7 +8372,7 @@ class V5Orchestrator:
                 sys_tmp = pathlib.Path(tempfile.gettempdir()).resolve()
                 managed_roots = [
                     self.db.workspaces_dir.resolve(),
-                    (home / "Documents" / "SiLiu-Workspaces").resolve(),
+                    (home / "Documents" / "UniTable-Workspaces").resolve(),
                     (home / "Documents" / "UniTable-Workspaces").resolve(),
                 ]
                 in_managed_ws = any(
@@ -8513,7 +8513,7 @@ class V5Orchestrator:
         )
         safe_m = re.sub(r'[\\/:*?"<>|\s]+', "-", member["name"]).strip("-")[:48] or "member"
         safe_sid = re.sub(r'[\\/:*?"<>|\s]+', "-", (old_sid or "local")).strip("-")[:28] or "local"
-        arc_rel = f".siliu/sessions/{safe_m}-{safe_sid}.md"
+        arc_rel = f".unitable/sessions/{safe_m}-{safe_sid}.md"
         past.append(
             {
                 "session_id": old_sid or f"local-{seq}",
@@ -8620,7 +8620,7 @@ class V5Orchestrator:
             round_id = f"cmp-{uuid.uuid4().hex[:6]}"
             ws_root = pathlib.Path(grp["folder_path"]).expanduser().resolve()
             for cm in cands:
-                (ws_root / ".siliu" / "blind_drafts" / round_id / cm["name"]).mkdir(parents=True, exist_ok=True)
+                (ws_root / ".unitable" / "blind_drafts" / round_id / cm["name"]).mkdir(parents=True, exist_ok=True)
 
             b_rounds = list(grp.get("blind_rounds") or [])
             round_entry = {
@@ -8808,7 +8808,7 @@ class V5Orchestrator:
                 verdict_tail = (
                     "Reply in plain daily Chinese.\n"
                     "- Clean pass (no `[P0]`/`[P1]` defect): state pass and append:\n"
-                    "```siliu-action\n"
+                    "```unitable-action\n"
                     f"{dlv_json}\n"
                     "```\n"
                     "- Any `[P0]`/`[P1]` defect or unverified critical claim: do not emit `verified`; list proven findings for rework."

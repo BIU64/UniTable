@@ -9,9 +9,9 @@ import unittest
 from unittest import mock
 
 import server
-from siliu.db import SiLiuV5DB
-from siliu.integrations import registry as reg_mod
-from siliu.integrations.registry import SoftwareRegistry
+from unitable.db import UniTableDB
+from unitable.integrations import registry as reg_mod
+from unitable.integrations.registry import SoftwareRegistry
 
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -21,7 +21,7 @@ WEB_DIR = ROOT / "web"
 class TestSoftwareProbeAndDisconnectAlerts(unittest.TestCase):
     def test_01_gemini_cli_without_key_never_spawns_process_in_any_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            db = SiLiuV5DB(pathlib.Path(tmp))
+            db = UniTableDB(pathlib.Path(tmp))
             try:
                 reg = SoftwareRegistry(db)
                 spawned: list[list[str]] = []
@@ -62,7 +62,7 @@ class TestSoftwareProbeAndDisconnectAlerts(unittest.TestCase):
 
     def test_02_periodic_scan_only_probes_connected_and_flags_disconnect_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            db = SiLiuV5DB(pathlib.Path(tmp))
+            db = UniTableDB(pathlib.Path(tmp))
             try:
                 reg = SoftwareRegistry(db)
                 # Seed one connected software (codex) and two unconnected softwares (hermes, gemini-cli)

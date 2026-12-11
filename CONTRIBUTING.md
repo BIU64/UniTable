@@ -5,7 +5,7 @@ Thank you for your interest in contributing to **UniTable**!
 ## Core Principles
 
 1. **Zero External Runtime Dependencies**:
-   - The backend (`server.py` and `siliu/`) uses only the **Python 3.10+ standard library**.
+   - The backend (`server.py` and `unitable/`) uses only the **Python 3.10+ standard library**.
    - The frontend (`web/`) uses vanilla **HTML, CSS, and JavaScript** with no build step or CDN dependency.
    - Please avoid introducing third-party runtime dependencies unless thoroughly discussed in an issue first.
 
@@ -18,7 +18,7 @@ Thank you for your interest in contributing to **UniTable**!
    - Keep English and Chinese UI strings in sync inside `web/i18n.js`.
 
 4. **Privacy Hygiene**:
-   - Never commit personal home paths (such as `/Users/<name>` or `C:\Users\<name>`), real API keys, tokens, databases (`.db`), or `.siliu_data/` / `versions/` contents.
+   - Never commit personal home paths (such as `/Users/<name>` or `C:\Users\<name>`), real API keys, tokens, databases (`.db`), or `.unitable_data/` / `versions/` contents.
 
 ---
 
@@ -43,7 +43,7 @@ Run all offline verification checks locally (these do **not** call paid AI accou
 
 ```bash
 # 1. Python syntax check
-python3 -m py_compile server.py siliu/*.py siliu/integrations/*.py
+python3 -m py_compile server.py unitable/*.py unitable/integrations/*.py
 
 # 2. Frontend JS syntax check (requires Node.js)
 node --check web/app.js web/i18n.js web/qr_local.js web/v4_workbench.js

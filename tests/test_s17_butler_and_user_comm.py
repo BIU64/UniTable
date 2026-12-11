@@ -14,12 +14,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer
-from siliu.butler_hub import register_butler_event_brief
+from unitable.butler_hub import register_butler_event_brief
 
 
 class TestS17ButlerAndUserComm(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="siliu_s17_")
+        self._tmp = tempfile.TemporaryDirectory(prefix="unitable_s17_")
         self.base = pathlib.Path(self._tmp.name)
         self.app = V5AppServer(data_dir=self.base / "data", auto_scan_on_boot=False)
         self.db = self.app.db
@@ -556,7 +556,7 @@ class TestS17ButlerAndUserComm(unittest.TestCase):
                 "deliverables": [{"path": "docs/ia.md", "title": "信息架构稿", "trust": "verified"}],
             },
         )
-        wiki_dir = self.f_alpha / ".siliu" / "wiki"
+        wiki_dir = self.f_alpha / ".unitable" / "wiki"
         wiki_dir.mkdir(parents=True, exist_ok=True)
         (wiki_dir / "index.md").write_text("# 项目百科导读\n- 首页采用淡灰底色与双栏布局。\n", encoding="utf-8")
         self.db.add_message({"group_id": self.grp_a["id"], "sender_id": "user", "sender_name": "我", "text": "先确认首页结构"})

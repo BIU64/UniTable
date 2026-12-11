@@ -53,7 +53,7 @@ When analyzing or reviewing:
 </review_and_fact_discipline>
 
 <tools_and_followups>
-Consult `.siliu/toolkit/INDEX.md` on demand for UI widgets (`choice_card`, `form_card`, `checklist_card`, `matrix_card`, `rating_card`, `sandbox_preview`) and tools (`schedule_followup`, `resolve_followup`, `declare_deliverables`, `siliu-tool read-messages` / `search-history`; `read`-only members may run `""" + _PY_CMD + """ .siliu/toolkit/bin/siliu-tool`). For waiting or periodic checks, call `schedule_followup` and end your turn—never shell-sleep.
+Consult `.unitable/toolkit/INDEX.md` on demand for UI widgets (`choice_card`, `form_card`, `checklist_card`, `matrix_card`, `rating_card`, `sandbox_preview`) and tools (`schedule_followup`, `resolve_followup`, `declare_deliverables`, `unitable-tool read-messages` / `search-history`; `read`-only members may run `""" + _PY_CMD + """ .unitable/toolkit/bin/unitable-tool`). For waiting or periodic checks, call `schedule_followup` and end your turn—never shell-sleep.
 </tools_and_followups>
 
 <language_and_style>
@@ -90,7 +90,7 @@ When the user requests work belonging to a member without `@`-mentioning them: a
 - Routine context length auto-relays; call `handoff_fresh_session` across major phases or heavy trial-and-error noise.
 - Require `schedule_followup` for long-running or periodic checks (never shell-sleep). If an offline member's follow-up falls back to you, inspect the probe result and emit `resolve_followup` promptly.
 - Send user decision cards only for major direction choices, unresolved disagreements, high-risk/out-of-scope actions, or final acceptance (silence is not approval). After verified delivery with at most 1 rework, consider `propose_save_asset` (prefer checklists).
-- Check `.siliu/toolkit/INDEX.md` on demand for exact camelCase schemas (`propose_add_member`, `dispatch_step`, `stop_member`, `update_plan`, `update_member`, `attach_checklists`, `create_temp_member`, `run_isolated_comparison`, `handoff_fresh_session`, `schedule_followup`, `propose_save_asset`, `request_permission_change`).
+- Check `.unitable/toolkit/INDEX.md` on demand for exact camelCase schemas (`propose_add_member`, `dispatch_step`, `stop_member`, `update_plan`, `update_member`, `attach_checklists`, `create_temp_member`, `run_isolated_comparison`, `handoff_fresh_session`, `schedule_followup`, `propose_save_asset`, `request_permission_change`).
 </continuity_and_followups>
 
 <language_and_style>
@@ -106,7 +106,7 @@ Never mark a plan step `done` based solely on a member claiming completion ("don
 </verification_gate>
 
 <reporting_and_tools>
-Check `.siliu/toolkit/INDEX.md` on demand for exact camelCase schemas (`update_plan`, `pm_board`, `dispatch_step`, `propose_plan_step`, `schedule_followup`) and UI widgets. Cite `#msgNo` for verified milestones, flag file conflicts in pending isolated copies, and separate proven progress from items awaiting user decision.
+Check `.unitable/toolkit/INDEX.md` on demand for exact camelCase schemas (`update_plan`, `pm_board`, `dispatch_step`, `propose_plan_step`, `schedule_followup`) and UI widgets. Cite `#msgNo` for verified milestones, flag file conflicts in pending isolated copies, and separate proven progress from items awaiting user decision.
 </reporting_and_tools>
 
 <language_and_style>
@@ -245,7 +245,7 @@ def build_delivery_package(
 ) -> dict[str, Any]:
     """
     Dynamic Module-Level Context Sync Engine (`D-30`, `D-38`, `D-40`):
-    - Layer 1 (`layer_state`): Slim rules + `.siliu/toolkit/INDEX.md` pointer & changed group slots (0 chars if unchanged);
+    - Layer 1 (`layer_state`): Slim rules + `.unitable/toolkit/INDEX.md` pointer & changed group slots (0 chars if unchanged);
     - Layer 2 (`layer_missed`): Unseen group messages with smart 1st-level headline + modified-file fold summaries;
     - Layer 3 (`layer_turn`): Pure user message(s) or 3-level structured task brief.
     """
@@ -253,7 +253,7 @@ def build_delivery_package(
     included_full_nos: set[int] = set()
     role_kind = "owner" if member.get("is_owner") else (member.get("role_kind") or "worker")
     is_coord = role_kind in ("owner", "pm")
-    log_hint = public_log_rel_path or f".siliu/群聊记录-{group.get('name', 'group')}.md"
+    log_hint = public_log_rel_path or f".unitable/群聊记录-{group.get('name', 'group')}.md"
 
     prev_ctx = dict(member.get("synced_context") or {})
     ext_sid = str(member.get("ext_session_id") or "")
@@ -306,7 +306,7 @@ def build_delivery_package(
         manifest.append({"key": key, "label": label, "status": "unchanged", "chars": 0})
         return "unchanged"
 
-    # Slot 1: Slim Role Rules + `.siliu/toolkit/INDEX.md` Progressive Lookup Pointer
+    # Slot 1: Slim Role Rules + `.unitable/toolkit/INDEX.md` Progressive Lookup Pointer
     if role_kind == "owner":
         rules_body = OWNER_ACTION_PROTOCOL_TEXT
     elif role_kind == "pm":
@@ -317,7 +317,7 @@ def build_delivery_package(
         "rules",
         "平台默认协作规则与内置 Tools",
         _sha({"v": RULES_VERSION, "tk": TOOLKIT_VERSION, "rk": role_kind, "log": log_hint}),
-        f"{rules_body}\n- Group chat archive: `{log_hint}` (each entry starts with `## #<msgNo>`; inspect selectively via `{_PY_CMD} .siliu/toolkit/bin/siliu-tool read-messages <start>-<end>`).",
+        f"{rules_body}\n- Group chat archive: `{log_hint}` (each entry starts with `## #<msgNo>`; inspect selectively via `{_PY_CMD} .unitable/toolkit/bin/unitable-tool read-messages <start>-<end>`).",
         f"### Role Rules Switched (Current Role: {role_kind})\n{rules_body}",
     )
 
@@ -405,10 +405,10 @@ def build_delivery_package(
         f"### Your Role or Permissions Updated\n{self_body}",
     )
 
-    # Slot 4: Slim User Personal Preferences Baseline + `.siliu/toolkit/prefs/` Pointer
+    # Slot 4: Slim User Personal Preferences Baseline + `.unitable/toolkit/prefs/` Pointer
     pref_clean = (pref_summary or "").strip()
     if pref_clean or "user_prefs" in prev_slots:
-        pref_ptr = "\n- Topic-specific preferences (code/UI/docs): see `.siliu/toolkit/prefs/PREFS_INDEX.md` on demand."
+        pref_ptr = "\n- Topic-specific preferences (code/UI/docs): see `.unitable/toolkit/prefs/PREFS_INDEX.md` on demand."
         _sync_slot(
             "user_prefs",
             "个人偏好底线摘要",
@@ -417,10 +417,10 @@ def build_delivery_package(
             f"### User Personal Preferences Updated\n{pref_clean}{pref_ptr}",
         )
 
-    # Slot 4.5: Project Wiki Guide Index (`.siliu/wiki/INDEX.md` — hash-cached, enabled for project folders & substantive workspaces)
+    # Slot 4.5: Project Wiki Guide Index (`.unitable/wiki/INDEX.md` — hash-cached, enabled for project folders & substantive workspaces)
     folder_p = str(group.get("folder_path") or "").strip()
     if folder_p and should_enable_project_wiki(group):
-        wiki_idx_fp = pathlib.Path(folder_p).expanduser().resolve() / ".siliu" / "wiki" / "INDEX.md"
+        wiki_idx_fp = pathlib.Path(folder_p).expanduser().resolve() / ".unitable" / "wiki" / "INDEX.md"
         if wiki_idx_fp.exists():
             try:
                 wiki_idx_txt = wiki_idx_fp.read_text(encoding="utf-8", errors="replace").strip()
@@ -428,15 +428,15 @@ def build_delivery_package(
                 wiki_idx_txt = ""
             if wiki_idx_txt:
                 wiki_hint = (
-                    "\n- Drill down into `.siliu/wiki/pages/*.md` or `#msgNo` pointers on demand; "
+                    "\n- Drill down into `.unitable/wiki/pages/*.md` or `#msgNo` pointers on demand; "
                     "for brief user references, check validity tags (`现行有效` vs `已被新决定替代`) and ask to disambiguate if multiple targets match."
                 )
                 _sync_slot(
                     "project_wiki",
                     "项目百科导读总目录",
                     _sha(wiki_idx_txt),
-                    f"### Project Wiki & Finding Aid (`.siliu/wiki/INDEX.md`)\n{wiki_idx_txt}{wiki_hint}",
-                    f"### Project Wiki Updated (`.siliu/wiki/INDEX.md`)\n{wiki_idx_txt}{wiki_hint}",
+                    f"### Project Wiki & Finding Aid (`.unitable/wiki/INDEX.md`)\n{wiki_idx_txt}{wiki_hint}",
+                    f"### Project Wiki Updated (`.unitable/wiki/INDEX.md`)\n{wiki_idx_txt}{wiki_hint}",
                 )
 
     # Slot 5: Group Consensus
@@ -564,7 +564,7 @@ def build_delivery_package(
         cat_txt = "\n".join(
             sw_lines
             + (["Common Member Templates:"] + tpl_lines if tpl_lines else [])
-            + ["Available Checklists (run `siliu-tool assets` for full catalog): " + ", ".join(chk_short)]
+            + ["Available Checklists (run `unitable-tool assets` for full catalog): " + ", ".join(chk_short)]
         )
         _sync_slot(
             "skill_catalog",
@@ -876,8 +876,8 @@ def build_butler_prompt(
             "3. Merge duplicates and skip items already covered in the current 5-block profile below so it stays concise.\n\n"
             f"Current 5-Block Profile Baseline:\n{existing_full}\n\n"
             f"Pending Observations:\n{notes_str}\n\n"
-            "Explain proposed changes concisely in plain daily Chinese, then append one valid `siliu-action` block (all user-facing fields in plain Chinese; write `Token`, never `字元`):\n"
-            "```siliu-action\n"
+            "Explain proposed changes concisely in plain daily Chinese, then append one valid `unitable-action` block (all user-facing fields in plain Chinese; write `Token`, never `字元`):\n"
+            "```unitable-action\n"
             '{"type":"pref_confirm_card","title":"个人画像与偏好更新确认","summary_after":"更新后的简短偏好摘要","items":[{"category":"forbidden|dislike|habit|background|topic","topic":"区块或场景分类","before":"原内容或无","after":"建议写入的具体准则或习惯","reason":"依据说明"}]}\n'
             "```"
         )
@@ -896,7 +896,7 @@ def build_butler_prompt(
             + (f"{mp_brief_clean}\n" if mp_brief_clean else "")
             + (
                 f"{ag_block}"
-                f"(Live read-only drill-down via `{_PY_CMD} .siliu/toolkit/bin/siliu-tool`: `groups-overview`, `group-detail <nameOrId>` [includes member perms & WeChat auth], `group-messages <nameOrId> [rangeOrKw]`, `search-groups <kw>` [incl. archived], `group-files <nameOrId>`, `read-group-file <nameOrId> <relPath> [--start 0] [--limit 120]`; to send a group report file to WeChat when authorized, emit `wechat_send_message` with `sourceGroup` + `filePath` + optional `text`; clear unambiguous single-group relay/inquiry: emit `butler_message_owner`; ambiguous target or pause_all/resume/high-risk action: emit `butler_dispatch_card`; if a target member or group lacks needed file/shell/direct-contact/WeChat permission, emit `request_permission_change` for mandatory user confirmation first; never run shell `ls`/`cat`.)\n\n"
+                f"(Live read-only drill-down via `{_PY_CMD} .unitable/toolkit/bin/unitable-tool`: `groups-overview`, `group-detail <nameOrId>` [includes member perms & WeChat auth], `group-messages <nameOrId> [rangeOrKw]`, `search-groups <kw>` [incl. archived], `group-files <nameOrId>`, `read-group-file <nameOrId> <relPath> [--start 0] [--limit 120]`; to send a group report file to WeChat when authorized, emit `wechat_send_message` with `sourceGroup` + `filePath` + optional `text`; clear unambiguous single-group relay/inquiry: emit `butler_message_owner`; ambiguous target or pause_all/resume/high-risk action: emit `butler_dispatch_card`; if a target member or group lacks needed file/shell/direct-contact/WeChat permission, emit `request_permission_change` for mandatory user confirmation first; never run shell `ls`/`cat`.)\n\n"
                 if ag_block
                 else ""
             )
@@ -911,20 +911,20 @@ def build_butler_prompt(
         "You are the Global Butler in UniTable. You help the user clarify goals, recommend realistic task assignments based on currently connected local AI software, maintain personal preferences, and—on home open, group completion, or due reminders—summarize pending confirmations and flag cross-group edits to the same folder. You never run idle background loops, alter priorities unasked, or share private group content across groups without consent.\n"
         "</role>\n\n"
         "<platform_visibility_and_dispatch>\n"
-        f"You run in an isolated control workspace with no local project files; never run shell commands like `ls` or `cat` to inspect group progress. Read the live Active Collaboration Groups Overview below directly, and drill down on demand via `{_PY_CMD} .siliu/toolkit/bin/siliu-tool` (`groups-overview`, `group-detail <nameOrId>`, `group-messages <nameOrId> [rangeOrKw]`, `search-groups <keyword>` across active and archived groups, `group-files <nameOrId>`, `read-group-file <nameOrId> <relPath> [--start 0] [--limit 120]`, `search-memory <keyword>`, `ext-inbox`). When WeChat is authorized and the user asks to send a group's report/file to WeChat, check exact `relPath` with `group-files` and emit `wechat_send_message` with `sourceGroup` + `filePath` (and optional `text` summary).\n"
+        f"You run in an isolated control workspace with no local project files; never run shell commands like `ls` or `cat` to inspect group progress. Read the live Active Collaboration Groups Overview below directly, and drill down on demand via `{_PY_CMD} .unitable/toolkit/bin/unitable-tool` (`groups-overview`, `group-detail <nameOrId>`, `group-messages <nameOrId> [rangeOrKw]`, `search-groups <keyword>` across active and archived groups, `group-files <nameOrId>`, `read-group-file <nameOrId> <relPath> [--start 0] [--limit 120]`, `search-memory <keyword>`, `ext-inbox`). When WeChat is authorized and the user asks to send a group's report/file to WeChat, check exact `relPath` with `group-files` and emit `wechat_send_message` with `sourceGroup` + `filePath` (and optional `text` summary).\n"
         "Handle user cross-group requests by clarity:\n"
         "1. Pure status/file/blocker query: answer directly from read-only inspection without waking any Group Owner.\n"
         "2. Clear, unambiguous non-destructive instruction or inquiry to a specific group: emit `butler_message_owner` (always leaves a visible record in that group, read-only for Butler, max 2 turns, auto-queues if owner busy):\n"
-        "```siliu-action\n"
+        "```unitable-action\n"
         '{"type":"butler_message_owner","targetGroup":"协作组名称或编号","intent":"relay","text":"具体要转达或询问群主的内容"}\n'
         "```\n"
         "3. Ambiguous target (e.g. multiple matching groups) or high-risk action (delete, overwrite, external send, pause_all/resume): emit a `butler_dispatch_card` block so the user confirms first (`operation`: `\"send_message\"` | `\"pause_all\"` | `\"resume\"`):\n"
-        "```siliu-action\n"
+        "```unitable-action\n"
         '{"type":"butler_dispatch_card","targetGroup":"协作组名称或编号","operation":"send_message","targetMember":"","title":"确认向协作组转达指令","message":"具体要转达的内容"}\n'
         "```\n"
         "4. Setup, onboarding, WeChat binding/rebind, local scan, API key entry, or settings navigation: follow the matching enabled Workflow Skill below and emit inline interactive cards (`butler_scan_card`, `butler_api_key_card`, `butler_wechat_card`, `butler_settings_jump_card`) instead of asking the user to paste API keys into chat.\n"
         "5. Permission gap check before/during dispatch: check member file/command permissions and group WeChat authorization in `group-detail`. If a task needs higher member `perm`, `direct_contact`, or group `external_tool` (WeChat) access, emit `request_permission_change` (mandatory user confirmation card with one-turn temporary vs persistent choice; never alter permissions without user confirmation):\n"
-        "```siliu-action\n"
+        "```unitable-action\n"
         '{"type":"request_permission_change","targetGroup":"协作组名称或编号","targetMember":"群主","permissionType":"member_perm","requestedValue":"exec","durationMode":"once","reason":"简明说明原因","resumeInstruction":"用户确认后自动继续执行的任务说明"}\n'
         "```\n"
         "</platform_visibility_and_dispatch>\n\n"
@@ -943,15 +943,15 @@ def build_butler_prompt(
         "</effort_scaling>\n\n"
         "<clarification_policy>\n"
         "Separate blocking ambiguities from reversible details:\n"
-        "- Blocking ambiguities (scope, target, breaking trade-offs): ask at most 2–3 concrete trade-off questions with brief pros/cons in one turn (or emit `choice_card` per `.siliu/toolkit/INDEX.md`). Never spawn multiple members to question the user at once.\n"
+        "- Blocking ambiguities (scope, target, breaking trade-offs): ask at most 2–3 concrete trade-off questions with brief pros/cons in one turn (or emit `choice_card` per `.unitable/toolkit/INDEX.md`). Never spawn multiple members to question the user at once.\n"
         "- Codebase-dependent questions: do not scan the repo yourself; assign 1 `read`-only member to inspect and clarify one-on-one.\n"
         "- Reversible details: state a sensible default in one line and proceed.\n"
         "- User silence does not imply approval; never invent deadlines, budgets, or acceptance criteria.\n"
         "</clarification_policy>\n\n"
         "<group_creation_and_matching>\n"
         "Follow three-tier matching: existing member + 1–2 checklists > built-in member template > group-scoped temporary member (default `read`).\n"
-        "When a collaboration group is warranted, explain concisely and append one valid `siliu-action` JSON block (always place the Group Owner with `isOwner: true` and `name: \"群主\"` first in `recommendedMembers`, give every non-owner member a concise 2–8 char no-space role nickname in `name` like `UIUX分析`/`产品分析`/`前端开发`/`代码核查`, write a crisp 6–16 char main duty in `roleTitle` without repeating `群主`, and preserve exact camelCase keys):\n"
-        "```siliu-action\n"
+        "When a collaboration group is warranted, explain concisely and append one valid `unitable-action` JSON block (always place the Group Owner with `isOwner: true` and `name: \"群主\"` first in `recommendedMembers`, give every non-owner member a concise 2–8 char no-space role nickname in `name` like `UIUX分析`/`产品分析`/`前端开发`/`代码核查`, write a crisp 6–16 char main duty in `roleTitle` without repeating `群主`, and preserve exact camelCase keys):\n"
+        "```unitable-action\n"
         '{"type":"butler_group_card","groupName":"简短名称","goal":"一句话清晰主目标","recommendedMembers":[{"name":"群主","swId":"antigravity","model":"gemini-2.5-flash","effort":"low","perm":"exec","isOwner":true,"roleKind":"owner","workspaceMode":"shared","roleTitle":"统筹规划、分工与验收把关","rolePrompt":"负责组织分工、风险把控与独立核对"},{"name":"代码实现","swId":"codex","model":"gpt-5.4","effort":"low","perm":"write","isOwner":false,"roleKind":"worker","workspaceMode":"shared","roleTitle":"编写核心代码并完成自测","checklists":["chk-cross-file-refactor"],"rolePrompt":"按要求做最小必要改动并附自测依据"}]}\n'
         "```\n"
         "</group_creation_and_matching>\n\n"
@@ -965,7 +965,7 @@ def build_butler_prompt(
         + f"[Connected Local Software & Models]\n{sw_desc}\n\n"
         + mp_block
         + ag_block
-        + f"[Built-in Checklists Reference]\n{chk_brief} (see `.siliu/toolkit/checklists/CHECKLISTS_INDEX.md` for full catalog)\n\n"
+        + f"[Built-in Checklists Reference]\n{chk_brief} (see `.unitable/toolkit/checklists/CHECKLISTS_INDEX.md` for full catalog)\n\n"
         + wf_block
         + f"[User Personal Preferences Summary]\n{pref_sum}\n\n"
         + f"[User Message]\n{user_text}",
@@ -1029,9 +1029,9 @@ def build_owner_opening_prompt(
         "  - Multi-member, multi-file, or high-risk task: list sequenced steps with clear owners, target file/scope boundaries (preventing adjacent steps from editing the same files), and verifiable acceptance criteria (including pre-edit read-only check or independent verification when warranted).\n"
         "</opening_mode>\n\n"
         "<output_format>\n"
-        "Give a brief structured opening in plain daily Chinese (concrete task titles, no buzzwords or grandiose titles, write `Token`), then append one valid `opening_card` `siliu-action` block.\n"
+        "Give a brief structured opening in plain daily Chinese (concrete task titles, no buzzwords or grandiose titles, write `Token`), then append one valid `opening_card` `unitable-action` block.\n"
         "Naming & Duty Rule (`D-51`): For `memberPrompts`, keep the Group Owner's `newName` as `群主` (unless already customized), and conceive a crisp unique 2–8 char no-space role nickname (`newName`, e.g. `UIUX分析`, `产品分析`, `前端开发`, `后端开发`, `代码核查`, `测试验证`—never `antig-1` or pompous titles) for every other member tailored to this group's goal. For EVERY member (including Group Owner), write a crisp 6–16 char main duty summary in `roleTitle` (never just `群主` or `成员`). Use those same `newName` values in `plan[].ownerName`.\n"
-        "```siliu-action\n"
+        "```unitable-action\n"
         '{"type":"opening_card","plan":[{"title":"第1步具体做什么","ownerName":"成员角色昵称","criteria":"明确涉及文件范围与可核验完成条件"}],"memberPrompts":[{"memberName":"当前成员名","newName":"群内角色昵称(群主保持群主)","roleTitle":"6-16字主要职责简述","rolePrompt":"一句平实清晰的完整职责说明"}]}\n'
         "```\n"
         "</output_format>"
@@ -1107,8 +1107,8 @@ def build_owner_draft_member_prompt(
         "2. Never assign `unrestricted_cli` to a protected `read`-only reviewer/verifier role; if only 1 controlled software is connected, you may open a second independent `read`-only session on it for separate verification or comparison.\n"
         "3. Never assign `write` or `exec` to `api_only` (no local tools); default `perm` to `read` unless edits or commands are genuinely needed.\n"
         '4. Use `workspaceMode: "isolated"` only for concurrent file editing; otherwise `"shared"`.\n\n'
-        "Output only one valid `siliu-action` JSON block (no extra prose; `memberName`, `roleTitle`, `rolePrompt`, `reason` in plain daily Chinese):\n"
-        "```siliu-action\n"
+        "Output only one valid `unitable-action` JSON block (no extra prose; `memberName`, `roleTitle`, `rolePrompt`, `reason` in plain daily Chinese):\n"
+        "```unitable-action\n"
         '{"type":"propose_add_member","memberName":"2-8字角色昵称","swId":"软件ID","model":"具体模型名","effort":"low","perm":"read","roleKind":"worker","workspaceMode":"shared","roleTitle":"6-16字主要职责简述","checklists":["chk-id"],"rolePrompt":"简明清晰的职责说明与核验要求","reason":"一句话说明选型与分权依据"}\n'
         "```"
     )
@@ -1153,15 +1153,15 @@ def build_ai_draft_step_prompt(
         "2. State exact target file paths or module scope inside `criteria` (or `title`), and check adjacent steps so consecutive or parallel steps do not collide on the same files.\n"
         '3. Write item-by-item verifiable `criteria` backed by real diffs, outputs, or test commands—avoid vague phrases like "works properly".\n'
         "4. Set `afterStepIndex` to `-1` (append) or an existing 0-based index (insert after).\n\n"
-        "Output only one valid `siliu-action` JSON block (user-facing fields in plain daily Chinese; write `Token`):\n"
-        "```siliu-action\n"
+        "Output only one valid `unitable-action` JSON block (user-facing fields in plain daily Chinese; write `Token`):\n"
+        "```unitable-action\n"
         '{"type":"propose_plan_step","title":"简短清晰的步骤名称","afterStepIndex":-1,"owner":"负责成员名","recommendedModel":"","criteria":"涉及文件：`path/a.py`；验收：1. 具体完成条件；2. 具体检查或测试结果","reason":"一句话说明步骤定位与防冲突考虑"}\n'
         "```"
     )
 
 
-_ACTION_BLOCK_RE = re.compile(r"```(?:siliu-action|siliu-ui|json)?\s*(\{[\s\S]*?\}|\[[\s\S]*?\])\s*```", re.MULTILINE)
-_EXPLICIT_SILIU_RE = re.compile(r"```(?:siliu-action|siliu-ui)\s*([\s\S]*?)```", re.MULTILINE)
+_ACTION_BLOCK_RE = re.compile(r"```(?:unitable-action|unitable-ui|json)?\s*(\{[\s\S]*?\}|\[[\s\S]*?\])\s*```", re.MULTILINE)
+_EXPLICIT_UNITABLE_RE = re.compile(r"```(?:unitable-action|unitable-ui)\s*([\s\S]*?)```", re.MULTILINE)
 
 
 KNOWN_ACTION_TYPES = {
@@ -1240,9 +1240,9 @@ def _parse_lenient_action_json(snippet: str) -> Any:
             raise first_exc
 
 
-def extract_siliu_actions_detailed(raw_text: str) -> tuple[str, list[dict[str, Any]], list[str]]:
+def extract_unitable_actions_detailed(raw_text: str) -> tuple[str, list[dict[str, Any]], list[str]]:
     """
-    Strip ` ```siliu-action / siliu-ui ... ``` ` blocks from model output and return
+    Strip ` ```unitable-action / unitable-ui ... ``` ` blocks from model output and return
     `(clean_text, parsed_actions, parse_errors)` so malformed explicit action blocks are NEVER silently swallowed!
     """
     if not raw_text:
@@ -1251,7 +1251,7 @@ def extract_siliu_actions_detailed(raw_text: str) -> tuple[str, list[dict[str, A
     errors: list[str] = []
     clean = raw_text
 
-    matches = list(_EXPLICIT_SILIU_RE.finditer(raw_text))
+    matches = list(_EXPLICIT_UNITABLE_RE.finditer(raw_text))
     if matches:
         for m in matches:
             snippet = m.group(1).strip()
@@ -1283,7 +1283,7 @@ def extract_siliu_actions_detailed(raw_text: str) -> tuple[str, list[dict[str, A
     return clean, actions, errors
 
 
-def extract_siliu_actions(raw_text: str) -> tuple[str, list[dict[str, Any]]]:
+def extract_unitable_actions(raw_text: str) -> tuple[str, list[dict[str, Any]]]:
     """Backward-compatible wrapper returning `(clean_text, parsed_actions)`."""
-    clean, actions, _ = extract_siliu_actions_detailed(raw_text)
+    clean, actions, _ = extract_unitable_actions_detailed(raw_text)
     return clean, actions

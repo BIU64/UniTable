@@ -22,8 +22,8 @@ if str(BRANCH_ROOT) not in sys.path:
     sys.path.insert(0, str(BRANCH_ROOT))
 
 from server import V5AppServer
-from siliu.db import clean_short_duty, derive_role_nickname, sanitize_member_nickname
-from siliu.harness import (
+from unitable.db import clean_short_duty, derive_role_nickname, sanitize_member_nickname
+from unitable.harness import (
     build_butler_prompt,
     build_owner_draft_member_prompt,
     build_owner_opening_prompt,
@@ -32,7 +32,7 @@ from siliu.harness import (
 
 class TestD51MemberHeaderAndNaming(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="siliu_d51_")
+        self._tmp = tempfile.TemporaryDirectory(prefix="unitable_d51_")
         self.base = pathlib.Path(self._tmp.name)
         self.app = V5AppServer(data_dir=self.base / "data", auto_scan_on_boot=False)
         self.db = self.app.db
@@ -130,7 +130,7 @@ class TestD51MemberHeaderAndNaming(unittest.TestCase):
             return {
                 "text": (
                     "大家好，我已结合目标梳理好分工与角色名：\n"
-                    "```siliu-action\n"
+                    "```unitable-action\n"
                     '{"type":"opening_card","plan":['
                     '{"title":"分析页面交互体验","ownerName":"UIUX分析","criteria":"输出问题清单与优化方案"},'
                     '{"title":"落地前端样式改造","ownerName":"前端开发","criteria":"node --check 通过"}'
@@ -369,8 +369,8 @@ const sandbox = {
 };
 sandbox.globalThis = sandbox;
 vm.runInNewContext(code, sandbox);
-const H = sandbox.window.SiLiuHost;
-if (!H) throw new Error("SiLiuHost not exported");
+const H = sandbox.window.UniTableHost;
+if (!H) throw new Error("UniTableHost not exported");
 
 const swCodex = {
   id: "codex",

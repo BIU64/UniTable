@@ -22,7 +22,7 @@ or supported by UniTable:
    Pure local implementation of the ISO/IEC 18004 QR Code standard (Byte Mode,
    ECC-M, Versions 1-10) written from scratch without external CDN requests.
 
-2. Optional Model Metadata & Evaluation Sources (`siliu/model_eval_sync.py`):
+2. Optional Model Metadata & Evaluation Sources (`unitable/model_eval_sync.py`):
    When network sync is enabled by the user, UniTable may query public model
    catalogs and evaluation endpoints including:
    - models.dev (https://models.dev/api.json)
@@ -31,11 +31,11 @@ or supported by UniTable:
      (https://github.com/BerriAI/litellm)
    - Artificial Analysis API (https://artificialanalysis.ai, optional user key)
 
-3. Built-in Security Review Checklists (`siliu/asset_registry.py`):
+3. Built-in Security Review Checklists (`unitable/asset_registry.py`):
    Security verification items reference concepts from the OWASP Application
    Security Verification Standard (OWASP ASVS).
 
-4. Open Skills Compatibility (`siliu/skills_engine.py`):
+4. Open Skills Compatibility (`unitable/skills_engine.py`):
    UniTable scans user-authorized local `SKILL.md` directories compatible with
    open local agent skill conventions (e.g. `.dsh/skills`, `.agents/skills`,
    `.claude/skills`).

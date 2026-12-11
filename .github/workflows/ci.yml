@@ -44,7 +44,7 @@ jobs:
           python - <<'PY'
           import pathlib, py_compile
           files = [pathlib.Path("server.py")]
-          files.extend(sorted(pathlib.Path("siliu").rglob("*.py")))
+          files.extend(sorted(pathlib.Path("unitable").rglob("*.py")))
           files.extend(sorted(pathlib.Path("tests").glob("test_*.py")))
           for f in files:
               py_compile.compile(str(f), doraise=True)
@@ -73,6 +73,7 @@ jobs:
               re.I,
           )
           cjk_pat = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
+          legacy_pat = re.compile(r"\x73\x69\x6c\x69\x75|\u601d\u6d41", re.I)
           public_docs = {
               "README.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md",
               "CHANGELOG.md", "NOTICE", "LICENSE", "pyproject.toml", ".gitignore",
@@ -88,6 +89,8 @@ jobs:
                               hits.append(f"[path] {f}:{idx}: {line.strip()[:120]}")
                           if (f in public_docs or f.startswith(("docs/", ".github/"))) and cjk_pat.search(line):
                               hits.append(f"[cjk] {f}:{idx}: {line.strip()[:120]}")
+                          if legacy_pat.search(line):
+                              hits.append(f"[legacy-name] {f}:{idx}: {line.strip()[:120]}")
               except Exception:
                   pass
           if hits:

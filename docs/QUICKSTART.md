@@ -45,7 +45,7 @@ python3 server.py --open
 py -3 server.py --open
 ```
 
-By default, `python3 server.py` listens on **`http://127.0.0.1:8768`** and stores data in `./.siliu_data/` (or `UNITABLE_DATA_DIR` / `--data-dir`). An exclusive `.server.lock` prevents two server processes from racing on the same data directory.
+By default, `python3 server.py` listens on **`http://127.0.0.1:8768`** and stores data in `./.unitable_data/` (or `UNITABLE_DATA_DIR` / `--data-dir`). An exclusive `.server.lock` prevents two server processes from racing on the same data directory.
 
 ### Optional: Install the `unitable` Command
 ```bash
@@ -62,7 +62,7 @@ python3 server.py --auth-token my-strong-token
 
 Open `http://127.0.0.1:8768` in your browser. UniTable will prompt you for the access token (or you can open `http://127.0.0.1:8768/?token=my-strong-token`, which saves the token to `sessionStorage` and clears it from the address bar).
 
-You can also pass the token via environment variable `UNITABLE_AUTH_TOKEN` (or `SILIU_AUTH_TOKEN`).
+You can also pass the token via environment variable `UNITABLE_AUTH_TOKEN`.
 
 ---
 
@@ -79,7 +79,7 @@ You can also pass the token via environment variable `UNITABLE_AUTH_TOKEN` (or `
 ## 4. Create Your First Collaboration Group
 
 1. Click **New Group** in the left sidebar (or ask the **Global Butler** to help draft a team and goal).
-2. Set a clear **Goal**, choose a local **Project Folder** (leave blank to auto-create a folder under `~/Documents/SiLiu-Workspaces/`), and pick the group members:
+2. Set a clear **Goal**, choose a local **Project Folder** (leave blank to auto-create a folder under `~/Documents/UniTable-Workspaces/`), and pick the group members:
    - **Group Owner**: Coordinates the plan, delegates tasks, and summarizes progress.
    - **Specialist Members**: Assign each member a software/model, role preset, and permission tier (`read`, `write`, or `exec`).
    - **Parallel Writers (Optional)**: Enable **Isolated Working Copy** for members editing code simultaneously so their edits do not collide; review diffs and merge in the right-hand panel.
@@ -100,7 +100,7 @@ You can also pass the token via environment variable `UNITABLE_AUTH_TOKEN` (or `
 
 ## 6. Clean Startup for Testing or Demos
 
-To start a temporary isolated instance without touching your main `.siliu_data/` directory or scanning local binaries:
+To start a temporary isolated instance without touching your main `.unitable_data/` directory or scanning local binaries:
 
 ```bash
 python3 server.py --port 8799 --data-dir /tmp/unitable-demo --skip-boot-scan

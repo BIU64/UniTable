@@ -33,7 +33,7 @@ from .policy import is_within_allowed_roots
 
 _CHECKPOINT_SKIP_DIRS = {
     ".git",
-    ".siliu",
+    ".unitable",
     "node_modules",
     "__pycache__",
     ".venv",
@@ -50,7 +50,7 @@ _CHECKPOINT_MAX_TOTAL_BYTES = 20 * 1024 * 1024
 
 
 def _checkpoints_root(workspace_root: str | pathlib.Path) -> pathlib.Path:
-    return pathlib.Path(workspace_root).expanduser().resolve() / ".siliu" / "checkpoints"
+    return pathlib.Path(workspace_root).expanduser().resolve() / ".unitable" / "checkpoints"
 
 
 def create_workspace_checkpoint(
@@ -60,7 +60,7 @@ def create_workspace_checkpoint(
     rel_paths: list[str] | None = None,
     actor: str = "system",
 ) -> dict[str, Any]:
-    """Create a named multi-file safety checkpoint under `.siliu/checkpoints/<id>/` (works without Git)."""
+    """Create a named multi-file safety checkpoint under `.unitable/checkpoints/<id>/` (works without Git)."""
     ws_root = pathlib.Path(workspace_root).expanduser().resolve()
     if not ws_root.exists() or not ws_root.is_dir():
         raise ValueError("当前项目文件夹不存在，无法创建安全快照。")
@@ -897,7 +897,7 @@ def search_layered_memory(
     scope: str = "all",
     limit: int = 15,
 ) -> dict[str, Any]:
-    """Search global 5-section user profile, current project `.siliu/wiki/`, and group consensus/history (`S14-v0.2`).
+    """Search global 5-section user profile, current project `.unitable/wiki/`, and group consensus/history (`S14-v0.2`).
 
     Provides objective validity status, update timestamps, and hit counts without rigid weighted scoring formulas.
     """
@@ -979,7 +979,7 @@ def search_layered_memory(
 
     if sc in ("all", "project") and workspace_root:
         ws_root = pathlib.Path(workspace_root).expanduser().resolve()
-        wiki_dir = ws_root / ".siliu" / "wiki"
+        wiki_dir = ws_root / ".unitable" / "wiki"
         if wiki_dir.exists():
             store = ProjectWikiStore(ws_root)
             cstate = store.load_cursor_state()
@@ -1068,7 +1068,7 @@ def record_memory_note(
     actor: str = "",
 ) -> dict[str, Any]:
     """Append an optional spotlight observation to pending inbox without overwriting locked global rules (`S14-v0.2`)."""
-    from .memory_engine import ensure_siliu_gitignore, is_ephemeral_task_constraint, sanitize_objective_profile_text
+    from .memory_engine import ensure_unitable_gitignore, is_ephemeral_task_constraint, sanitize_objective_profile_text
 
     clean_text = sanitize_objective_profile_text((text or "").strip())
     if not clean_text:
@@ -1106,8 +1106,8 @@ def record_memory_note(
     if not workspace_root:
         raise ValueError("缺少项目目录路径，无法写入项目百科待整理收件箱。")
     ws_root = pathlib.Path(workspace_root).expanduser().resolve()
-    ensure_siliu_gitignore(ws_root)
-    inbox_path = ws_root / ".siliu" / "wiki" / "inbox" / "project_notes.jsonl"
+    ensure_unitable_gitignore(ws_root)
+    inbox_path = ws_root / ".unitable" / "wiki" / "inbox" / "project_notes.jsonl"
     inbox_path.parent.mkdir(parents=True, exist_ok=True)
     entry = {
         "id": nid,
@@ -1121,4 +1121,4 @@ def record_memory_note(
     }
     with inbox_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    return {"ok": True, "scope": "project", "note": entry, "destination": ".siliu/wiki/inbox/project_notes.jsonl"}
+    return {"ok": True, "scope": "project", "note": entry, "destination": ".unitable/wiki/inbox/project_notes.jsonl"}

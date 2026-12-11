@@ -54,8 +54,8 @@ py-modules = ["server"]
 include-package-data = true
 
 [tool.setuptools.packages.find]
-include = ["siliu*", "web*"]
+include = ["unitable*", "web*"]
 
 [tool.setuptools.package-data]
-siliu = ["data/*.json"]
+unitable = ["data/*.json"]
 web = ["*.html", "*.js", "*.css"]

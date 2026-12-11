@@ -7,13 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [1.1.0] - 2026-12-11
 
 ### Added
-- **One-step launch scripts & single-instance data lock**: Added cross-platform `start.command` / `start.sh` / `start.bat`, `--open` browser launch flag, and exclusive `.server.lock` (`siliu/data_lock.py`) to prevent concurrent database writes or duplicate WeChat polling.
+- **One-step launch scripts & single-instance data lock**: Added cross-platform `start.command` / `start.sh` / `start.bat`, `--open` browser launch flag, and exclusive `.server.lock` (`unitable/data_lock.py`) to prevent concurrent database writes or duplicate WeChat polling.
 - **Global Butler read-only cross-group file inspection**: Added `group-files` and `read-group-file` via the scoped local gateway so Global Butler can inspect group deliverables and read long files in paginated chunks without 200-char truncation while keeping single-group members isolated.
 - **WeChat (OpenClaw iLink) file & image attachment sending**: Added pure-Python stdlib AES-128-ECB + PKCS#7 CDN upload and `file_item` / `image_item` sending with workspace path boundaries, CDN host allowlisting, and bilingual attachment details on confirmation cards.
 - **Workflow skills, inline WeChat/setup cards, and 3-step first-launch guidance** in `README.md` and `docs/QUICKSTART.md`.
 
 ### Changed
-- Hardened read-only `siliu-tool` allowlisting (accepting benign `cd <workspace> && ... 2>&1`), bypassed system proxies for local loopback gateway calls, and added automatic stale Butler session recovery when the Butler workspace path changes.
+- Hardened read-only `unitable-tool` allowlisting (accepting benign `cd <workspace> && ... 2>&1`), bypassed system proxies for local loopback gateway calls, and added automatic stale Butler session recovery when the Butler workspace path changes.
 
 ## [1.0.0] - 2026-12-03
 
@@ -30,5 +30,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Unified Agent role presets, open `SKILL.md` directory discovery, three-layer memory (global profile, project wiki, group consensus), global butler cross-group orchestration, and dual-protocol (OpenAI & Anthropic) direct API connectors.
 
 ### Security
-- Hardened `server.py`, `siliu/policy.py`, `siliu/toolkit.py`, `siliu/followup_engine.py`, `siliu/external_tools.py`, `siliu/memory_engine.py`, and `siliu/workspace.py` against CSRF/DNS rebinding, command injection, path traversal, attachment XSS, non-owner remote approval, secret leakage, and accidental workspace deletion.
+- Hardened `server.py`, `unitable/policy.py`, `unitable/toolkit.py`, `unitable/followup_engine.py`, `unitable/external_tools.py`, `unitable/memory_engine.py`, and `unitable/workspace.py` against CSRF/DNS rebinding, command injection, path traversal, attachment XSS, non-owner remote approval, secret leakage, and accidental workspace deletion.
 - Removed personal local filesystem paths from tracked documentation and unit tests.

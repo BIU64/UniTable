@@ -150,7 +150,7 @@ def is_within_allowed_roots(
     """
     Canonical path boundary check (`Path.resolve().is_relative_to`).
     - Prevents sibling-directory prefix bypass (`/work/proj-evil` vs `/work/proj`) and symlink escapes;
-    - Blocks reading other members' unsubmitted `.siliu/blind_drafts/<round_id>/<other_member>/` paths!
+    - Blocks reading other members' unsubmitted `.unitable/blind_drafts/<round_id>/<other_member>/` paths!
     """
     if not workspace_root:
         return False, "未配置有效的工作目录路径。"
@@ -187,7 +187,7 @@ _SHELL_CHAIN_METACHARS_RE = re.compile(r"[;&|`><\n\r]|\$\(")
 
 
 def _strip_benign_cd_and_stderr(raw: str, ws_root: pathlib.Path) -> str | None:
-    """Safely strip an optional leading `cd <ws_root> && ` and/or trailing `2>&1` from a `siliu-tool` call.
+    """Safely strip an optional leading `cd <ws_root> && ` and/or trailing `2>&1` from a `unitable-tool` call.
     Returns the inner command string, or None if anything outside that exact safe pattern appears.
     """
     s = (raw or "").strip()
@@ -220,9 +220,9 @@ def _strip_benign_cd_and_stderr(raw: str, ws_root: pathlib.Path) -> str | None:
     return s
 
 
-def is_safe_siliu_tool_invocation(cmd_text: str, workspace_root: str | pathlib.Path) -> bool:
+def is_safe_unitable_tool_invocation(cmd_text: str, workspace_root: str | pathlib.Path) -> bool:
     """
-    Return True ONLY if `cmd_text` is a clean, unchained invocation of `.siliu/toolkit/bin/siliu-tool`
+    Return True ONLY if `cmd_text` is a clean, unchained invocation of `.unitable/toolkit/bin/unitable-tool`
     inside `workspace_root`, allowing `read`-only members to invoke platform tools safely.
     """
     ws_root = pathlib.Path(workspace_root).expanduser().resolve()
@@ -248,14 +248,14 @@ def is_safe_siliu_tool_invocation(cmd_text: str, workspace_root: str | pathlib.P
         return False
 
     script_tok = tokens[idx]
-    bin_dir = (ws_root / ".siliu" / "toolkit" / "bin").resolve()
-    expected_tool = (bin_dir / "siliu-tool").resolve()
+    bin_dir = (ws_root / ".unitable" / "toolkit" / "bin").resolve()
+    expected_tool = (bin_dir / "unitable-tool").resolve()
     resolved_script = _resolve_target(script_tok, ws_root)
     is_valid_bin = resolved_script == expected_tool or (
         resolved_script is not None
         and resolved_script.parent == bin_dir
-        and resolved_script.name.startswith("siliu-tool-")
-        and re.match(r"^siliu-tool-[a-zA-Z0-9_-]{1,48}$", resolved_script.name) is not None
+        and resolved_script.name.startswith("unitable-tool-")
+        and re.match(r"^unitable-tool-[a-zA-Z0-9_-]{1,48}$", resolved_script.name) is not None
     )
     if not is_valid_bin:
         return False
@@ -314,7 +314,7 @@ def is_safe_siliu_tool_invocation(cmd_text: str, workspace_root: str | pathlib.P
             return False
     if sub_cmd in ("group-files", "read-group-file") and len(sub_args) >= 2:
         rel_arg = sub_args[1].strip().replace("\\", "/")
-        if ".." in rel_arg.split("/") or rel_arg.startswith("/") or rel_arg.startswith("~") or ".siliu" in rel_arg.lower():
+        if ".." in rel_arg.split("/") or rel_arg.startswith("/") or rel_arg.startswith("~") or ".unitable" in rel_arg.lower():
             return False
     return True
 
@@ -331,7 +331,7 @@ def classify_acp_permission_request(
     """
     Deterministic, fail-closed classifier for ACP `session/request_permission`.
     Returns `{category, cmd_detail, target_path, path_ok, path_reason}` where `category` is one of:
-    - `siliu_tool_safe`: safe `.siliu/toolkit/bin/siliu-tool` call (allowed even in `read` mode!)
+    - `unitable_tool_safe`: safe `.unitable/toolkit/bin/unitable-tool` call (allowed even in `read` mode!)
     - `read_only`: local read/search/list inside allowed roots
     - `file_edit`: file write/edit/create/delete/move
     - `exec_cmd`: shell/command execution
@@ -378,17 +378,17 @@ def classify_acp_permission_request(
 
     cmd_detail = cmd_val or target_path or title_str
 
-    if cmd_val and is_safe_siliu_tool_invocation(cmd_val, workspace_root):
+    if cmd_val and is_safe_unitable_tool_invocation(cmd_val, workspace_root):
         return {
-            "category": "siliu_tool_safe",
+            "category": "unitable_tool_safe",
             "cmd_detail": cmd_detail,
             "target_path": target_path,
             "path_ok": True,
             "path_reason": "",
         }
-    if not cmd_val and title_str and is_safe_siliu_tool_invocation(title_str, workspace_root):
+    if not cmd_val and title_str and is_safe_unitable_tool_invocation(title_str, workspace_root):
         return {
-            "category": "siliu_tool_safe",
+            "category": "unitable_tool_safe",
             "cmd_detail": title_str,
             "target_path": target_path,
             "path_ok": True,

@@ -23,8 +23,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer
-from siliu.policy import is_safe_siliu_tool_invocation
-from siliu.toolkit import build_tools_catalog_payload, sync_workspace_toolkit
+from unitable.policy import is_safe_unitable_tool_invocation
+from unitable.toolkit import build_tools_catalog_payload, sync_workspace_toolkit
 
 WEB_DIR = ROOT / "web"
 
@@ -34,7 +34,7 @@ class _MockWeChatILinkState:
         self.qr_polls = 0
         self.qr_token = "qr-openclaw-test-001"
         self.bot_token = "ilink_secret_token_987654321"
-        self.bot_id = "bot_siliu_test@im.bot"
+        self.bot_id = "bot_unitable_test@im.bot"
         self.owner_uid = "owner_wx_001@im.wechat"
         self.inbound_queue: list[dict[str, Any]] = []
         self.sent_messages: list[dict[str, Any]] = []
@@ -183,11 +183,11 @@ class TestS15ToolsAndWeChatOpenClaw(unittest.TestCase):
             ws = pathlib.Path(tmp) / "ws"
             # Unauthorized scope: no external WeChat spec or inbox snapshot
             sync_workspace_toolkit(str(ws), disabled_ui_tools=["rating_card"], authorized_external_tools=[])
-            idx_unauth = (ws / ".siliu" / "toolkit" / "INDEX.md").read_text(encoding="utf-8")
+            idx_unauth = (ws / ".unitable" / "toolkit" / "INDEX.md").read_text(encoding="utf-8")
             self.assertIn("advisory suggestions, not mandatory scenario restrictions", idx_unauth)
             self.assertNotIn("`rating_card`", idx_unauth)
             self.assertNotIn("`wechat_openclaw`", idx_unauth)
-            self.assertFalse((ws / ".siliu" / "toolkit" / "tools" / "external-wechat.md").exists())
+            self.assertFalse((ws / ".unitable" / "toolkit" / "tools" / "external-wechat.md").exists())
 
             # Authorized scope: WeChat doc & sanitized inbox snapshot synced + read-only CLI allowlisted
             sync_workspace_toolkit(
@@ -198,14 +198,14 @@ class TestS15ToolsAndWeChatOpenClaw(unittest.TestCase):
                     {"created_at": "2026-11-24 18:30:00", "connector_id": "wechat_openclaw", "sender_id": "owner", "sender_label": "我（已绑定本人）", "status": "received", "text": "明天帮我整理周报"}
                 ],
             )
-            idx_auth = (ws / ".siliu" / "toolkit" / "INDEX.md").read_text(encoding="utf-8")
+            idx_auth = (ws / ".unitable" / "toolkit" / "INDEX.md").read_text(encoding="utf-8")
             self.assertIn("`wechat_openclaw`", idx_auth)
-            self.assertTrue((ws / ".siliu" / "toolkit" / "tools" / "external-wechat.md").exists())
+            self.assertTrue((ws / ".unitable" / "toolkit" / "tools" / "external-wechat.md").exists())
 
-            cmd = "python3 .siliu/toolkit/bin/siliu-tool ext-inbox 5 周报"
-            self.assertTrue(is_safe_siliu_tool_invocation(cmd, ws))
+            cmd = "python3 .unitable/toolkit/bin/unitable-tool ext-inbox 5 周报"
+            self.assertTrue(is_safe_unitable_tool_invocation(cmd, ws))
             out = subprocess.run(
-                [sys.executable, str(ws / ".siliu" / "toolkit" / "bin" / "siliu-tool"), "ext-inbox", "5", "周报"],
+                [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "ext-inbox", "5", "周报"],
                 capture_output=True,
                 text=True,
                 check=True,

@@ -14,7 +14,7 @@ This guide covers common setup, connectivity, security, and cross-platform issue
 - Or check which local process is holding the port (`lsof -i :8768` on macOS/Linux, `netstat -ano | findstr 8768` on Windows).
 
 ### `401 Authentication required` when opening the page
-- The server was started with `--auth-token` or `UNITABLE_AUTH_TOKEN` / `SILIU_AUTH_TOKEN`.
+- The server was started with `--auth-token` or `UNITABLE_AUTH_TOKEN`.
 - Enter the token in the browser login prompt, or open `http://127.0.0.1:8768/?token=<your-token>` (the UI saves it in `sessionStorage` and removes it from the URL).
 
 ### `403 Forbidden` (Host / Origin rejected)
@@ -64,11 +64,11 @@ This guide covers common setup, connectivity, security, and cross-platform issue
 ## 4. Database, Backups & Reset
 
 ### Backing up or migrating your data
-- Stop the server and copy your `--data-dir` (default `./.siliu_data/`).
+- Stop the server and copy your `--data-dir` (default `./.unitable_data/`).
 - You can also create and restore backups directly inside **Settings -> General & Backup**. Before restoring a backup, UniTable creates a safety copy of the current database and verifies SQLite integrity.
 
 ### Testing with a clean state
-- Launch with a temporary directory instead of deleting `.siliu_data/`:
+- Launch with a temporary directory instead of deleting `.unitable_data/`:
   ```bash
   python3 server.py --port 8799 --data-dir /tmp/unitable-clean --skip-boot-scan
   ```

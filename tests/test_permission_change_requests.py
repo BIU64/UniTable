@@ -15,13 +15,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer
-from siliu.tool_gateway import PlatformScope
-from siliu.toolkit import build_tools_catalog_payload, lookup_toolkit_spec, validate_action_payload
+from unitable.tool_gateway import PlatformScope
+from unitable.toolkit import build_tools_catalog_payload, lookup_toolkit_spec, validate_action_payload
 
 
 class TestUnifiedPermissionChangeRequests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="siliu_perm_req_")
+        self._tmp = tempfile.TemporaryDirectory(prefix="unitable_perm_req_")
         self.base = pathlib.Path(self._tmp.name)
         self.app = V5AppServer(data_dir=self.base / "data", auto_scan_on_boot=False)
         self.db = self.app.db

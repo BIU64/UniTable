@@ -10,7 +10,7 @@ import time
 import uuid
 from typing import Any
 
-from .db import SiLiuV5DB, now_hm, now_iso
+from .db import UniTableDB, now_hm, now_iso
 
 MAX_CROSS_GROUP_TURNS = 2
 
@@ -130,7 +130,7 @@ def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
 class ButlerHub:
     """Cross-group read-only inspector, transparent group-owner messenger & Scheme C background event engine."""
 
-    def __init__(self, db: SiLiuV5DB, orch: Any = None, user_comm: Any = None):
+    def __init__(self, db: UniTableDB, orch: Any = None, user_comm: Any = None):
         self.db = db
         self._orch = orch
         self._user_comm = user_comm
@@ -326,7 +326,7 @@ class ButlerHub:
         wiki_index_excerpt = ""
         folder = str(grp.get("folder_path") or "").strip()
         if folder:
-            wiki_base = pathlib.Path(folder).expanduser() / ".siliu" / "wiki"
+            wiki_base = pathlib.Path(folder).expanduser() / ".unitable" / "wiki"
             for idx_name in ("INDEX.md", "index.md"):
                 wiki_idx = wiki_base / idx_name
                 if wiki_idx.exists() and wiki_idx.is_file():
@@ -422,7 +422,7 @@ class ButlerHub:
         }
 
     def build_butler_readonly_snapshot(self) -> dict[str, Any]:
-        """Build offline read-only snapshot written into `_butler/.siliu/toolkit/butler_snapshot.json` for `siliu-tool`."""
+        """Build offline read-only snapshot written into `_butler/.unitable/toolkit/butler_snapshot.json` for `unitable-tool`."""
         overview = self.get_groups_overview(include_archived=False)
         details: dict[str, Any] = {}
         messages_by_gid: dict[str, list[dict[str, Any]]] = {}

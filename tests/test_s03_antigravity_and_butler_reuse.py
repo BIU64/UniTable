@@ -14,11 +14,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from siliu.db import SiLiuV5DB
-from siliu.integrations.core_runners import AcpSessionRunner, _probe_runner_liveness
-from siliu.integrations.registry import SoftwareRegistry
-from siliu.orchestrator import V5Orchestrator
-from siliu.workspace import WorkspaceManager
+from unitable.db import UniTableDB
+from unitable.integrations.core_runners import AcpSessionRunner, _probe_runner_liveness
+from unitable.integrations.registry import SoftwareRegistry
+from unitable.orchestrator import V5Orchestrator
+from unitable.workspace import WorkspaceManager
 
 
 class _DummyProc:
@@ -34,7 +34,7 @@ class TestS03AntigravityAndButlerReuse(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp_dir = pathlib.Path(self._tmp.name)
-        self.db = SiLiuV5DB(self.tmp_dir / "data")
+        self.db = UniTableDB(self.tmp_dir / "data")
         self.ws = WorkspaceManager(self.db)
         self.reg = SoftwareRegistry(self.db)
         self.orch = V5Orchestrator(self.db, self.reg, self.ws)
@@ -130,8 +130,8 @@ class TestS03AntigravityAndButlerReuse(unittest.TestCase):
             return fake_lsof
 
         with mock.patch.dict(os.environ, {"HOME": str(fake_home)}), \
-             mock.patch("siliu.integrations.core_runners.subprocess.run", side_effect=_fake_run), \
-             mock.patch("siliu.integrations.core_runners.os.path.exists", return_value=True):
+             mock.patch("unitable.integrations.core_runners.subprocess.run", side_effect=_fake_run), \
+             mock.patch("unitable.integrations.core_runners.os.path.exists", return_value=True):
             res = _probe_runner_liveness(_DummyProc(424242), "antigravity", sid, [])
         self.assertFalse(res["healthy"])
         self.assertTrue(res["recoverable"])
@@ -149,8 +149,8 @@ class TestS03AntigravityAndButlerReuse(unittest.TestCase):
         os.utime(acp_log, (old_log_ts, old_log_ts))
 
         with mock.patch.dict(os.environ, {"HOME": str(fake_home)}), \
-             mock.patch("siliu.integrations.core_runners.subprocess.run", side_effect=_fake_run), \
-             mock.patch("siliu.integrations.core_runners.os.path.exists", return_value=True):
+             mock.patch("unitable.integrations.core_runners.subprocess.run", side_effect=_fake_run), \
+             mock.patch("unitable.integrations.core_runners.os.path.exists", return_value=True):
             res2 = _probe_runner_liveness(_DummyProc(424242), "antigravity", sid, [])
         self.assertFalse(res2["healthy"])
         self.assertTrue(res2["recoverable"])

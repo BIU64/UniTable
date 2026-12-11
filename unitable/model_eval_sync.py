@@ -5,7 +5,7 @@ Fetches objective specs and benchmark snapshots strictly from open structured fe
 - `OpenRouter` (`https://openrouter.ai/api/v1/models`) — live model catalog, context length, pricing, modalities;
 - `LiteLLM` (`model_prices_and_context_window.json`) — open-source MIT backup spec catalog;
 - `Artificial Analysis` (`/api/v2/data/llms/models`) — optional, invoked only if user saved a personal API key;
-- Local bundled baseline (`siliu/data/model_eval_baseline.json`) — offline fallback ensuring zero crashes.
+- Local bundled baseline (`unitable/data/model_eval_baseline.json`) — offline fallback ensuring zero crashes.
 
 Never touches user prompt files, custom overrides, or per-task user preferences.
 """
@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable
 
-from .db import SiLiuV5DB, now_iso
+from .db import UniTableDB, now_iso
 from .model_profiles import BUILTIN_MODEL_PROFILES, canonicalize_model_id, classify_model_family
 
 BASELINE_PATH = pathlib.Path(__file__).resolve().parent / "data" / "model_eval_baseline.json"
@@ -287,7 +287,7 @@ def _parse_artificial_analysis(payload: Any) -> dict[str, dict[str, Any]]:
 
 
 def load_offline_eval_baseline() -> dict[str, dict[str, Any]]:
-    """Load bundled offline baseline snapshot from `siliu/data/model_eval_baseline.json`."""
+    """Load bundled offline baseline snapshot from `unitable/data/model_eval_baseline.json`."""
     if not BASELINE_PATH.exists():
         return {}
     try:
@@ -315,7 +315,7 @@ def is_eval_sync_due(settings: dict[str, Any], now_ts: float | None = None) -> b
 
 
 def sync_model_eval_snapshots(
-    db: SiLiuV5DB,
+    db: UniTableDB,
     *,
     fetcher: Callable[[str, dict[str, str] | None, float], Any] | None = None,
     urls: dict[str, str] | None = None,

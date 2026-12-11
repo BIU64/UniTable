@@ -20,7 +20,7 @@ import urllib.request
 import uuid
 from typing import Any, Callable
 
-from .db import SiLiuV5DB, now_iso
+from .db import UniTableDB, now_iso
 from .policy import is_within_allowed_roots
 
 DEFAULT_WECHAT_ILINK_BASE = "https://ilinkai.weixin.qq.com"
@@ -30,7 +30,7 @@ WECHAT_CHANNEL_VERSION = "1.0.2"
 _ALLOWED_WECHAT_HOSTS = ("ilinkai.weixin.qq.com",)
 MAX_WECHAT_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MiB safe ceiling for WeChat media uploads
 _WECHAT_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"})
-_FORBIDDEN_WECHAT_FILE_PARTS = frozenset({".siliu", "blind_drafts", "runtime_scopes", ".git"})
+_FORBIDDEN_WECHAT_FILE_PARTS = frozenset({".unitable", "blind_drafts", "runtime_scopes", ".git"})
 _FORBIDDEN_WECHAT_FILENAMES = frozenset({"external_secrets.json", ".env", ".env.local"})
 
 
@@ -277,7 +277,7 @@ def _chunk_text(text: str, max_len: int = 1800) -> list[str]:
 
 
 class ExternalSecretStore:
-    """Isolated 0600 host-local credentials file under `<data_dir>/external_secrets.json` (never inside `.siliu/`)."""
+    """Isolated 0600 host-local credentials file under `<data_dir>/external_secrets.json` (never inside `.unitable/`)."""
 
     def __init__(self, data_dir: pathlib.Path):
         self._path = pathlib.Path(data_dir).expanduser().resolve() / "external_secrets.json"
@@ -360,7 +360,7 @@ class WeChatILinkClient:
     ) -> dict[str, Any]:
         headers = {
             "Accept": "application/json",
-            "User-Agent": "SiLiu-Cowork/5.0 (OpenClaw-WeChat-Compatible)",
+            "User-Agent": "UniTable/1.1 (OpenClaw-WeChat-Compatible)",
             "X-WECHAT-UIN": _random_wechat_uin_header(),
         }
         data_bytes: bytes | None = None
@@ -463,7 +463,7 @@ class WeChatILinkClient:
                 "msg": {
                     "from_user_id": "",
                     "to_user_id": to_user_id,
-                    "client_id": f"siliu-{uuid.uuid4().hex[:14]}",
+                    "client_id": f"unitable-{uuid.uuid4().hex[:14]}",
                     "message_type": 2,
                     "message_state": 2,
                     "context_token": context_token,
@@ -514,7 +514,7 @@ class WeChatILinkClient:
         headers = {
             "Content-Type": "application/octet-stream",
             "Content-Length": str(len(ciphertext)),
-            "User-Agent": "SiLiu-Cowork/5.0 (OpenClaw-WeChat-Compatible)",
+            "User-Agent": "UniTable/1.1 (OpenClaw-WeChat-Compatible)",
         }
         req = urllib.request.Request(upload_url, data=ciphertext, headers=headers, method="POST")
         ctx = ssl.create_default_context() if upload_url.startswith("https://") else None
@@ -635,7 +635,7 @@ class WeChatILinkClient:
             "msg": {
                 "from_user_id": "",
                 "to_user_id": to_user_id,
-                "client_id": f"siliu-{uuid.uuid4().hex[:14]}",
+                "client_id": f"unitable-{uuid.uuid4().hex[:14]}",
                 "message_type": 2,
                 "message_state": 2,
                 "context_token": context_token,
@@ -721,7 +721,7 @@ class ExternalToolsManager:
 
     def __init__(
         self,
-        db: SiLiuV5DB,
+        db: UniTableDB,
         *,
         wechat_base_url: str = DEFAULT_WECHAT_ILINK_BASE,
     ):
@@ -1236,7 +1236,7 @@ class ExternalToolsManager:
         owner_uid = str(creds.get("ilink_user_id") or "")
         if not owner_uid:
             return {"ok": False, "error": "微信尚未绑定，请先扫码绑定。"}
-        msg = (text or "").strip() or "思流测试消息：微信（OpenClaw 官方通道）已联通，可正常接收提醒与回复。"
+        msg = (text or "").strip() or "UniTable 测试消息：微信（OpenClaw 官方通道）已联通，可正常接收提醒与回复。"
         return await self.send_wechat_text(to_user_id=owner_uid, text=msg, actor="user_test")
 
     def _resolve_wechat_target(self, raw_target: str) -> tuple[bool, str, str, bool]:
@@ -1289,7 +1289,7 @@ class ExternalToolsManager:
         except Exception:
             return False, None, "目标文件超出允许的工作区目录边界，已拦截发送。"
         if any(part.lower() in _FORBIDDEN_WECHAT_FILE_PARTS for part in rel_parts):
-            return False, None, "不允许将平台内部目录（如 .siliu / 盲写草稿 / 凭据目录）中的文件发送到外部微信。"
+            return False, None, "不允许将平台内部目录（如 .unitable / 盲写草稿 / 凭据目录）中的文件发送到外部微信。"
         if resolved.name.lower() in _FORBIDDEN_WECHAT_FILENAMES or resolved.name.lower().endswith(".db"):
             return False, None, f"出于凭据与隐私保护，禁止将「{resolved.name}」发送到外部微信。"
         if not resolved.exists() or not resolved.is_file():
@@ -1646,7 +1646,7 @@ class ExternalToolsManager:
             return
         if not (cfg.get("context_tokens") or {}).get(owner_uid):
             return
-        lines = [f"【思流提醒 · {scope_label}】", f"有新事项等待处理：{title}"]
+        lines = [f"【UniTable 提醒 · {scope_label}】", f"有新事项等待处理：{title}"]
         if options:
             for idx, opt in enumerate(options[:6], 1):
                 lbl = str(opt.get("label") or opt.get("title") or opt.get("id") or f"选项 {idx}")
@@ -1656,7 +1656,7 @@ class ExternalToolsManager:
         elif kind == "approval":
             lines.append("可直接回复「允许」或「拒绝」远程处理该审批。")
         else:
-            lines.append("可直接回复「确认」或「取消」远程处理，也可回到思流查看详情。")
+            lines.append("可直接回复「确认」或「取消」远程处理，也可回到UniTable查看详情。")
         await self.send_wechat_text(to_user_id=owner_uid, text="\n".join(lines), actor="system_push")
 
     # -------------------- Background Long Polling & Bidirectional Inbound Router --------------------
@@ -1938,7 +1938,7 @@ class ExternalToolsManager:
                         notif=notif, user_reply_text=raw_s, via_channel="wechat_openclaw"
                     )
                 return True, rep_sc, scope_sc
-            return True, rep_sc or f"编号 [{short_code}] 对应的事项暂无法按当前指令处理，请回到思流查看。", scope_sc or "system"
+            return True, rep_sc or f"编号 [{short_code}] 对应的事项暂无法按当前指令处理，请回到UniTable查看。", scope_sc or "system"
 
         if not (m_pick or is_confirm or is_cancel):
             return False, "", ""
@@ -2181,7 +2181,7 @@ class ExternalToolsManager:
         ctx_token: str,
     ) -> tuple[str, str]:
         if not self._orch:
-            return "思流协调引擎尚未就绪，请稍后再试。", "system"
+            return "UniTable 协调引擎尚未就绪，请稍后再试。", "system"
 
         s = text.strip()
         # 1. Built-in quick remote commands (restricted to bound owner to prevent non-owner enumeration/switching)
@@ -2311,7 +2311,7 @@ class ExternalToolsManager:
                     if grp_now and not any(m.get("state") == "running" for m in (grp_now.get("members") or [])):
                         break
                 if not final_reply:
-                    final_reply = f"已将消息转交协作组「{grp['name']}」处理，稍后可在思流查看完整进展。"
+                    final_reply = f"已将消息转交协作组「{grp['name']}」处理，稍后可在UniTable查看完整进展。"
                 return final_reply, grp["name"]
 
         # 4. Default route: Global Butler

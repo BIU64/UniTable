@@ -16,7 +16,7 @@ import time
 import urllib.parse
 from typing import Any
 
-from .db import SiLiuV5DB, now_hm
+from .db import UniTableDB, now_hm
 from .toolkit import sync_workspace_toolkit
 
 IGNORED_DIRS = {
@@ -27,7 +27,7 @@ IGNORED_DIRS = {
     "venv",
     ".pytest_cache",
     ".mypy_cache",
-    ".siliu_data",
+    ".unitable_data",
     "dist",
     "build",
 }
@@ -53,9 +53,9 @@ def make_unified_diff(rel_path: str, before: str | None, after: str | None) -> s
 
 
 class WorkspaceManager:
-    """Manages per-folder single-writer lock, pre-write backups, diffs, stale-read tracking, and .siliu public log."""
+    """Manages per-folder single-writer lock, pre-write backups, diffs, stale-read tracking, and .unitable public log."""
 
-    def __init__(self, db: SiLiuV5DB):
+    def __init__(self, db: UniTableDB):
         self.db = db
         self._locks: dict[str, asyncio.Lock] = {}
         self._holders: dict[str, dict[str, str]] = {}
@@ -109,24 +109,24 @@ class WorkspaceManager:
             if lock and lock.locked():
                 lock.release()
 
-    # -------------------- Public Log (.siliu/群聊记录-<组名>.md + .gitignore) --------------------
+    # -------------------- Public Log (.unitable/群聊记录-<组名>.md + .gitignore) --------------------
     def public_log_rel_path(self, group_name: str) -> str:
-        return f".siliu/群聊记录-{sanitize_filename(group_name)}.md"
+        return f".unitable/群聊记录-{sanitize_filename(group_name)}.md"
 
     def ensure_public_log(self, folder_path: str, group_name: str, goal: str = "") -> pathlib.Path:
         root = pathlib.Path(folder_path).expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
-        siliu_dir = root / ".siliu"
-        siliu_dir.mkdir(parents=True, exist_ok=True)
+        unitable_dir = root / ".unitable"
+        unitable_dir.mkdir(parents=True, exist_ok=True)
 
-        # Ensure .siliu/ is in .gitignore (D-26)
+        # Ensure .unitable/ is in .gitignore (D-26)
         gitignore = root / ".gitignore"
         try:
             existing = gitignore.read_text(encoding="utf-8") if gitignore.exists() else ""
             lines = [ln.strip() for ln in existing.splitlines()]
-            if ".siliu/" not in lines and ".siliu" not in lines:
+            if ".unitable/" not in lines and ".unitable" not in lines:
                 prefix = "" if (not existing or existing.endswith("\n")) else "\n"
-                gitignore.write_text(existing + f"{prefix}.siliu/\n", encoding="utf-8")
+                gitignore.write_text(existing + f"{prefix}.unitable/\n", encoding="utf-8")
         except Exception:
             pass
 
@@ -177,14 +177,14 @@ class WorkspaceManager:
 
     # -------------------- Workspace Scanning & Snapshots --------------------
     def capture_workspace_state(self, folder_path: str) -> dict[str, tuple[float, str]]:
-        """Capture {rel_path: (mtime, text_content)} for text files in folder_path (excluding .siliu/ and ignored dirs)."""
+        """Capture {rel_path: (mtime, text_content)} for text files in folder_path (excluding .unitable/ and ignored dirs)."""
         root = pathlib.Path(folder_path).expanduser().resolve()
         if not root.exists():
             return {}
         state: dict[str, tuple[float, str]] = {}
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = [
-                d for d in dirnames if d not in IGNORED_DIRS and d != ".siliu" and not d.startswith(".git")
+                d for d in dirnames if d not in IGNORED_DIRS and d != ".unitable" and not d.startswith(".git")
             ]
             for fn in filenames:
                 if fn in {".DS_Store", ".gitignore"}:
@@ -615,7 +615,7 @@ class WorkspaceManager:
         latest = snaps[0] if snaps else None
         raw_url = f"/api/groups/{urllib.parse.quote(group_id)}/raw-file?path={urllib.parse.quote(rel_path)}"
         norm_rel = str(rel_path or "").replace("\\", "/").lstrip("/")
-        is_readonly = bool(group.get("archived")) or norm_rel == ".siliu" or norm_rel.startswith(".siliu/")
+        is_readonly = bool(group.get("archived")) or norm_rel == ".unitable" or norm_rel.startswith(".unitable/")
         content_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest() if (exists and media_kind == "text") else ""
         return {
             "ok": True,
@@ -675,7 +675,7 @@ class WorkspaceManager:
         if not target.is_relative_to(root):
             return {"ok": False, "error": "文件路径超出项目文件夹范围。"}
         norm_rel = target.relative_to(root).as_posix()
-        if norm_rel == ".siliu" or norm_rel.startswith(".siliu/"):
+        if norm_rel == ".unitable" or norm_rel.startswith(".unitable/"):
             return {"ok": False, "error": "平台自动维护的群聊记录与内部文件为只读，不能直接编辑。"}
         if target.suffix.lower() != ".md":
             return {"ok": False, "error": "当前仅支持直接编辑 Markdown（.md）文档。"}
@@ -775,7 +775,7 @@ class WorkspaceManager:
         if any(seg in root_str for seg in ("/tmp/", "/var/folders/")):
             copies_root = root.parent / "isolated_copies"
         else:
-            copies_root = pathlib.Path.home() / "Documents" / "SiLiu-Workspaces" / "Isolated-Copies"
+            copies_root = pathlib.Path.home() / "Documents" / "UniTable-Workspaces" / "Isolated-Copies"
         copies_root.mkdir(parents=True, exist_ok=True)
         tag = hashlib.sha1(root_str.encode("utf-8")).hexdigest()[:6]
         key = f"{sanitize_filename(member_name)}-{member_id[-4:]}-{tag}"
@@ -1197,8 +1197,8 @@ class WorkspaceManager:
             home / ".gnupg",
             home / ".aws",
             home / ".config",
-            home / "Documents" / "SiLiu-Workspaces",
-            home / "Documents" / "SiLiu-Workspaces" / "Isolated-Copies",
+            home / "Documents" / "UniTable-Workspaces",
+            home / "Documents" / "UniTable-Workspaces" / "Isolated-Copies",
             home / "Documents" / "UniTable-Workspaces",
             home / "Documents" / "UniTable-Workspaces" / "Isolated-Copies",
             app_root,
@@ -1238,7 +1238,7 @@ class WorkspaceManager:
         folder_raw = (group.get("folder_path") or "").strip()
         removed_copies = 0
         folder_deleted = False
-        siliu_only_deleted = False
+        unitable_only_deleted = False
         protected_skipped = False
 
         if folder_raw:
@@ -1267,10 +1267,10 @@ class WorkspaceManager:
                 else:
                     if delete_main_folder and self.is_protected_system_path(str(root)):
                         protected_skipped = True
-                    siliu_sub = root / ".siliu"
-                    if siliu_sub.exists():
-                        shutil.rmtree(siliu_sub, ignore_errors=True)
-                        siliu_only_deleted = True
+                    unitable_sub = root / ".unitable"
+                    if unitable_sub.exists():
+                        shutil.rmtree(unitable_sub, ignore_errors=True)
+                        unitable_only_deleted = True
 
         return {
             "removed_isolated_copies": removed_copies,
@@ -1278,5 +1278,5 @@ class WorkspaceManager:
             "deleted_main_folder": folder_deleted,
             "protected_skipped": protected_skipped,
             "shared_folder_skipped": bool(shared_with_other_groups),
-            "siliu_only_deleted": siliu_only_deleted,
+            "unitable_only_deleted": unitable_only_deleted,
         }

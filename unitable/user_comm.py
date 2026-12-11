@@ -16,7 +16,7 @@ try:
 except Exception:  # pragma: no cover
     ZoneInfo = None  # type: ignore
 
-from .db import SiLiuV5DB, now_iso
+from .db import UniTableDB, now_iso
 
 VALID_TIERS = ("L1", "L2", "L3")
 VALID_ACTION_TYPES = ("info", "choice", "confirm", "approval")
@@ -128,7 +128,7 @@ def _parse_hhmm_minutes(hhmm: str) -> int:
 class UserCommManager:
     """Centralized permission gate, timezone/DND evaluator, short-code allocator & multi-channel dispatcher."""
 
-    def __init__(self, db: SiLiuV5DB):
+    def __init__(self, db: UniTableDB):
         self.db = db
         self._orch: Any = None
         self._external_tools: Any = None
@@ -956,7 +956,7 @@ class UserCommManager:
                     res_wx = await self._external_tools.send_wechat_text(
                         to_user_id=owner_uid,
                         text=wx_text,
-                        actor=caller_name or "思流提醒",
+                        actor=caller_name or "UniTable 提醒",
                     )
                     if res_wx.get("ok"):
                         sent_channels.append("wechat_openclaw")
@@ -1138,8 +1138,7 @@ class UserCommManager:
         import sys
 
         if (
-            os.environ.get("SILIU_DISABLE_OSASCRIPT")
-            or os.environ.get("UNITABLE_DISABLE_OS_NOTIF")
+            os.environ.get("UNITABLE_DISABLE_OS_NOTIF")
             or "unittest" in sys.modules
         ):
             return

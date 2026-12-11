@@ -11,10 +11,10 @@ import unittest
 import urllib.request
 
 from server import V5AppServer
-from siliu.connectors import COMPATIBLE_API_PRESETS, SoftwareRegistry, probe_openai_compatible_models
-from siliu.db import SiLiuV5DB
-from siliu.model_catalog import enrich_software_with_model_specs
-from siliu.policy import classify_software_connection_kind, get_software_capabilities
+from unitable.connectors import COMPATIBLE_API_PRESETS, SoftwareRegistry, probe_openai_compatible_models
+from unitable.db import UniTableDB
+from unitable.model_catalog import enrich_software_with_model_specs
+from unitable.policy import classify_software_connection_kind, get_software_capabilities
 
 BRANCH_ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB_DIR = BRANCH_ROOT / "web"
@@ -23,7 +23,7 @@ WEB_DIR = BRANCH_ROOT / "web"
 class TestS12ArchitectureUpgrade(unittest.TestCase):
     def test_01_upstream_new_model_auto_discovery_and_disabled_preservation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            db = SiLiuV5DB(pathlib.Path(tmp))
+            db = UniTableDB(pathlib.Path(tmp))
             try:
                 # 1. Initial discovery of Codex with two models
                 first_new = db.upsert_software(
@@ -110,7 +110,7 @@ class TestS12ArchitectureUpgrade(unittest.TestCase):
 
         # Real parallel scan on local machine: verify Claude Code, Hermes, OpenClaw, Grok registered and zero Goose
         with tempfile.TemporaryDirectory() as tmp:
-            db = SiLiuV5DB(pathlib.Path(tmp))
+            db = UniTableDB(pathlib.Path(tmp))
             try:
                 reg = SoftwareRegistry(db)
                 all_sw = reg.scan_local_softwares()
@@ -137,7 +137,7 @@ class TestS12ArchitectureUpgrade(unittest.TestCase):
         # Bilingual zh-CN / en support wired in index.html, app.js, and i18n.js
         self.assertIn('src="/i18n.js', html)
         self.assertIn('id="btn-lang-toggle"', html)
-        self.assertIn("window.SiLiuI18n", i18n_js)
+        self.assertIn("window.UniTableI18n", i18n_js)
         self.assertIn('"Models & Usage"', i18n_js)
         self.assertIn('"Progress & Plan"', i18n_js)
 
@@ -174,7 +174,7 @@ class TestS12ArchitectureUpgrade(unittest.TestCase):
             WEB_DIR / "app.js",
             WEB_DIR / "v4_workbench.js",
             BRANCH_ROOT / "server.py",
-            *sorted((BRANCH_ROOT / "siliu").glob("*.py")),
+            *sorted((BRANCH_ROOT / "unitable").glob("*.py")),
         ]
         for fp in check_files:
             txt = fp.read_text(encoding="utf-8")
@@ -200,7 +200,7 @@ class TestS12ArchitectureUpgrade(unittest.TestCase):
                         None,
                         lambda: urllib.request.urlopen(f"http://127.0.0.1:{port}/i18n.js", timeout=5).read().decode("utf-8"),
                     )
-                    self.assertIn("SiLiuI18n", i18n_code)
+                    self.assertIn("UniTableI18n", i18n_code)
 
                     req_set = urllib.request.Request(
                         f"http://127.0.0.1:{port}/api/settings",
@@ -230,7 +230,7 @@ class TestS12ArchitectureUpgrade(unittest.TestCase):
         self.assertIn('id="setsec-system-title"', html)
         self.assertIn('id="btn-exit-debug-mode"', html)
         self.assertNotIn("function initDebugModeFromUrl()", app_js)
-        self.assertNotIn('"X-SiLiu-Debug"', app_js)
+        self.assertNotIn('"X-Unitable-Debug"', app_js)
         self.assertIn("function applyDebugModeUi(", app_js)
         self.assertIn("function exitDebugMode()", app_js)
 
@@ -247,20 +247,20 @@ class TestS12ArchitectureUpgrade(unittest.TestCase):
                     grp = app_normal.db.create_group({"name": "调试测试组", "folder_path": str(tmp_path / "ws1"), "main_goal": "验证调试权限"})
                     app_normal.db.add_member({"group_id": grp["id"], "sw_id": "codex", "model": "gpt-5.4", "name": "codex-1", "is_owner": True})
 
-                    # Without server debug_mode and without X-SiLiu-Debug header -> 403
+                    # Without server debug_mode and without X-Unitable-Debug header -> 403
                     st_denied, res_denied = await app_normal.route_api(
                         "POST", f"/api/groups/{grp['id']}/demo-event", {}, {"scenario": "widgets_demo"}
                     )
                     self.assertEqual(st_denied, 403)
                     self.assertFalse(res_denied["ok"])
 
-                    # Forged client X-SiLiu-Debug header MUST also be rejected with 403!
+                    # Forged client X-Unitable-Debug header MUST also be rejected with 403!
                     st_hdr, res_hdr = await app_normal.route_api(
                         "POST",
                         f"/api/groups/{grp['id']}/demo-event",
                         {},
                         {"scenario": "widgets_demo"},
-                        headers={"X-SiLiu-Debug": "1"},
+                        headers={"X-Unitable-Debug": "1"},
                     )
                     self.assertEqual(st_hdr, 403)
                     self.assertFalse(res_hdr["ok"])

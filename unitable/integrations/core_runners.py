@@ -19,7 +19,7 @@ from typing import Any, Callable
 
 from ..policy import (
     classify_acp_permission_request,
-    is_safe_siliu_tool_invocation,
+    is_safe_unitable_tool_invocation,
     is_within_allowed_roots,
 )
 from .artifacts import collect_new_artifacts, snapshot_workspace_files
@@ -522,7 +522,7 @@ class CodexSessionRunner:
                 break
         threading.Thread(target=self._reader_loop, daemon=True).start()
         threading.Thread(target=self._stderr_loop, daemon=True).start()
-        rid = self._send_req("initialize", {"clientInfo": {"name": "siliu-v5", "version": "5.0.0"}})
+        rid = self._send_req("initialize", {"clientInfo": {"name": "unitable", "version": "5.0.0"}})
         self._wait_resp(rid, timeout=15.0)
         self._send_notif("initialized", {})
         self._initialized = True
@@ -804,7 +804,7 @@ class CodexSessionRunner:
                         cmd_str = " ".join(str(x) for x in cmd_raw)
                     else:
                         cmd_str = str(cmd_raw)
-                    if is_safe_siliu_tool_invocation(cmd_str, self.cwd):
+                    if is_safe_unitable_tool_invocation(cmd_str, self.cwd):
                         self._send_resp(ev["id"], {"decision": "accept"})
                     elif effective_perm == "read":
                         req_p = "write" if "filechange" in method.lower() else "exec"
@@ -1015,11 +1015,11 @@ def read_text_file_with_guard(
             "truncated": False,
         }
 
-    # 3. Large `.siliu/群聊记录-*.md`: return `#msgNo` line-range index + recent tail
+    # 3. Large `.unitable/群聊记录-*.md`: return `#msgNo` line-range index + recent tail
     norm_rel = display_path.replace("\\", "/")
     is_public_log = (
-        norm_rel.startswith(".siliu/群聊记录-")
-        or "/.siliu/群聊记录-" in norm_rel
+        norm_rel.startswith(".unitable/群聊记录-")
+        or "/.unitable/群聊记录-" in norm_rel
         or fpath.name.startswith("群聊记录-")
     )
     if is_public_log:
@@ -1029,7 +1029,7 @@ def read_text_file_with_guard(
                 marks.append((raw_l.strip(), idx_l))
         idx_lines = [
             f"[Large Group Log Guard: `{display_path}` is {total_lines} lines / {total_bytes} bytes — full dump blocked to protect context.]",
-            "[Use `fs/read_text_file` with `line=<start>` & `limit=<count>` or `python3 .siliu/toolkit/bin/siliu-tool read-messages <start>-<end>` for older messages.]",
+            "[Use `fs/read_text_file` with `line=<start>` & `limit=<count>` or `python3 .unitable/toolkit/bin/unitable-tool read-messages <start>-<end>` for older messages.]",
             "",
             "### Message Index (with line ranges):",
         ]
@@ -1156,7 +1156,7 @@ class AcpSessionRunner:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {"fs": {"readTextFile": True, "writeTextFile": True}, "terminal": True},
-                "clientInfo": {"name": "siliu-v5", "version": "5.0.0"},
+                "clientInfo": {"name": "unitable", "version": "5.0.0"},
             },
         )
         init_resp = self._wait_resp(rid, timeout=18.0)
@@ -1670,7 +1670,7 @@ class AcpSessionRunner:
                         cat = verdict["category"]
                         cmd_detail = verdict["cmd_detail"]
 
-                        if cat == "siliu_tool_safe":
+                        if cat == "unitable_tool_safe":
                             self._send_resp(ev["id"], {"outcome": {"outcome": "selected", "optionId": allow_opt.get("optionId")}})
                         elif cat == "read_only":
                             chosen = allow_opt if verdict["path_ok"] else reject_opt

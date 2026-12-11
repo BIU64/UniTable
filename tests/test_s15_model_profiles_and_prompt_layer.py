@@ -8,15 +8,15 @@ import tempfile
 import unittest
 
 from server import V5AppServer
-from siliu.db import SiLiuV5DB
-from siliu.harness import (
+from unitable.db import UniTableDB
+from unitable.harness import (
     build_butler_prompt,
     build_delivery_package,
     build_owner_coordinator_prompt,
     build_owner_opening_prompt,
 )
-from siliu.model_eval_sync import is_eval_sync_due, sync_model_eval_snapshots
-from siliu.model_profiles import (
+from unitable.model_eval_sync import is_eval_sync_due, sync_model_eval_snapshots
+from unitable.model_profiles import (
     canonicalize_model_id,
     classify_model_family,
     export_model_prompt_markdown,
@@ -50,7 +50,7 @@ class TestS15ModelProfilesAndPromptLayer(unittest.TestCase):
 
         # 3. DB custom override preserves previous version for undo and supports factory reset
         with tempfile.TemporaryDirectory() as tmp:
-            db = SiLiuV5DB(pathlib.Path(tmp))
+            db = UniTableDB(pathlib.Path(tmp))
             try:
                 db.upsert_model_profile_custom("gpt-5.3-codex", {"custom_md": "## Custom V1\nFirst rule."})
                 db.upsert_model_profile_custom("gpt-5.3-codex", {"custom_md": "## Custom V2\nSecond rule."})
@@ -218,12 +218,12 @@ class TestS15ModelProfilesAndPromptLayer(unittest.TestCase):
                 prof_native, connection_kind="native_app", effort="high", workspace_root=str(ws)
             )
             self.assertEqual(ma_native["delivery_mode"], "file_reference")
-            self.assertEqual(ma_native["projected_rel_path"], ".siliu/model_profiles/claude-opus-5-5.md")
-            self.assertIn("Read and load `.siliu/model_profiles/claude-opus-5-5.md`", ma_native["prompt_text"])
-            projected_file = ws / ".siliu" / "model_profiles" / "claude-opus-5-5.md"
+            self.assertEqual(ma_native["projected_rel_path"], ".unitable/model_profiles/claude-opus-5-5.md")
+            self.assertIn("Read and load `.unitable/model_profiles/claude-opus-5-5.md`", ma_native["prompt_text"])
+            projected_file = ws / ".unitable" / "model_profiles" / "claude-opus-5-5.md"
             self.assertTrue(projected_file.exists())
             self.assertIn("Comprehensive Model Guide", projected_file.read_text(encoding="utf-8"))
-            self.assertTrue((ws / ".siliu" / "model_profiles" / "INDEX.md").exists())
+            self.assertTrue((ws / ".unitable" / "model_profiles" / "INDEX.md").exists())
 
             # Same model via `api_only` with `load_mode="file"` MUST gracefully fall back to inline & include api_only rules!
             prof_api = resolve_model_profile(
@@ -240,7 +240,7 @@ class TestS15ModelProfilesAndPromptLayer(unittest.TestCase):
             self.assertEqual(ma_api["delivery_mode"], "inline")
             self.assertEqual(ma_api["projected_rel_path"], "")
             self.assertIn("API_ONLY_SENTINEL_RULE", ma_api["prompt_text"])
-            self.assertNotIn("Read and load `.siliu/", ma_api["prompt_text"])
+            self.assertNotIn("Read and load `.unitable/", ma_api["prompt_text"])
 
     def test_04_download_export_and_import_with_4step_safety_scanner(self) -> None:
         async def _run() -> None:
@@ -435,8 +435,8 @@ class TestS15ModelProfilesAndPromptLayer(unittest.TestCase):
         # Zero banned terms across the new modules & test files
         banned_terms = ["方法库", "能力库", "做事方法与检查清单", "能力目录", "事项账本", "群规则拦截", "goose"]
         for fp in (
-            BRANCH_ROOT / "siliu" / "model_profiles.py",
-            BRANCH_ROOT / "siliu" / "model_eval_sync.py",
+            BRANCH_ROOT / "unitable" / "model_profiles.py",
+            BRANCH_ROOT / "unitable" / "model_eval_sync.py",
             WEB_DIR / "v4_workbench.js",
             WEB_DIR / "app.js",
         ):
@@ -446,7 +446,7 @@ class TestS15ModelProfilesAndPromptLayer(unittest.TestCase):
 
     def test_07_zero_token_multi_source_eval_sync_and_offline_resilience(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            db = SiLiuV5DB(pathlib.Path(tmp))
+            db = UniTableDB(pathlib.Path(tmp))
             try:
                 # 1. Cadence & disable toggle checks
                 self.assertTrue(is_eval_sync_due({"model_eval_auto_sync": True, "model_eval_sync_days": 7, "model_eval_last_sync_ts": 0}))
@@ -533,7 +533,7 @@ class TestS15ModelProfilesAndPromptLayer(unittest.TestCase):
                 def _failing_fetcher(url: str, headers: dict[str, str] | None, timeout: float) -> object:
                     raise OSError("Network unreachable")
 
-                db2 = SiLiuV5DB(pathlib.Path(tmp) / "offline_db")
+                db2 = UniTableDB(pathlib.Path(tmp) / "offline_db")
                 try:
                     res_off = sync_model_eval_snapshots(db2, fetcher=_failing_fetcher)
                     self.assertTrue(res_off["ok"])
@@ -572,7 +572,7 @@ class TestS15ModelProfilesAndPromptLayer(unittest.TestCase):
                         )
 
                     def _noop_butler(prompt: str, dossier: dict) -> str:
-                        return '```siliu-action\n{"type":"model_assessment_noop","reason":"近期样本仍偏少，暂不打扰用户"}\n```'
+                        return '```unitable-action\n{"type":"model_assessment_noop","reason":"近期样本仍偏少，暂不打扰用户"}\n```'
 
                     res2 = await app.orch.run_butler_model_assessment(scheduled=True, evaluator_override=_noop_butler)
                     self.assertTrue(res2["ok"])
@@ -612,7 +612,7 @@ class TestS15ModelProfilesAndPromptLayer(unittest.TestCase):
                     def _confirm_butler(prompt: str, dossier: dict) -> str:
                         return (
                             "我评估了近期反馈和新模型情况，建议更新以下两项，请你确认：\n"
-                            "```siliu-action\n"
+                            "```unitable-action\n"
                             '{"type":"pref_confirm_card","card_scope":"model_preference","title":"模型偏好与优化提示词更新确认","summary_after":"","items":['
                             '{"topic":"模型偏好（GPT-5.3 Codex · 写作）","before":"写作：未固定","after":"写作偏好标为偏低并补充平实中文表达要点","reason":"近期 3 次写作反馈不顺手","model_update":{"profile_key":"gpt-5.3-codex","task_category":"writing","manual_level":"low","append_md":"## [butler-learned-writing] Plain Chinese Tone\\nKeep Chinese explanations natural and readable."}},'
                             '{"topic":"新模型建档（claude-sonnet-6-0）","before":"仅沿用基线","after":"为新模型初始化独立专属提示词文件","reason":"本机新检测到该模型","model_update":{"profile_key":"claude-sonnet-6-0","init_dedicated_file":true}}'
@@ -698,7 +698,7 @@ class TestS15ModelProfilesAndPromptLayer(unittest.TestCase):
         self.assertIn('case "model_profiles_updated":', app_js)
 
     def test_11_v03_json_array_model_cleanup_extra_note_and_debug_mode_isolation(self) -> None:
-        from siliu.model_profiles import canonicalize_model_id, humanize_model_display_name
+        from unitable.model_profiles import canonicalize_model_id, humanize_model_display_name
 
         # 1. JSON-array model IDs like `["deepseek-account","deepseek-flash"]` unpack cleanly
         self.assertEqual(canonicalize_model_id('["deepseek-account","deepseek-flash"]'), "deepseek-flash")
@@ -761,7 +761,7 @@ class TestS15ModelProfilesAndPromptLayer(unittest.TestCase):
                         workspace_root=str(pathlib.Path(tmp) / "ws"),
                     )
                     self.assertIn('model="deepseek-flash"', layer["prompt_text"])
-                    self.assertEqual(layer["projected_rel_path"], ".siliu/model_profiles/deepseek-flash.md")
+                    self.assertEqual(layer["projected_rel_path"], ".unitable/model_profiles/deepseek-flash.md")
                     self.assertIn("写方案先给对比表，少写铺垫。", layer["prompt_text"])
                 finally:
                     await app.shutdown()

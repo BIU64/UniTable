@@ -21,9 +21,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer  # noqa: E402
-from siliu.harness import extract_siliu_actions_detailed  # noqa: E402
-from siliu.integrations.api_runner import probe_api_models, resolve_api_format  # noqa: E402
-from siliu.tool_gateway import PlatformScope  # noqa: E402
+from unitable.harness import extract_unitable_actions_detailed  # noqa: E402
+from unitable.integrations.api_runner import probe_api_models, resolve_api_format  # noqa: E402
+from unitable.tool_gateway import PlatformScope  # noqa: E402
 
 
 class _MockOpenAIServer:
@@ -142,7 +142,7 @@ class _MockOpenAIServer:
                     return
 
                 if state.mode == "broken_card_json":
-                    _sse({"choices": [{"delta": {"content": '确认下面卡片：\n```siliu-action\n{"type":"butler_group_card", INVALID_JSON\n```'}}]})
+                    _sse({"choices": [{"delta": {"content": '确认下面卡片：\n```unitable-action\n{"type":"butler_group_card", INVALID_JSON\n```'}}]})
                     _sse({"choices": [], "usage": {"prompt_tokens": 80, "completion_tokens": 20, "total_tokens": 100}})
                     _sse("[DONE]")
                     return
@@ -435,9 +435,9 @@ class TestS18DualProtocolApi(unittest.TestCase):
             httpd.server_close()
 
     def test_04_unified_toolkit_gateway_card_history_and_lenient_parse(self) -> None:
-        # 1. Lenient JSON repair fixes trailing comma & raw newline inside siliu-action
+        # 1. Lenient JSON repair fixes trailing comma & raw newline inside unitable-action
         raw_with_slip = (
-            '请确认：\n```siliu-action\n'
+            '请确认：\n```unitable-action\n'
             '{\n'
             '  // 附带注释与尾逗号\n'
             '  "type": "butler_group_card",\n'
@@ -446,7 +446,7 @@ class TestS18DualProtocolApi(unittest.TestCase):
             '  "recommendedMembers": [{"swId": "ds-v3", "roleTitle": "群主",}],\n'
             '}\n```'
         )
-        clean, parsed, errs = extract_siliu_actions_detailed(raw_with_slip)
+        clean, parsed, errs = extract_unitable_actions_detailed(raw_with_slip)
         self.assertEqual(errs, [])
         self.assertEqual(len(parsed), 1)
         self.assertEqual(parsed[0]["groupName"], "测试组")
@@ -516,7 +516,7 @@ class TestS18DualProtocolApi(unittest.TestCase):
                     self.assertIn("用户已确认", hist_dump)
                     self.assertIn(created_grp["id"], hist_dump)
 
-                    # 4. Truly broken siliu-action block NEVER silently vanishes: surfaces inline notice + diagnostic log!
+                    # 4. Truly broken unitable-action block NEVER silently vanishes: surfaces inline notice + diagnostic log!
                     mock.mode = "broken_card_json"
                     r_bad = await app.orch.send_butler_message("测试损坏卡片块")
                     self.assertIsNone(r_bad.get("card"))

@@ -2,13 +2,12 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "siliu_ui_lang";
+  const STORAGE_KEY = "unitable_ui_lang";
   const HAS_ZH = /[\u4e00-\u9fff]/;
 
   const EXACT_ZH_TO_EN = {
     /* Core Brand, Navigation & Sidebar */
     "UniTable": "UniTable",
-    "思流协作平台": "UniTable",
     "搜索消息、文件或管家对话": "Search messages, files, or Butler",
     "全局管家": "Global Butler",
     "梳理目标 · 推荐组队 · 维护偏好": "Clarify goals · Assemble Agents · Manage preferences",
@@ -93,8 +92,6 @@
     "勾选启用想要接收提醒的渠道，并用上下按钮调整首选顺序；按序接力时优先发给排在最前面的在线渠道。":
       "Enable the channels you want to receive alerts on and adjust their priority order; relay mode tries the top online channel first.",
     "本机桌面通知": "Local Desktop Notifications",
-    "在当前思流工作台弹窗、顶栏红标提醒与浏览器通知":
-      "In-app alerts, top-bar review badges, and desktop browser notifications",
     "在当前 UniTable 工作台弹窗、顶栏红标提醒与浏览器通知":
       "In-app alerts, top-bar review badges, and desktop browser notifications",
     "微信（OpenClaw 官方通道）": "WeChat (Official OpenClaw Channel)",
@@ -477,7 +474,6 @@
 
     /* Modals: Welcome, New Group, Member Settings, Add Member, Search, Undo, Inspect */
     "欢迎使用 UniTable": "Welcome to UniTable",
-    "欢迎使用思流协作平台": "Welcome to UniTable",
     "已自动检查本机安装的 AI 软件与登录状态，无需手动配置即可开始使用：":
       "Local AI apps and login states were checked automatically—ready to start without manual setup:",
     "当前还没有连上任何 AI 软件": "No AI software connected yet",
@@ -493,7 +489,7 @@
     "自定义自由搭配": "Custom Lineup",
     "项目文件夹（留空自动创建 UniTable 默认工作目录）":
       "Workspace Folder (leave blank to auto-create a default UniTable workspace)",
-    "项目文件夹（留空自动存到 ~/Documents/SiLiu-Workspaces/）":
+    "项目文件夹（留空自动存到 ~/Documents/UniTable-Workspaces/）":
       "Workspace Folder (leave blank to auto-create a default UniTable workspace)",
     "项目文件夹（留空自动建默认目录）": "Workspace Folder (blank = auto-create default)",
     "选本机已有项目…": "Pick local project…",
@@ -950,8 +946,6 @@
     "恢复此备份": "Restore Backup",
     "本地与第三方软件数据传输说明": "Local Storage & Third-Party Data Transfer Notice",
     "UniTable 本身将所有群聊、个人偏好、模板与文件快照保存在你本机目录，不上传平台云端。当你把某 AI 软件加入协作组并发言时，发给该成员的四部分上下文及其按权限读取的项目文件，会通过本机软件发往你所登录的对应模型服务商。":
-      "UniTable stores all chats, personal preferences, presets, and file snapshots strictly on your local machine—nothing is uploaded to any UniTable cloud. When an AI software participates in a group, its structured context and permitted project files are sent through that local client to the model provider you signed in with.",
-    "思流协作平台本身将所有群聊、个人偏好、模板与文件快照保存在你本机目录，不上传平台云端。当你把某 AI 软件加入协作组并发言时，发给该成员的四部分上下文及其按权限读取的项目文件，会通过本机软件发往你所登录的对应模型服务商。":
       "UniTable stores all chats, personal preferences, presets, and file snapshots strictly on your local machine—nothing is uploaded to any UniTable cloud. When an AI software participates in a group, its structured context and permitted project files are sent through that local client to the model provider you signed in with.",
     "项目文件夹访问记录": "Workspace Folder Access History",
     "暂无文件夹访问记录": "No folder access records yet",
@@ -1766,7 +1760,6 @@
     "当前项目目录": "Current Project",
     "本机 DeepSeek 与通用目录": "Local DeepSeek & Shared",
     "UniTable 自建与导入": "Custom & Imported",
-    "思流自建与导入": "Custom & Imported",
     "本机插件": "Local Plugins",
     "+ 导入外部开源 Skill": "+ Import External Skill",
     "编辑自建 SKILL.md 技能": "Edit Custom SKILL.md",
@@ -2272,7 +2265,7 @@
     [/^·\s*原因：(.+)$/, "· Reason: $1"],
     [/^默认发给 (.+)$/, "Default to $1"],
     [/^(.+?)\s*·\s*(Codex|Claude|Antigravity|Cursor|VS Code|Windsurf|Trae)\s*项目$/, "$1 · $2 Project"],
-    [/^(.+?)\s*·\s*(?:UniTable|思流)目录$/, "$1 · UniTable Workspace"],
+    [/^(.+?)\s*·\s*UniTable\s*目录$/, "$1 · UniTable Workspace"],
     [/^(.+?)\s*·\s*本机项目$/, "$1 · Local Project"],
     [/^(v[\d.]+)\s+管家确认更新$/, "$1 Butler-confirmed update"],
     [/^(v[\d.]+)\s+初始版本$/, "$1 Initial version"],
@@ -2439,10 +2432,10 @@
     } catch (_e) {}
     syncChromeForLang(clean);
     processElementTree(document.body, clean);
-    if (!opts.silent && window.SiLiuHost) {
+    if (!opts.silent && window.UniTableHost) {
       try {
-        window.SiLiuHost.api("/api/settings", { method: "POST", body: { ui_lang: clean } });
-        window.SiLiuHost.onLanguageChanged?.(clean);
+        window.UniTableHost.api("/api/settings", { method: "POST", body: { ui_lang: clean } });
+        window.UniTableHost.onLanguageChanged?.(clean);
       } catch (_err) {}
     }
     scheduleApplyDom();
@@ -2466,7 +2459,7 @@
     });
   });
 
-  window.SiLiuI18n = {
+  window.UniTableI18n = {
     getLang,
     setLang,
     toggleLang,

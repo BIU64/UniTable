@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-End Verification Suite for SiLiu V5.0 v4.0 (c0.6) Upgrade (`S09-v0.3` & `R09-v2.3`)."""
+"""End-to-End Verification Suite for UniTable V5.0 v4.0 (c0.6) Upgrade (`S09-v0.3` & `R09-v2.3`)."""
 
 from __future__ import annotations
 
@@ -17,15 +17,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer
-from siliu.followup_engine import check_followup_closing_action, run_followup_probe
-from siliu.harness import (
+from unitable.followup_engine import check_followup_closing_action, run_followup_probe
+from unitable.harness import (
     MEMBER_GROUP_RULES_TEXT,
     OWNER_ACTION_PROTOCOL_TEXT,
     build_butler_prompt,
 )
-from siliu.policy import classify_acp_permission_request, is_within_allowed_roots
-from siliu.session_relay import archive_member_turn_to_workspace, build_fresh_session_handoff_block
-from siliu.toolkit import drain_toolkit_outbox, sync_workspace_toolkit
+from unitable.policy import classify_acp_permission_request, is_within_allowed_roots
+from unitable.session_relay import archive_member_turn_to_workspace, build_fresh_session_handoff_block
+from unitable.toolkit import drain_toolkit_outbox, sync_workspace_toolkit
 
 
 class _StubRunner:
@@ -49,7 +49,7 @@ class _StubRunner:
 
 class TestV5C06Upgrade(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="siliu_v5_c06_")
+        self._tmp = tempfile.TemporaryDirectory(prefix="unitable_v5_c06_")
         self.base = pathlib.Path(self._tmp.name)
         self.app = V5AppServer(data_dir=self.base / "data", auto_scan_on_boot=False)
         self.db = self.app.db
@@ -135,8 +135,8 @@ class TestV5C06Upgrade(unittest.TestCase):
         self.assertFalse(ok_sym)
 
         # Active blind-comparison draft folder of peer member MUST be denied even inside workspace
-        peer_draft = proj / ".siliu" / "blind_drafts" / "round-1" / "deepseek-1" / "draft.md"
-        my_draft = proj / ".siliu" / "blind_drafts" / "round-1" / "codex-1" / "draft.md"
+        peer_draft = proj / ".unitable" / "blind_drafts" / "round-1" / "deepseek-1" / "draft.md"
+        my_draft = proj / ".unitable" / "blind_drafts" / "round-1" / "codex-1" / "draft.md"
         peer_draft.parent.mkdir(parents=True)
         my_draft.parent.mkdir(parents=True)
 
@@ -160,22 +160,22 @@ class TestV5C06Upgrade(unittest.TestCase):
         self.assertEqual(dec_mine["category"], "read_only")
         self.assertTrue(dec_mine["path_ok"])
 
-    def test_02_safe_siliu_tool_whitelist_for_readonly_member(self) -> None:
+    def test_02_safe_unitable_tool_whitelist_for_readonly_member(self) -> None:
         proj = self.base / "proj_tool"
         proj.mkdir(parents=True)
         sync_workspace_toolkit(str(proj))
 
-        safe_cmd = f"{proj}/.siliu/toolkit/bin/siliu-tool models"
+        safe_cmd = f"{proj}/.unitable/toolkit/bin/unitable-tool models"
         allow_dec = classify_acp_permission_request(
             tc={"kind": "execute"},
             raw_in={"command": safe_cmd},
             title_str="bash",
             workspace_root=str(proj),
         )
-        self.assertEqual(allow_dec["category"], "siliu_tool_safe")
+        self.assertEqual(allow_dec["category"], "unitable_tool_safe")
         self.assertTrue(allow_dec["path_ok"])
 
-        chained_cmd = f"{proj}/.siliu/toolkit/bin/siliu-tool models && rm -rf /tmp/x"
+        chained_cmd = f"{proj}/.unitable/toolkit/bin/unitable-tool models && rm -rf /tmp/x"
         deny_dec = classify_acp_permission_request(
             tc={"kind": "execute"},
             raw_in={"command": chained_cmd},
@@ -391,23 +391,23 @@ class TestV5C06Upgrade(unittest.TestCase):
 
         handoff_rec = res_ho["handoff"]
 
-        # Native software receives past_sessions IDs + local .siliu/sessions/ paths
+        # Native software receives past_sessions IDs + local .unitable/sessions/ paths
         blk_nat = build_fresh_session_handoff_block(
             sw=self.db.get_software("codex"),
             handoff_record=handoff_rec,
             past_sessions=m_nat_after["past_sessions"],
         )
         self.assertIn("thread-old-101", blk_nat)
-        self.assertIn(".siliu/sessions/", blk_nat)
+        self.assertIn(".unitable/sessions/", blk_nat)
 
-        # Pure API software NEVER receives unreadable local .siliu/sessions/ paths
+        # Pure API software NEVER receives unreadable local .unitable/sessions/ paths
         blk_api = build_fresh_session_handoff_block(
             sw=self.db.get_software("api-lite"),
             handoff_record=handoff_rec,
             past_sessions=m_nat_after["past_sessions"],
         )
         self.assertIn("模块 A 已核查完毕", blk_api)
-        self.assertNotIn(".siliu/sessions/", blk_api)
+        self.assertNotIn(".unitable/sessions/", blk_api)
 
     def test_09_followup_validation_probes_and_closing_check(self) -> None:
         proj = self.base / "proj_fup"
@@ -453,7 +453,7 @@ class TestV5C06Upgrade(unittest.TestCase):
         self.assertIsNotNone(closing)
         self.assertEqual(closing["action"], "complete")
 
-    def test_10_plain_chinese_zero_jargon_and_siliu_tool_cli(self) -> None:
+    def test_10_plain_chinese_zero_jargon_and_unitable_tool_cli(self) -> None:
         banned_terms = [
             "手艺库", "挂手艺", "手艺", "收费站", "重体力", "牌面",
             "工具积木", "短路直办", "主动洗牌", "和稀泥", "规则哨兵", "黄牌预警",
@@ -481,7 +481,7 @@ class TestV5C06Upgrade(unittest.TestCase):
             custom_checklists=[{"id": "chk-demo", "title": "示例检查单", "category": "通用", "steps": ["步骤一"]}],
             models_summary_md="# 本机软件摘要\n- Codex 已连接\n",
         )
-        tool_bin = str(proj / ".siliu" / "toolkit" / "bin" / "siliu-tool")
+        tool_bin = str(proj / ".unitable" / "toolkit" / "bin" / "unitable-tool")
 
         r_models = subprocess.run([tool_bin, "models"], cwd=str(proj), capture_output=True, text=True, check=True)
         self.assertIn("Codex 已连接", r_models.stdout)
@@ -489,7 +489,7 @@ class TestV5C06Upgrade(unittest.TestCase):
         r_assets = subprocess.run([tool_bin, "assets"], cwd=str(proj), capture_output=True, text=True, check=True)
         self.assertIn("chk-demo", r_assets.stdout)
 
-        env = dict(os.environ, SILIU_OUTBOX_ID="turn-test-10")
+        env = dict(os.environ, UNITABLE_OUTBOX_ID="turn-test-10")
         subprocess.run(
             [tool_bin, "emit", '{"type":"resolve_followup","followupId":"fup-demo","action":"complete","summary":"已完成核查"}'],
             cwd=str(proj),

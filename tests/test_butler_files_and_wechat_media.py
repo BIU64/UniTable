@@ -1,5 +1,5 @@
 """Offline unit tests for Global Butler read-only cross-group file inspection,
-siliu-tool safe invocation hardening, stale Butler cwd invalidation, and
+unitable-tool safe invocation hardening, stale Butler cwd invalidation, and
 WeChat (OpenClaw iLink) AES-128-ECB CDN file/image sending.
 """
 
@@ -23,15 +23,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer  # noqa: E402
-from siliu.external_tools import (  # noqa: E402
+from unitable.external_tools import (  # noqa: E402
     WeChatILinkClient,
     aes128_ecb_decrypt_pkcs7,
     aes128_ecb_encrypt_pkcs7,
     is_allowed_wechat_cdn_url,
 )
-from siliu.policy import classify_acp_permission_request, is_safe_siliu_tool_invocation  # noqa: E402
-from siliu.tool_gateway import PlatformScope  # noqa: E402
-from siliu.toolkit import sync_workspace_toolkit, validate_action_payload  # noqa: E402
+from unitable.policy import classify_acp_permission_request, is_safe_unitable_tool_invocation  # noqa: E402
+from unitable.tool_gateway import PlatformScope  # noqa: E402
+from unitable.toolkit import sync_workspace_toolkit, validate_action_payload  # noqa: E402
 
 
 class _MockWeChatMediaServer:
@@ -236,8 +236,8 @@ class TestButlerFilesAndWeChatMedia(unittest.TestCase):
                 long_lines = [f"第 {i} 行：南京雨花石收藏市场价格、产地分布与鉴赏要点详细分析。" for i in range(1, 160)]
                 report.write_text("\n".join(long_lines), encoding="utf-8")
                 # Internal file that MUST never be exposed or sent
-                (grp_ws / ".siliu" / "blind_drafts").mkdir(parents=True)
-                (grp_ws / ".siliu" / "blind_drafts" / "secret.md").write_text("PRIVATE_DRAFT", encoding="utf-8")
+                (grp_ws / ".unitable" / "blind_drafts").mkdir(parents=True)
+                (grp_ws / ".unitable" / "blind_drafts" / "secret.md").write_text("PRIVATE_DRAFT", encoding="utf-8")
                 (grp_ws / ".env").write_text("SECRET_KEY=abc", encoding="utf-8")
                 outside_secret = tp / "outside_secret.txt"
                 outside_secret.write_text("OUTSIDE_SECRET", encoding="utf-8")
@@ -300,12 +300,12 @@ class TestButlerFilesAndWeChatMedia(unittest.TestCase):
                     self.assertIn("南京雨花石收藏现状调研报告.md", det["text"])
                     self.assertEqual(len(det["data"]["deliverables"]), 1)
 
-                    # 2. `group_files` lists report, excludes `.siliu/` and `.env`
+                    # 2. `group_files` lists report, excludes `.unitable/` and `.env`
                     gf = app.tool_gateway.call_tool(butler_scope, "group_files", {"group_ref": grp["id"]})
                     self.assertTrue(gf["ok"])
                     listed_rels = [f["rel_path"] for f in gf["data"]["files"]]
                     self.assertIn("南京雨花石收藏现状调研报告.md", listed_rels)
-                    self.assertFalse(any(".siliu" in r or ".env" in r for r in listed_rels))
+                    self.assertFalse(any(".unitable" in r or ".env" in r for r in listed_rels))
 
                     # 3. `read_group_file` supports paginated full read without 200-char truncation
                     page1 = app.tool_gateway.call_tool(
@@ -325,8 +325,8 @@ class TestButlerFilesAndWeChatMedia(unittest.TestCase):
                     )
                     self.assertIn("第 159 行", page2["text"])
 
-                    # 4. Security: Butler blocked from reading `.siliu/`, `.env`, or `../outside_secret.txt`
-                    for bad_rel in ("../outside_secret.txt", ".siliu/blind_drafts/secret.md", ".env"):
+                    # 4. Security: Butler blocked from reading `.unitable/`, `.env`, or `../outside_secret.txt`
+                    for bad_rel in ("../outside_secret.txt", ".unitable/blind_drafts/secret.md", ".env"):
                         with self.assertRaises(PermissionError):
                             app.tool_gateway.call_tool(
                                 butler_scope,
@@ -352,12 +352,12 @@ class TestButlerFilesAndWeChatMedia(unittest.TestCase):
                             {"group_ref": grp["id"], "rel_path": "南京雨花石收藏现状调研报告.md"},
                         )
 
-                    # 6. CLI `siliu-tool group-files` & `read-group-file` work end-to-end even when HTTP_PROXY is set
+                    # 6. CLI `unitable-tool group-files` & `read-group-file` work end-to-end even when HTTP_PROXY is set
                     loop = asyncio.get_running_loop()
                     p_gf = await loop.run_in_executor(
                         None,
                         lambda: subprocess.run(
-                            [sys.executable, ".siliu/toolkit/bin/siliu-tool", "group-files", grp["id"]],
+                            [sys.executable, ".unitable/toolkit/bin/unitable-tool", "group-files", grp["id"]],
                             cwd=str(butler_ws),
                             capture_output=True,
                             text=True,
@@ -429,7 +429,7 @@ class TestButlerFilesAndWeChatMedia(unittest.TestCase):
                     self.assertTrue(exec_res["ok"], exec_res)
                     self.assertEqual(len(mock.sent_messages), 3)  # file-only send with no empty caption
 
-                    # Security: block outside file, `.env`, `.siliu/`, and cross-group send by isolated group
+                    # Security: block outside file, `.env`, `.unitable/`, and cross-group send by isolated group
                     blk_out = await app.external_tools.evaluate_agent_wechat_send(
                         scope_id="butler",
                         actor_name="全局管家",
@@ -466,51 +466,51 @@ class TestButlerFilesAndWeChatMedia(unittest.TestCase):
         finally:
             mock.stop()
 
-    def test_04_siliu_tool_allowlist_cd_stderr_and_validator_file_support(self) -> None:
+    def test_04_unitable_tool_allowlist_cd_stderr_and_validator_file_support(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = pathlib.Path(tmp) / "_butler"
             ws.mkdir(parents=True)
             # Benign invocations that CLI agents commonly emit
             self.assertTrue(
-                is_safe_siliu_tool_invocation(
-                    "python3 .siliu/toolkit/bin/siliu-tool group-files grp-123",
+                is_safe_unitable_tool_invocation(
+                    "python3 .unitable/toolkit/bin/unitable-tool group-files grp-123",
                     ws,
                 )
             )
             self.assertTrue(
-                is_safe_siliu_tool_invocation(
-                    f"cd {ws} && python3 .siliu/toolkit/bin/siliu-tool read-group-file grp-123 report.md --start 0 --limit 100 2>&1",
+                is_safe_unitable_tool_invocation(
+                    f"cd {ws} && python3 .unitable/toolkit/bin/unitable-tool read-group-file grp-123 report.md --start 0 --limit 100 2>&1",
                     ws,
                 )
             )
             # Injection and traversal attempts MUST still be rejected
             self.assertFalse(
-                is_safe_siliu_tool_invocation(
-                    f"cd {tmp} && python3 .siliu/toolkit/bin/siliu-tool group-files grp-123",
+                is_safe_unitable_tool_invocation(
+                    f"cd {tmp} && python3 .unitable/toolkit/bin/unitable-tool group-files grp-123",
                     ws,
                 )
             )
             self.assertFalse(
-                is_safe_siliu_tool_invocation(
-                    "python3 .siliu/toolkit/bin/siliu-tool read-group-file grp-123 ../secret.txt",
+                is_safe_unitable_tool_invocation(
+                    "python3 .unitable/toolkit/bin/unitable-tool read-group-file grp-123 ../secret.txt",
                     ws,
                 )
             )
             self.assertFalse(
-                is_safe_siliu_tool_invocation(
-                    "python3 .siliu/toolkit/bin/siliu-tool read-group-file grp-123 .siliu/secret.md",
+                is_safe_unitable_tool_invocation(
+                    "python3 .unitable/toolkit/bin/unitable-tool read-group-file grp-123 .unitable/secret.md",
                     ws,
                 )
             )
             self.assertFalse(
-                is_safe_siliu_tool_invocation(
-                    "python3 .siliu/toolkit/bin/siliu-tool group-files grp-123 > /tmp/out.txt",
+                is_safe_unitable_tool_invocation(
+                    "python3 .unitable/toolkit/bin/unitable-tool group-files grp-123 > /tmp/out.txt",
                     ws,
                 )
             )
             self.assertFalse(
-                is_safe_siliu_tool_invocation(
-                    "python3 .siliu/toolkit/bin/siliu-tool group-files grp-123; cat /etc/passwd",
+                is_safe_unitable_tool_invocation(
+                    "python3 .unitable/toolkit/bin/unitable-tool group-files grp-123; cat /etc/passwd",
                     ws,
                 )
             )
@@ -518,18 +518,18 @@ class TestButlerFilesAndWeChatMedia(unittest.TestCase):
             # ACP classifier supports `command_line` and `title` fallback safely
             v1 = classify_acp_permission_request(
                 {"kind": "execute"},
-                {"command_line": f"cd {ws} && python3 .siliu/toolkit/bin/siliu-tool group-detail grp-1 2>&1"},
+                {"command_line": f"cd {ws} && python3 .unitable/toolkit/bin/unitable-tool group-detail grp-1 2>&1"},
                 "run command",
                 str(ws),
             )
-            self.assertEqual(v1["category"], "siliu_tool_safe")
+            self.assertEqual(v1["category"], "unitable_tool_safe")
             v2 = classify_acp_permission_request(
                 {"kind": "execute"},
                 {},
-                "python3 .siliu/toolkit/bin/siliu-tool group-files grp-1",
+                "python3 .unitable/toolkit/bin/unitable-tool group-files grp-1",
                 str(ws),
             )
-            self.assertEqual(v2["category"], "siliu_tool_safe")
+            self.assertEqual(v2["category"], "unitable_tool_safe")
 
             # Action validator accepts filePath-only or text-only, rejects empty both
             ok_file, _ = validate_action_payload(

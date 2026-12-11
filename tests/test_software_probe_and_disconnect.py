@@ -10,8 +10,8 @@ import unittest
 from unittest import mock
 
 import server
-from siliu.db import SiLiuV5DB
-from siliu.integrations import SoftwareRegistry
+from unitable.db import UniTableDB
+from unitable.integrations import SoftwareRegistry
 
 
 ROOT_DIR = pathlib.Path(__file__).resolve().parent.parent
@@ -21,7 +21,7 @@ WEB_DIR = ROOT_DIR / "web"
 class TestSoftwareProbeAndDisconnect(unittest.TestCase):
     def test_01_unconfigured_gemini_cli_is_never_spawned_in_any_scan_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            db = SiLiuV5DB(pathlib.Path(tmp))
+            db = UniTableDB(pathlib.Path(tmp))
             try:
                 reg = SoftwareRegistry(db)
                 fake_gem = str(pathlib.Path(tmp) / "fake-gemini")
@@ -36,9 +36,9 @@ class TestSoftwareProbeAndDisconnect(unittest.TestCase):
                 clean_env = {k: v for k, v in os.environ.items() if k not in ("GEMINI_API_KEY", "GOOGLE_API_KEY")}
                 with (
                     mock.patch.dict(os.environ, clean_env, clear=True),
-                    mock.patch("siliu.integrations.registry._find_exec", side_effect=_fake_find_exec),
-                    mock.patch("siliu.integrations.registry.subprocess.run") as m_sub,
-                    mock.patch("siliu.integrations.registry.AcpSessionRunner") as m_acp,
+                    mock.patch("unitable.integrations.registry._find_exec", side_effect=_fake_find_exec),
+                    mock.patch("unitable.integrations.registry.subprocess.run") as m_sub,
+                    mock.patch("unitable.integrations.registry.AcpSessionRunner") as m_acp,
                 ):
                     for mode in ("bootstrap", "manual", "periodic"):
                         reg.scan_local_softwares(mode=mode)
@@ -55,7 +55,7 @@ class TestSoftwareProbeAndDisconnect(unittest.TestCase):
 
     def test_02_periodic_scan_only_probes_connected_and_flags_disconnect_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            db = SiLiuV5DB(pathlib.Path(tmp))
+            db = UniTableDB(pathlib.Path(tmp))
             try:
                 reg = SoftwareRegistry(db)
                 db.upsert_software(
@@ -94,9 +94,9 @@ class TestSoftwareProbeAndDisconnect(unittest.TestCase):
 
                 failed_proc = mock.Mock(returncode=1, stdout="", stderr="login expired")
                 with (
-                    mock.patch("siliu.integrations.registry._find_exec", side_effect=_fake_find_exec),
-                    mock.patch("siliu.integrations.registry.subprocess.run", return_value=failed_proc) as m_sub,
-                    mock.patch("siliu.integrations.registry.AcpSessionRunner") as m_acp,
+                    mock.patch("unitable.integrations.registry._find_exec", side_effect=_fake_find_exec),
+                    mock.patch("unitable.integrations.registry.subprocess.run", return_value=failed_proc) as m_sub,
+                    mock.patch("unitable.integrations.registry.AcpSessionRunner") as m_acp,
                 ):
                     reg.scan_local_softwares(mode="periodic")
                     # Hermes was never connected, so AcpSessionRunner must never be spawned.
@@ -159,14 +159,14 @@ class TestSoftwareProbeAndDisconnect(unittest.TestCase):
                     self.assertIn("gemini-cli", [d["id"] for d in res_del["dismissed_softwares"]])
                     self.assertIsNone(app.db.get_software("gemini-cli"))
 
-                    with mock.patch("siliu.integrations.registry._find_exec", return_value=""):
+                    with mock.patch("unitable.integrations.registry._find_exec", return_value=""):
                         st_scan, res_scan = await app.route_api("POST", "/api/softwares/scan", {}, {})
                     self.assertEqual(st_scan, 200)
                     self.assertNotIn("gemini-cli", [s["id"] for s in res_scan["softwares"]])
                     self.assertIn("gemini-cli", [d["id"] for d in res_scan["dismissed_softwares"]])
 
                     # 2. Restore built-in software -> reappears and leaves dismissed list
-                    with mock.patch("siliu.integrations.registry._find_exec", return_value="/usr/local/bin/gemini"):
+                    with mock.patch("unitable.integrations.registry._find_exec", return_value="/usr/local/bin/gemini"):
                         st_rest, res_rest = await app.route_api("POST", "/api/softwares/gemini-cli/restore", {}, {})
                     self.assertEqual(st_rest, 200)
                     self.assertIn("gemini-cli", [s["id"] for s in res_rest["softwares"]])
@@ -265,7 +265,7 @@ class TestSoftwareProbeAndDisconnect(unittest.TestCase):
         self.assertIn('"Hidden Local Apps ($1)"', i18n_js)
 
     def test_06_boot_recovery_runner_reset_and_env_sanitization(self) -> None:
-        from siliu.integrations.providers import sanitize_subprocess_env
+        from unitable.integrations.providers import sanitize_subprocess_env
 
         # 1. Nested host-agent control vars are stripped while preserving regular user env
         cleaned = sanitize_subprocess_env(
@@ -291,7 +291,7 @@ class TestSoftwareProbeAndDisconnect(unittest.TestCase):
         # 2. Boot mode re-probes previously connected softwares carrying disconnect alert,
         #    never probes never-connected softwares, and clears stale runners on single recheck.
         with tempfile.TemporaryDirectory() as tmp:
-            db = SiLiuV5DB(pathlib.Path(tmp))
+            db = UniTableDB(pathlib.Path(tmp))
             try:
                 reg = SoftwareRegistry(db)
                 db.upsert_software(
@@ -335,9 +335,9 @@ class TestSoftwareProbeAndDisconnect(unittest.TestCase):
 
                 ok_proc = mock.Mock(returncode=0, stdout="gemini-2.5-flash\tFlash\ngemini-2.5-pro\tPro\n", stderr="")
                 with (
-                    mock.patch("siliu.integrations.registry._find_exec", side_effect=_fake_find_exec),
-                    mock.patch("siliu.integrations.registry.subprocess.run", return_value=ok_proc) as m_sub,
-                    mock.patch("siliu.integrations.registry.AcpSessionRunner") as m_acp,
+                    mock.patch("unitable.integrations.registry._find_exec", side_effect=_fake_find_exec),
+                    mock.patch("unitable.integrations.registry.subprocess.run", return_value=ok_proc) as m_sub,
+                    mock.patch("unitable.integrations.registry.AcpSessionRunner") as m_acp,
                 ):
                     reg.scan_local_softwares(mode="boot")
                     # Never-connected Hermes must NOT be spawned on boot

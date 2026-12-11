@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-from ..db import SiLiuV5DB
+from ..db import UniTableDB
 from .api_runner import InferenceApiRunner
 from .artifacts import collect_new_artifacts, snapshot_workspace_files
 from .cdp_client import is_cdp_port_open
@@ -430,7 +430,7 @@ def filter_hermes_acp_models(
 class SoftwareRegistry:
     """Discovers local softwares, desktop chatboxes, and web tools, and manages active runners."""
 
-    def __init__(self, db: SiLiuV5DB):
+    def __init__(self, db: UniTableDB):
         self.db = db
         self._runners: dict[str, RunnerInstance] = {}
         self._api_runner = InferenceApiRunner()

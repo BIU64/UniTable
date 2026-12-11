@@ -161,7 +161,7 @@ def parse_skill_frontmatter(raw_markdown: str) -> tuple[dict[str, Any], str]:
 
 
 def render_dsh_skill_markdown(item: dict[str, Any]) -> str:
-    """Render a SiLiu built-in or custom skill into strict DeepSeek Harness compatible `SKILL.md` format."""
+    """Render a UniTable built-in or custom skill into strict DeepSeek Harness compatible `SKILL.md` format."""
     raw_slug = str(item.get("name") or item.get("slug") or item.get("id") or "custom-skill")
     dsh_name = to_dsh_kebab_name(raw_slug, fallback="custom-skill")
     desc = str(
@@ -206,7 +206,7 @@ def render_dsh_skill_markdown(item: dict[str, Any]) -> str:
     fm_lines.extend(
         [
             "metadata:",
-            f"  siliu_id: {_quote_yaml_str(str(item.get('id') or dsh_name))}",
+            f"  unitable_id: {_quote_yaml_str(str(item.get('id') or dsh_name))}",
             f"  title_zh: {_quote_yaml_str(str(item.get('title') or dsh_name))}",
             f"  category: {_quote_yaml_str(str(item.get('category') or '通用'))}",
             f"  requires_permission: {_quote_yaml_str(req_perm)}",
@@ -378,12 +378,12 @@ def _load_skill_entry_from_file(
 
     resource_base = skill_file.parent
     resources = list_skill_resources(resource_base, exclude_file=skill_file) if is_bundle_dir else []
-    siliu_id = str(meta.get("siliu_id") or f"skill:{norm_name}")
+    unitable_id = str(meta.get("unitable_id") or f"skill:{norm_name}")
     title_zh = str(meta.get("title_zh") or fm.get("title") or norm_name)
     category = str(meta.get("category") or ("项目技能" if source_group == "project" else ("自建技能" if editable else "本机外部技能")))
 
     return {
-        "id": siliu_id,
+        "id": unitable_id,
         "name": norm_name,
         "raw_name": raw_name,
         "dsh_compatible": dsh_valid_name and bool(fm.get("description")),
@@ -481,7 +481,7 @@ def _scan_single_skill_root(
 
 def _builtin_or_custom_to_skill_dict(item: dict[str, Any], *, is_builtin: bool) -> dict[str, Any]:
     raw_slug = str(item.get("slug") or item.get("name") or item.get("id") or "skill")
-    dsh_name = to_dsh_kebab_name(raw_slug, fallback="siliu-skill")
+    dsh_name = to_dsh_kebab_name(raw_slug, fallback="unitable-skill")
     caps = list(item.get("required_capabilities") or ["text_only"])
     req_perm = str(item.get("requires_permission") or item.get("default_perm") or "").strip()
     if req_perm not in ("read", "write", "exec"):
@@ -564,9 +564,9 @@ def discover_all_skills(
             candidates.extend(_scan_single_skill_root(proj_root / ".dsh" / "skills", source_group="project", source_label="当前项目 (.dsh/skills)", rank=100))
             candidates.extend(_scan_single_skill_root(proj_root / ".agents" / "skills", source_group="project", source_label="当前项目 (.agents/skills)", rank=200))
             candidates.extend(_scan_single_skill_root(proj_root / ".claude" / "skills", source_group="project", source_label="当前项目 (.claude/skills)", rank=220))
-            candidates.extend(_scan_single_skill_root(proj_root / ".siliu" / "skills", source_group="project", source_label="当前项目 (.siliu/skills)", rank=240))
+            candidates.extend(_scan_single_skill_root(proj_root / ".unitable" / "skills", source_group="project", source_label="当前项目 (.unitable/skills)", rank=240))
 
-        # 2. SiLiu data_dir custom `SKILL.md` folder + DB custom_assets (rank 300..310)
+        # 2. UniTable data_dir custom `SKILL.md` folder + DB custom_assets (rank 300..310)
         if ddir:
             candidates.extend(_scan_single_skill_root(ddir / "skills", source_group="custom", source_label="UniTable 自建 Skills", rank=300, editable=True))
         for cust in custom_checklists or []:
@@ -724,7 +724,7 @@ def filter_skills_for_member(
         is_prio = 0 if (str(s.get("id", "")).lower() in prio_set or str(s.get("name", "")).lower() in prio_set) else 1
         # Order: priority -> project/custom/user_dsh/user_agents/builtin -> user_other plugins
         rank = int(s.get("rank", 600))
-        # Keep SiLiu built-in & user `.dsh`/`.agents` skills ahead of 70+ generic IDE plugins in compact prompt catalog!
+        # Keep UniTable built-in & user `.dsh`/`.agents` skills ahead of 70+ generic IDE plugins in compact prompt catalog!
         effective_rank = rank if s.get("source_group") != "user_other" else 750
         return (is_prio, effective_rank, str(s.get("name") or ""))
 
@@ -755,8 +755,8 @@ def build_available_skills_catalog_block(
         how_to_load = "Call `toolkit_read_asset(asset_id=\"<skill-name>\")` on demand when a skill matches your current task; never guess its full steps from the summary."
     else:
         how_to_load = (
-            "Selectively load a skill ONLY when it directly matches your current task by reading `.siliu/toolkit/skills/<name>/SKILL.md` "
-            f"(or running `{_PY_CMD} .siliu/toolkit/bin/siliu-tool read-asset <name>`); never guess full rules from the 1-line summary."
+            "Selectively load a skill ONLY when it directly matches your current task by reading `.unitable/toolkit/skills/<name>/SKILL.md` "
+            f"(or running `{_PY_CMD} .unitable/toolkit/bin/unitable-tool read-asset <name>`); never guess full rules from the 1-line summary."
         )
 
     lines = [
@@ -777,7 +777,7 @@ def build_available_skills_catalog_block(
 
     if total_discovered_count > len(selected):
         more_n = total_discovered_count - len(selected)
-        search_cmd = "`toolkit_assets(keyword=...)`" if connection_kind == "api_only" else f"`{_PY_CMD} .siliu/toolkit/bin/siliu-tool assets <keyword>`"
+        search_cmd = "`toolkit_assets(keyword=...)`" if connection_kind == "api_only" else f"`{_PY_CMD} .unitable/toolkit/bin/unitable-tool assets <keyword>`"
         lines.append(f"({more_n} additional local skills omitted from compact header; search via {search_cmd} if needed.)")
     lines.append("</available_skills>")
     return "\n".join(lines)
@@ -796,7 +796,7 @@ def lookup_and_render_skill(
     """Find a skill by ID, `SKILL.md` `name`, slug, or title, and return `(ok, rendered_xml_or_err, skill_dict)`."""
     q = str(query_id_or_name or "").strip().lower()
     if not q:
-        return False, "请提供要读取的 Skill 名称或编号（先用 toolkit_assets / siliu-tool assets 查看）。", None
+        return False, "请提供要读取的 Skill 名称或编号（先用 toolkit_assets / unitable-tool assets 查看）。", None
 
     all_skills = discover_all_skills(
         workspace_root=workspace_root,

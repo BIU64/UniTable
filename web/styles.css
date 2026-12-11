@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SiLiu V5.0 Branch-C Stylesheet — S07 Tactile Pale-Gray × Obsidian-Black
+   UniTable Workbench Stylesheet — S07 Tactile Pale-Gray × Obsidian-Black
    Design System: 质感淡灰 (Light) × 沉稳墨黑 (Dark)
    ========================================================================== */
 
@@ -1725,7 +1725,7 @@ pre {
 
 .avatar-status-dot.is-running {
   background: var(--ok);
-  animation: siliuStatusBreath 2.2s ease-in-out infinite;
+  animation: unitableStatusBreath 2.2s ease-in-out infinite;
 }
 
 .avatar-status-dot.is-waiting {
@@ -1741,7 +1741,7 @@ pre {
   background: var(--text-muted);
 }
 
-@keyframes siliuStatusBreath {
+@keyframes unitableStatusBreath {
   0%, 100% {
     opacity: 1;
     transform: scale(1);
@@ -3995,7 +3995,7 @@ body.show-card-badges .debug-card-tag {
 }
 
 /* Native <progress> — Monochrome Brand Solid + Low-Quota Amber/Red Alert */
-progress.siliu-progress {
+progress.unitable-progress {
   appearance: none;
   border: 0 solid;
   inline-size: 100%;
@@ -4006,34 +4006,34 @@ progress.siliu-progress {
   display: block;
 }
 
-progress.siliu-progress::-webkit-progress-bar {
+progress.unitable-progress::-webkit-progress-bar {
   background-color: transparent;
 }
 
-progress.siliu-progress::-webkit-progress-value {
+progress.unitable-progress::-webkit-progress-value {
   background-color: var(--brand-solid);
   border-radius: 999px;
   transition: inline-size 0.2s ease;
 }
 
-progress.siliu-progress::-moz-progress-bar {
+progress.unitable-progress::-moz-progress-bar {
   background-color: var(--brand-solid);
   border-radius: 999px;
 }
 
-progress.siliu-progress.warn::-webkit-progress-value {
+progress.unitable-progress.warn::-webkit-progress-value {
   background-color: var(--warn-border);
 }
 
-progress.siliu-progress.warn::-moz-progress-bar {
+progress.unitable-progress.warn::-moz-progress-bar {
   background-color: var(--warn-border);
 }
 
-progress.siliu-progress.low::-webkit-progress-value {
+progress.unitable-progress.low::-webkit-progress-value {
   background-color: var(--danger);
 }
 
-progress.siliu-progress.low::-moz-progress-bar {
+progress.unitable-progress.low::-moz-progress-bar {
   background-color: var(--danger);
 }
 
@@ -5571,7 +5571,7 @@ html.is-dragging-queue * {
 }
 
 /* Rich Media Hover Preview Popover (Single Image & +N Multi-Image Grid, WCAG 1.4.13) */
-.siliu-media-hovercard {
+.unitable-media-hovercard {
   inset: auto;
   margin: 0;
   padding: 8px;
@@ -5584,7 +5584,7 @@ html.is-dragging-queue * {
   z-index: 9998;
 }
 
-.siliu-media-hovercard .mhc-single-img {
+.unitable-media-hovercard .mhc-single-img {
   display: block;
   max-inline-size: 260px;
   max-block-size: 180px;
@@ -5594,7 +5594,7 @@ html.is-dragging-queue * {
   cursor: zoom-in;
 }
 
-.siliu-media-hovercard .mhc-caption {
+.unitable-media-hovercard .mhc-caption {
   margin-block-start: 6px;
   font-size: 0.71875rem;
   color: var(--text-muted);
@@ -5604,20 +5604,20 @@ html.is-dragging-queue * {
   max-inline-size: 260px;
 }
 
-.siliu-media-hovercard .mhc-grid-title {
+.unitable-media-hovercard .mhc-grid-title {
   font-size: 0.71875rem;
   font-weight: 600;
   color: var(--text-secondary);
   margin-block-end: 6px;
 }
 
-.siliu-media-hovercard .mhc-grid {
+.unitable-media-hovercard .mhc-grid {
   display: grid;
   grid-template-columns: repeat(3, 72px);
   gap: 6px;
 }
 
-.siliu-media-hovercard .mhc-grid-item {
+.unitable-media-hovercard .mhc-grid-item {
   inline-size: 72px;
   block-size: 56px;
   border-radius: 6px;
@@ -5628,7 +5628,7 @@ html.is-dragging-queue * {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .siliu-media-hovercard {
+  .unitable-media-hovercard {
     transition: opacity 0.14s ease, transform 0.14s ease, display 0.14s ease, overlay 0.14s ease;
     transition-behavior: allow-discrete;
   }
@@ -5708,7 +5708,7 @@ html.is-dragging-queue * {
 }
 
 /* Shared Hover Tooltip Pill & Structured Group Hovercard (WCAG 1.4.13 Dismissible, Hoverable, Persistent) */
-.siliu-hover-tooltip {
+.unitable-hover-tooltip {
   inset: auto;
   margin: 0;
   padding: 5px 10px;
@@ -5727,7 +5727,7 @@ html.is-dragging-queue * {
   opacity: 0;
 }
 
-.siliu-hover-tooltip.is-group-card {
+.unitable-hover-tooltip.is-group-card {
   padding: 12px 14px;
   min-inline-size: 224px;
   max-inline-size: min(320px, calc(100vw - 24px));
@@ -5740,27 +5740,27 @@ html.is-dragging-queue * {
   transform: translateX(-4px);
 }
 
-.siliu-hover-tooltip:not([hidden]) {
+.unitable-hover-tooltip:not([hidden]) {
   opacity: 1;
 }
 
-.siliu-hover-tooltip.is-group-card:not([hidden]) {
+.unitable-hover-tooltip.is-group-card:not([hidden]) {
   transform: translateX(0);
 }
 
 @starting-style {
-  .siliu-hover-tooltip:not([hidden]) {
+  .unitable-hover-tooltip:not([hidden]) {
     opacity: 0;
   }
 
-  .siliu-hover-tooltip.is-group-card:not([hidden]) {
+  .unitable-hover-tooltip.is-group-card:not([hidden]) {
     opacity: 0;
     transform: translateX(-4px);
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .siliu-hover-tooltip {
+  .unitable-hover-tooltip {
     transition:
       opacity var(--dur-fast) var(--ease-out),
       transform var(--dur-fast) var(--ease-out),
@@ -5771,8 +5771,8 @@ html.is-dragging-queue * {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .siliu-hover-tooltip,
-  .siliu-hover-tooltip.is-group-card {
+  .unitable-hover-tooltip,
+  .unitable-hover-tooltip.is-group-card {
     transform: none;
     transition-duration: 0.01ms;
   }
@@ -6813,7 +6813,7 @@ html.is-dragging-queue * {
 }
 
 /* Collapsed Raw Platform Action Fallback (P1-2) */
-.siliu-raw-action-fold {
+.unitable-raw-action-fold {
   margin: 4px 0;
   padding: 4px 9px;
   border-radius: 7px;
@@ -6823,7 +6823,7 @@ html.is-dragging-queue * {
   color: var(--text-muted);
 }
 
-.siliu-raw-action-fold summary {
+.unitable-raw-action-fold summary {
   cursor: pointer;
   user-select: none;
 }
@@ -7125,7 +7125,7 @@ dialog::backdrop {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  animation: siliu-toast-enter var(--dur-normal) var(--ease-out);
+  animation: unitable-toast-enter var(--dur-normal) var(--ease-out);
 }
 
 .pnm-drop-row {
@@ -8344,15 +8344,15 @@ details[open] > summary .ui-chev {
 .tabs-bar,
 .tabs-single-row {
   position: relative;
-  anchor-scope: --siliu-active-tab;
+  anchor-scope: --unitable-active-tab;
 }
 
 .tabs-bar [role="tab"][aria-selected="true"],
 .tabs-single-row [role="tab"][aria-selected="true"] {
-  anchor-name: --siliu-active-tab;
+  anchor-name: --unitable-active-tab;
 }
 
-@supports (position-anchor: --siliu-active-tab) {
+@supports (position-anchor: --unitable-active-tab) {
   .tabs-bar [role="tab"][aria-selected="true"]::after,
   .tabs-single-row [role="tab"][aria-selected="true"]::after {
     display: none;
@@ -8363,7 +8363,7 @@ details[open] > summary .ui-chev {
     content: "";
     position: absolute;
     pointer-events: none;
-    position-anchor: --siliu-active-tab;
+    position-anchor: --unitable-active-tab;
     inset-inline: calc(anchor(start) + 8px) calc(anchor(end) + 8px);
     inset-block-end: 0;
     border-block-end: 2px solid var(--brand-solid);
@@ -8439,7 +8439,7 @@ details[open] > summary .ui-chev {
     transition: none !important;
   }
 
-  @keyframes siliu-dot-breathe {
+  @keyframes unitable-dot-breathe {
     0%, 100% {
       opacity: 1;
     }
@@ -8449,7 +8449,7 @@ details[open] > summary .ui-chev {
   }
 
   .status-dot.running {
-    animation: siliu-dot-breathe 2.2s ease-in-out infinite;
+    animation: unitable-dot-breathe 2.2s ease-in-out infinite;
   }
 }
 
@@ -8494,7 +8494,7 @@ details[open] > summary .ui-chev {
 }
 
 /* 7. 1.5s Soft Fade Jump Highlight (X-12) */
-@keyframes siliu-soft-highlight {
+@keyframes unitable-soft-highlight {
   0% {
     background-color: color-mix(in oklab, var(--brand-solid) 12%, var(--bg-surface));
     box-shadow: 0 0 0 2px color-mix(in oklab, var(--brand-solid) 26%, transparent);
@@ -8507,7 +8507,7 @@ details[open] > summary .ui-chev {
 
 .highlight-flash {
   border-radius: 10px;
-  animation: siliu-soft-highlight var(--dur-hold) var(--ease-out) forwards;
+  animation: unitable-soft-highlight var(--dur-hold) var(--ease-out) forwards;
 }
 
 /* 8. Full-Composer Dragover Dropzone Prompt & Uploading Placeholder (X-15) */
@@ -8540,7 +8540,7 @@ details[open] > summary .ui-chev {
   padding-inline: 10px;
 }
 
-@keyframes siliu-spin {
+@keyframes unitable-spin {
   to {
     transform: rotate(360deg);
   }
@@ -8552,7 +8552,7 @@ details[open] > summary .ui-chev {
   border-radius: 50%;
   border: 1.75px solid var(--border-strong);
   border-block-start-color: var(--brand-solid);
-  animation: siliu-spin 0.75s linear infinite;
+  animation: unitable-spin 0.75s linear infinite;
 }
 
 /* 9. Inline Button Completion State, Dirty Form Indicator & Top-Layer Transitions (X-16, X-17, X-18a) */
@@ -8661,10 +8661,10 @@ dialog.modal-dialog[open]::backdrop {
 }
 
 .toast-item {
-  animation: siliu-toast-enter var(--dur-normal) var(--ease-out);
+  animation: unitable-toast-enter var(--dur-normal) var(--ease-out);
 }
 
-@keyframes siliu-toast-enter {
+@keyframes unitable-toast-enter {
   from {
     opacity: 0;
     transform: translateY(-6px);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic Core Mechanism Verification Suite for SiLiu V5.0 (Branch C)."""
+"""Deterministic Core Mechanism Verification Suite for UniTable V5.0 (Branch C)."""
 
 from __future__ import annotations
 
@@ -14,19 +14,19 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from siliu.connectors import SoftwareRegistry
-from siliu.db import SiLiuV5DB
-from siliu.harness import build_delivery_package, extract_siliu_actions, verify_brief_quotes
-from siliu.orchestrator import V5Orchestrator
-from siliu.toolkit import drain_toolkit_outbox, normalize_to_outline, summarize_message_for_fold, sync_workspace_toolkit
-from siliu.workspace import WorkspaceManager
+from unitable.connectors import SoftwareRegistry
+from unitable.db import UniTableDB
+from unitable.harness import build_delivery_package, extract_unitable_actions, verify_brief_quotes
+from unitable.orchestrator import V5Orchestrator
+from unitable.toolkit import drain_toolkit_outbox, normalize_to_outline, summarize_message_for_fold, sync_workspace_toolkit
+from unitable.workspace import WorkspaceManager
 
 
 class TestV5CoreMechanisms(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="siliu_v5_core_")
+        self._tmp = tempfile.TemporaryDirectory(prefix="unitable_v5_core_")
         self.base = pathlib.Path(self._tmp.name)
-        self.db = SiLiuV5DB(self.base / "data")
+        self.db = UniTableDB(self.base / "data")
         self.ws = WorkspaceManager(self.db)
         self.reg = SoftwareRegistry(self.db)
         self.orch = V5Orchestrator(self.db, self.reg, self.ws)
@@ -43,10 +43,10 @@ class TestV5CoreMechanisms(unittest.TestCase):
         log_path = self.ws.ensure_public_log(str(proj), "支付改造组", "完成防重复退款")
         self.assertTrue(log_path.exists())
         gi = (proj / ".gitignore").read_text(encoding="utf-8")
-        self.assertIn(".siliu/", gi)
+        self.assertIn(".unitable/", gi)
 
         rel = self.ws.append_public_log(str(proj), "支付改造组", 1, "我", "", "10:05", "请先检查 refund.py")
-        self.assertEqual(rel, ".siliu/群聊记录-支付改造组.md")
+        self.assertEqual(rel, ".unitable/群聊记录-支付改造组.md")
         txt = log_path.read_text(encoding="utf-8")
         self.assertIn("#1", txt)
         self.assertIn("请先检查 refund.py", txt)
@@ -63,19 +63,19 @@ class TestV5CoreMechanisms(unittest.TestCase):
         m2 = self.db.add_message({"group_id": grp["id"], "sender_id": "user", "sender_name": "我", "text": "@codex-1 请处理接口"})
         all_msgs = self.db.list_messages(grp["id"])
 
-        # 1) Related scope folds >300-char unrelated message in Layer 2 with inline pointer to .siliu/ log, and never puts user turn in Layer 1
+        # 1) Related scope folds >300-char unrelated message in Layer 2 with inline pointer to .unitable/ log, and never puts user turn in Layer 1
         pkg_rel = build_delivery_package(
             group=grp,
             member=m_rel,
             all_messages=all_msgs,
             direct_user_texts=["请按要求修改"],
-            public_log_rel_path=".siliu/群聊记录-上下文组.md",
+            public_log_rel_path=".unitable/群聊记录-上下文组.md",
             pref_summary="偏好简洁",
         )
         self.assertEqual(pkg_rel["parts"]["version"], "v2_3layer")
         self.assertNotIn("请按要求修改", pkg_rel["parts"]["layer_state"])
         self.assertIn("[Folded unrelated long message]", pkg_rel["parts"]["layer_missed"])
-        self.assertIn(".siliu/群聊记录-上下文组.md", pkg_rel["parts"]["layer_missed"])
+        self.assertIn(".unitable/群聊记录-上下文组.md", pkg_rel["parts"]["layer_missed"])
         self.assertIn("@codex-1 请处理接口", pkg_rel["parts"]["layer_missed"])
         self.assertIn("请按要求修改", pkg_rel["parts"]["layer_turn"])
 
@@ -85,7 +85,7 @@ class TestV5CoreMechanisms(unittest.TestCase):
             member=m_full,
             all_messages=all_msgs,
             direct_user_texts=["请全局把关"],
-            public_log_rel_path=".siliu/群聊记录-上下文组.md",
+            public_log_rel_path=".unitable/群聊记录-上下文组.md",
         )
         self.assertNotIn("[Folded unrelated long message]", pkg_full["parts"]["layer_missed"])
         self.assertIn(long_unrelated, pkg_full["parts"]["layer_missed"])
@@ -112,7 +112,7 @@ class TestV5CoreMechanisms(unittest.TestCase):
             member=m_rel_t2,
             all_messages=self.db.list_messages(grp["id"]),
             direct_user_texts=["第二轮直接追问"],
-            public_log_rel_path=".siliu/群聊记录-上下文组.md",
+            public_log_rel_path=".unitable/群聊记录-上下文组.md",
             pref_summary="偏好简洁",
         )
         self.assertEqual(pkg_pure["parts"]["layer_state"], "")
@@ -644,7 +644,7 @@ class TestV5CoreMechanisms(unittest.TestCase):
         self.assertIn("js/enemies.js", fold_sum)
 
     def test_14_progressive_toolkit_cli_and_universal_widget_callback(self) -> None:
-        """Verify S08 Ch 2 & Ch 3: `.siliu/toolkit/` progressive files, `siliu-tool` CLI, worker `choice_card` without waking Owner, and callback."""
+        """Verify S08 Ch 2 & Ch 3: `.unitable/toolkit/` progressive files, `unitable-tool` CLI, worker `choice_card` without waking Owner, and callback."""
         import subprocess
 
         grp = self.db.create_group({"name": "组件库验证组", "goal": "验证全员组件库与按需目录", "dispatch_mode": "plan"})
@@ -656,23 +656,23 @@ class TestV5CoreMechanisms(unittest.TestCase):
         m1 = self.db.add_message({"group_id": grp["id"], "sender_id": "user", "sender_name": "我", "text": "第一条测试消息内容"})
         self.ws.append_public_log(grp["folder_path"], grp["name"], m1["msg_no"], m1["sender_name"], "", m1["time_str"], m1["text"])
 
-        tk_dir = pathlib.Path(grp["folder_path"]) / ".siliu" / "toolkit"
+        tk_dir = pathlib.Path(grp["folder_path"]) / ".unitable" / "toolkit"
         self.assertTrue((tk_dir / "INDEX.md").exists())
         self.assertTrue((tk_dir / "ui" / "choice-card.md").exists())
         self.assertTrue((tk_dir / "prefs" / "PREFS_INDEX.md").exists())
-        cli_bin = tk_dir / "bin" / "siliu-tool"
+        cli_bin = tk_dir / "bin" / "unitable-tool"
         self.assertTrue(cli_bin.exists())
 
-        # 1) Test `siliu-tool read-messages 1`
+        # 1) Test `unitable-tool read-messages 1`
         r_read = subprocess.run([sys.executable, str(cli_bin), "read-messages", "1"], capture_output=True, text=True, check=True)
         self.assertIn("第一条测试消息内容", r_read.stdout)
 
-        # 2) Test `siliu-tool validate` catches missing required fields
+        # 2) Test `unitable-tool validate` catches missing required fields
         r_bad = subprocess.run([sys.executable, str(cli_bin), "validate", '{"type":"choice_card","title":"缺选项"}'], capture_output=True, text=True)
         self.assertNotEqual(r_bad.returncode, 0)
         self.assertIn("缺少必填字段", r_bad.stderr)
 
-        # 3) Test `siliu-tool emit` + `drain_toolkit_outbox` + worker emitting `choice_card`
+        # 3) Test `unitable-tool emit` + `drain_toolkit_outbox` + worker emitting `choice_card`
         valid_json = '{"type":"choice_card","title":"存储路线选择","options":[{"id":"A","label":"SQLite","recommended":true},{"id":"B","label":"JSON"}]}'
         r_emit = subprocess.run([sys.executable, str(cli_bin), "emit", valid_json], capture_output=True, text=True, check=True)
         self.assertIn("已校验并提交", r_emit.stdout)
@@ -700,8 +700,8 @@ class TestV5CoreMechanisms(unittest.TestCase):
         all_msgs = self.db.list_messages(grp["id"])
         self.assertTrue(any("@codex-1" in (m.get("text") or "") and "SQLite" in (m.get("text") or "") for m in all_msgs))
 
-        # Also verify `siliu-ui` fence extraction
-        clean_t, acts = extract_siliu_actions('请看预览：\n```siliu-ui\n{"type":"sandbox_preview","title":"HUD","html":"<b>OK</b>"}\n```')
+        # Also verify `unitable-ui` fence extraction
+        clean_t, acts = extract_unitable_actions('请看预览：\n```unitable-ui\n{"type":"sandbox_preview","title":"HUD","html":"<b>OK</b>"}\n```')
         self.assertEqual(clean_t, "请看预览：")
         self.assertEqual(len(acts), 1)
         self.assertEqual(acts[0]["type"], "sandbox_preview")
@@ -748,7 +748,7 @@ class TestV5CoreMechanisms(unittest.TestCase):
 
     def test_16_boot_orphan_recovery_live_progress_and_retry(self) -> None:
         """Verify D-41: boot orphan healing, ACP/Codex tool telemetry summaries, and 1-click retry_member_message."""
-        from siliu.connectors import _summarize_acp_tool_event, _summarize_codex_item_event
+        from unitable.connectors import _summarize_acp_tool_event, _summarize_codex_item_event
 
         acp_info = _summarize_acp_tool_event(
             {"sessionUpdate": "tool_call", "title": "Write file", "kind": "edit", "locations": [{"path": "/tmp/proj/js/enemies.js"}]},
@@ -798,7 +798,7 @@ class TestV5CoreMechanisms(unittest.TestCase):
         )
 
         # Re-opening DB triggers recover_orphaned_runtime_state() automatically
-        db2 = SiLiuV5DB(self.base / "data")
+        db2 = UniTableDB(self.base / "data")
         try:
             healed_mem = db2.get_member(worker["id"])
             assert healed_mem is not None
@@ -972,7 +972,7 @@ class TestV5CoreMechanisms(unittest.TestCase):
 
     def test_18_model_capability_specs_and_staged_sequential_queue(self) -> None:
         """Verify D-43: Per-model exact effort capability table + composer top staged queue sequential 1-by-1 drain."""
-        from siliu.model_catalog import build_software_model_specs, resolve_member_model_and_effort
+        from unitable.model_catalog import build_software_model_specs, resolve_member_model_and_effort
 
         agy_sw = {
             "id": "antigravity",
@@ -1218,7 +1218,7 @@ class TestV5CoreMechanisms(unittest.TestCase):
                 if "顺便问下整体思路" in prompt:
                     owner_interject_started.set()
                     await release_owner_interject.wait()
-                    # Plain-text reply with NO siliu-action (`actions == []`)!
+                    # Plain-text reply with NO unitable-action (`actions == []`)!
                     return {"text": "整体思路是先完成接口层再做回归验证。", "tokens": 18}
                 if "just finished turn #" in prompt or "finished their turns while you were responding" in prompt:
                     owner_audit_prompts.append(prompt)
@@ -1514,7 +1514,7 @@ class TestV5CoreMechanisms(unittest.TestCase):
                     # Structured `dispatch_step` while `codex-1` is RUNNING!
                     return {
                         "text": "收到，codex-1 当前正在忙，我先生成指向它的交办任务排入队列，你可以等它做完自动接续，也可以手动点立刻打断发送。\n"
-                        "```siliu-action\n"
+                        "```unitable-action\n"
                         '{"type":"dispatch_step","targetMember":"codex-1","stepIndex":0,"brief":{"task":"把登录接口超时时间调整为 30 秒","criteria":"配置改为 30 秒并通过单测"}}\n'
                         "```",
                         "tokens": 25,

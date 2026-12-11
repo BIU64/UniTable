@@ -43,7 +43,7 @@ INCOMPLETE_DOWNLOAD_SUFFIXES: tuple[str, ...] = (
 
 IGNORED_DIR_NAMES: set[str] = {
     ".git",
-    ".siliu",
+    ".unitable",
     "node_modules",
     "__pycache__",
     ".venv",

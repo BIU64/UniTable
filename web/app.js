@@ -103,7 +103,7 @@
 
   function fmtTok(n) {
     const num = Number(n || 0);
-    if (window.SiLiuI18n && window.SiLiuI18n.getLang() === "en") {
+    if (window.UniTableI18n && window.UniTableI18n.getLang() === "en") {
       if (num >= 1000000) return `${(num / 1000000).toFixed(2)}M`;
       if (num >= 1000) return `${(num / 1000).toFixed(1)}K`;
       return String(num);
@@ -836,9 +836,9 @@
     for (const seg of segments) {
       if (seg.kind === "code") {
         const langLow = String(seg.lang || "").trim().toLowerCase();
-        if (langLow === "siliu-action" || langLow === "siliu_action") {
+        if (langLow === "unitable-action" || langLow === "unitable_action") {
           out.push(
-            `<details class="siliu-raw-action-fold"><summary>已执行的平台指令（点击展开详情）</summary><pre class="md-code-block" role="region" aria-label="平台指令" tabindex="0"><code>${esc(seg.val)}</code></pre></details>`
+            `<details class="unitable-raw-action-fold"><summary>已执行的平台指令（点击展开详情）</summary><pre class="md-code-block" role="region" aria-label="平台指令" tabindex="0"><code>${esc(seg.val)}</code></pre></details>`
           );
           continue;
         }
@@ -985,11 +985,11 @@
     const ov = $("#unitable-auth-overlay");
     if (!ov) return;
     STATE.authRequired = true;
-    const isEn = window.SiLiuI18n && window.SiLiuI18n.getLang() === "en";
+    const isEn = window.UniTableI18n && window.UniTableI18n.getLang() === "en";
     const errEl = $("#auth-gate-error");
     if (errEl) {
       if (errText) {
-        errEl.textContent = window.SiLiuI18n && isEn ? window.SiLiuI18n.translate(errText) : errText;
+        errEl.textContent = window.UniTableI18n && isEn ? window.UniTableI18n.translate(errText) : errText;
         errEl.hidden = false;
       } else {
         errEl.textContent = "";
@@ -997,7 +997,7 @@
       }
     }
     ov.hidden = false;
-    window.SiLiuI18n?.scheduleApplyDom?.();
+    window.UniTableI18n?.scheduleApplyDom?.();
     setTimeout(() => $("#inp-auth-token")?.focus(), 40);
   }
 
@@ -1043,7 +1043,7 @@
 
   function toast(msg, ms = 3400) {
     const displayMsg =
-      window.SiLiuI18n && window.SiLiuI18n.getLang() === "en" ? window.SiLiuI18n.translate(String(msg ?? "")) : String(msg ?? "");
+      window.UniTableI18n && window.UniTableI18n.getLang() === "en" ? window.UniTableI18n.translate(String(msg ?? "")) : String(msg ?? "");
     const stack = $("#toast-stack");
     const sr = $("#sr-announcer");
     if (sr) sr.textContent = displayMsg;
@@ -1055,7 +1055,7 @@
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "toast-close-btn";
-    closeBtn.setAttribute("aria-label", window.SiLiuI18n ? window.SiLiuI18n.t("关闭通知", "Dismiss notification") : "关闭通知");
+    closeBtn.setAttribute("aria-label", window.UniTableI18n ? window.UniTableI18n.t("关闭通知", "Dismiss notification") : "关闭通知");
     closeBtn.textContent = "✕";
     closeBtn.addEventListener("click", () => el.remove());
     el.append(span, closeBtn);
@@ -1269,8 +1269,8 @@
   // -------------------- Sidebar Relative Time & Group Hovercard Helpers (`Y-15`) --------------------
   function getUiLang() {
     const lang =
-      window.SiLiuI18n && typeof window.SiLiuI18n.getLang === "function"
-        ? window.SiLiuI18n.getLang()
+      window.UniTableI18n && typeof window.UniTableI18n.getLang === "function"
+        ? window.UniTableI18n.getLang()
         : document.documentElement.lang || STATE.settings?.ui_lang || "zh-CN";
     return String(lang).toLowerCase().startsWith("en") ? "en" : "zh-CN";
   }
@@ -1374,7 +1374,7 @@
 
   // -------------------- Accessible Hover Tooltip & Group Hovercard (WCAG 1.4.13: Dismissible, Hoverable, Persistent) --------------------
   function initHoverTooltips() {
-    const tip = $("#siliu-hover-tooltip");
+    const tip = $("#unitable-hover-tooltip");
     if (!tip) return;
     let activeAnchor = null;
     let pendingAnchor = null;
@@ -1568,7 +1568,7 @@
 
   // -------------------- Rich Media Hover Preview Popover (Single Image & +N Grid, WCAG 1.4.13) --------------------
   function initMediaHovercards() {
-    const card = $("#siliu-media-hovercard");
+    const card = $("#unitable-media-hovercard");
     if (!card) return;
     let activeAnchor = null;
     let hideTimer = null;
@@ -2439,7 +2439,7 @@
     const txt = $("#ws-disconnect-text");
     if (!bar) return;
     if (txt) {
-      txt.textContent = window.SiLiuI18n && window.SiLiuI18n.getLang() === "en" ? window.SiLiuI18n.translate(textZh) : textZh;
+      txt.textContent = window.UniTableI18n && window.UniTableI18n.getLang() === "en" ? window.UniTableI18n.translate(textZh) : textZh;
     }
     bar.hidden = !visible;
   }
@@ -2450,7 +2450,7 @@
     if (!bar) return;
     if (visible && txt) {
       const msg = errMsg ? `工作台初始化失败：${errMsg}` : "工作台初始化失败，请检查本地服务是否正在运行。";
-      txt.textContent = window.SiLiuI18n && window.SiLiuI18n.getLang() === "en" ? window.SiLiuI18n.translate(msg) : msg;
+      txt.textContent = window.UniTableI18n && window.UniTableI18n.getLang() === "en" ? window.UniTableI18n.translate(msg) : msg;
     }
     bar.hidden = !visible;
   }
@@ -2480,8 +2480,8 @@
     STATE.webToolPresets = data.web_tool_presets || [];
     STATE.folderConflicts = data.folder_conflicts || [];
     STATE.serverDebugMode = Boolean(data.debug_mode);
-    if (data.settings && data.settings.ui_lang && window.SiLiuI18n) {
-      window.SiLiuI18n.setLang(data.settings.ui_lang, { silent: true });
+    if (data.settings && data.settings.ui_lang && window.UniTableI18n) {
+      window.UniTableI18n.setLang(data.settings.ui_lang, { silent: true });
     }
     applyDebugModeUi();
     $("#chk-activity-top").checked = STATE.settings.sort_activity_top !== false;
@@ -2624,7 +2624,7 @@
       STATE.streamJumpCounts[scope] = (STATE.streamJumpCounts[scope] || 0) + 1;
     }
     const cnt = STATE.streamJumpCounts[scope] || 0;
-    const tr = window.SiLiuI18n ? window.SiLiuI18n.t : (zh) => zh;
+    const tr = window.UniTableI18n ? window.UniTableI18n.t : (zh) => zh;
     btn.textContent =
       cnt > 0
         ? tr(`↓ ${cnt} 条新回复 · 跳到底部`, `↓ ${cnt} new replies · Jump to bottom`)
@@ -2781,7 +2781,7 @@
             const box = $("#group-chat-scroll");
             if (!isExisted && gCur && box && STATE.filterMode === "all" && box.dataset.renderedGroupId === String(gid)) {
               box.appendChild(buildGroupMessageRow(gCur, ev.message));
-              window.SiLiuV4Workbench?.renderPinnedNeedsMeBar();
+              window.UniTableWorkbench?.renderPinnedNeedsMeBar();
             } else {
               renderGroupChat(false);
             }
@@ -2806,7 +2806,7 @@
           const existingNode = gCur ? $(`#group-chat-scroll [data-msg-id="${ev.message.id}"]`) || $(`#msg-no-${ev.message.msg_no}`) : null;
           if (gCur && existingNode && STATE.filterMode === "all") {
             existingNode.replaceWith(buildGroupMessageRow(gCur, ev.message));
-            window.SiLiuV4Workbench?.renderPinnedNeedsMeBar();
+            window.UniTableWorkbench?.renderPinnedNeedsMeBar();
           } else {
             renderGroupChat(false);
           }
@@ -2899,18 +2899,18 @@
       }
       case "model_profiles_updated": {
         if (ev.profiles) STATE.modelProfiles = ev.profiles;
-        if (STATE.view === "settings") window.SiLiuV4Workbench?.renderModelProfilesStudio?.(false);
+        if (STATE.view === "settings") window.UniTableWorkbench?.renderModelProfilesStudio?.(false);
         break;
       }
       case "tools_catalog_updated": {
         if (ev.tools_catalog) STATE.toolsCatalog = ev.tools_catalog;
-        if (STATE.view === "settings") window.SiLiuV4Workbench?.renderToolsCenter();
+        if (STATE.view === "settings") window.UniTableWorkbench?.renderToolsCenter();
         break;
       }
       case "external_tools_updated": {
         if (ev.wechat) STATE.wechatOpenclaw = ev.wechat;
         if (STATE.view === "settings") {
-          window.SiLiuV4Workbench?.renderToolsCenter();
+          window.UniTableWorkbench?.renderToolsCenter();
           if (STATE.activeSettingsSection === "notifications") renderUserCommSettings();
         }
         break;
@@ -3019,7 +3019,7 @@
       if (el) el.hidden = k !== clean;
     });
     if (clean === "tools") {
-      window.SiLiuV4Workbench?.renderToolsCenter();
+      window.UniTableWorkbench?.renderToolsCenter();
     } else if (clean === "notifications") {
       renderUserCommSettings();
     }
@@ -3061,7 +3061,7 @@
       api("/api/tools/catalog").then((r) => {
         if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
         if (r.wechat_openclaw) STATE.wechatOpenclaw = r.wechat_openclaw;
-        window.SiLiuV4Workbench?.renderToolsCenter();
+        window.UniTableWorkbench?.renderToolsCenter();
       }).catch(() => {}),
       api("/api/user-comm/settings").then((r) => {
         if (r.user_comm) STATE.userComm = r.user_comm;
@@ -3090,7 +3090,7 @@
         }
       }, 120);
     }
-    window.SiLiuI18n?.scheduleApplyDom();
+    window.UniTableI18n?.scheduleApplyDom();
   }
 
   function openButlerFromWorkflow() {
@@ -3178,7 +3178,7 @@
     }
     $("#app-shell").classList.toggle("right-collapsed", STATE.rightCollapsed);
     syncRightSidebarButtons();
-    window.SiLiuI18n?.scheduleApplyDom();
+    window.UniTableI18n?.scheduleApplyDom();
   }
 
   async function switchToButler() {
@@ -3768,7 +3768,7 @@
     if (scrollBottom) box.scrollTop = box.scrollHeight;
     renderButlerQueueDock();
     updateButlerComposerButtons();
-    window.SiLiuV4Workbench?.renderButlerNeedsMeAndChoice?.();
+    window.UniTableWorkbench?.renderButlerNeedsMeAndChoice?.();
   }
 
   function buildCollapsedCardBar(cardUid, summaryText, statusKind, extraBtnDef, onRerender) {
@@ -3840,8 +3840,8 @@
       c.card_kind === "snapshot_card" ||
       (c.card_kind === "data_view_card" && !c.selectable);
     const activeDockedUid =
-      isPending && ctxMeta && window.SiLiuV4Workbench?.getActiveDockedChoiceUid
-        ? window.SiLiuV4Workbench.getActiveDockedChoiceUid(ctxMeta.scope || "group", ctxMeta.groupId || "")
+      isPending && ctxMeta && window.UniTableWorkbench?.getActiveDockedChoiceUid
+        ? window.UniTableWorkbench.getActiveDockedChoiceUid(ctxMeta.scope || "group", ctxMeta.groupId || "")
         : "";
     if (isPending && activeDockedUid === cardUid && !STATE.expandedCardIds.has(cardUid)) {
       const dockSum = c.title || c.question || "方案待你在底部面板选择";
@@ -5528,7 +5528,7 @@
       if (mountedEl && mountedEl.isConnected) {
         const fresh = renderButlerCard(bmsg);
         mountedEl.replaceWith(fresh);
-        window.SiLiuI18n?.scheduleApplyDom();
+        window.UniTableI18n?.scheduleApplyDom();
       } else {
         renderButlerChat(false);
       }
@@ -6143,7 +6143,7 @@
         const isConn = wx.status === "connected" && wx.has_token;
         const qrHtml = (() => {
           if (!localQr) return "";
-          const svg = localQr.qr_content && window.SiLiuQrLocal ? window.SiLiuQrLocal.renderQrSvg(localQr.qr_content, 176) : "";
+          const svg = localQr.qr_content && window.UniTableQrLocal ? window.UniTableQrLocal.renderQrSvg(localQr.qr_content, 176) : "";
           const stTxt =
             localQr.status === "scaned"
               ? "已扫码，请在手机微信上点击「确认登录」…"
@@ -6519,7 +6519,7 @@
         <div>${esc(STATE.preferences.summary_text)}</div>
       `;
     }
-    window.SiLiuV4Workbench?.renderButlerEnhancements();
+    window.UniTableWorkbench?.renderButlerEnhancements();
   }
 
   // -------------------- Group Stage: 2-Row Compact Header (U-02, U-17) --------------------
@@ -6724,7 +6724,7 @@
       });
     }
     updateInterruptButtonState();
-    window.SiLiuV4Workbench?.renderGroupHeaderEnhancements();
+    window.UniTableWorkbench?.renderGroupHeaderEnhancements();
   }
 
   async function openMemberInNativeApp(memberId) {
@@ -6800,7 +6800,7 @@
     } else if (sameGroup) {
       box.scrollTop = prevScrollTop;
     }
-    window.SiLiuV4Workbench?.renderPinnedNeedsMeBar();
+    window.UniTableWorkbench?.renderPinnedNeedsMeBar();
   }
 
   function resolveMessageSenderMeta(g, m) {
@@ -7644,7 +7644,7 @@
       if (mountedEl && mountedEl.isConnected) {
         const fresh = renderGroupInteractiveCard(g, m);
         mountedEl.replaceWith(fresh);
-        window.SiLiuI18n?.scheduleApplyDom();
+        window.UniTableI18n?.scheduleApplyDom();
       } else {
         renderGroupChat(false);
       }
@@ -7691,8 +7691,8 @@
     }
 
     const activeGroupDockedUid =
-      isPending && c.card_kind === "disagree_card" && window.SiLiuV4Workbench?.getActiveDockedChoiceUid
-        ? window.SiLiuV4Workbench.getActiveDockedChoiceUid("group", g.id)
+      isPending && c.card_kind === "disagree_card" && window.UniTableWorkbench?.getActiveDockedChoiceUid
+        ? window.UniTableWorkbench.getActiveDockedChoiceUid("group", g.id)
         : "";
     if (isPending && activeGroupDockedUid === cardUid && !STATE.expandedCardIds.has(cardUid)) {
       mountedEl = buildCollapsedCardBar(cardUid, c.title || "方案分歧对比", "docked_pending", null, rerender);
@@ -10350,7 +10350,7 @@
     if (g && !isLiveEditable) enhanceInlineFileAndMemberRefs(root, g);
     container.innerHTML = "";
 
-    const isWikiRel = Boolean(relPath && relPath.startsWith(".siliu/wiki/"));
+    const isWikiRel = Boolean(relPath && relPath.startsWith(".unitable/wiki/"));
     const jumpToWikiMsgRef = async (groupRef, msgNoNum) => {
       if (!msgNoNum || msgNoNum <= 0) return;
       let targetG = g;
@@ -11920,7 +11920,7 @@
 
               const subInfo = inspectDirSubtree(n, STATE.activeFilePath);
               const renderSummaryRight = (isOpen) => {
-                if (n.name === ".siliu") return `<span class="tree-dir-meta">平台记录与工具</span>`;
+                if (n.name === ".unitable") return `<span class="tree-dir-meta">平台记录与工具</span>`;
                 if (!isOpen && subInfo.hasModified) return `<span class="tree-dir-mod-badge">含改动</span>`;
                 if (!isOpen && subInfo.hasActive) return `<span class="tree-dir-active-dot" title="包含当前正在查看的文件"></span>`;
                 return `<span class="tree-dir-meta">${kids.length} 项</span>`;
@@ -11997,7 +11997,7 @@
     }
     STATE.activeWikiRelPath = relPath;
     resetMdEditorState();
-    STATE.activeFilePath = `.siliu/wiki/${relPath}`;
+    STATE.activeFilePath = `.unitable/wiki/${relPath}`;
     STATE.fileViewerMode = "read";
     if (!opts.preserveScroll) {
       renderGroupFilesTab();
@@ -12005,7 +12005,7 @@
     const r = await api(`/api/groups/${g.id}/wiki/page?path=${encodeURIComponent(relPath)}`);
     if (STATE.activeWikiRelPath !== relPath) return;
     STATE.activeFileData = {
-      rel_path: `.siliu/wiki/${relPath}`,
+      rel_path: `.unitable/wiki/${relPath}`,
       wiki_rel_path: relPath,
       is_wiki_page: true,
       exists: true,
@@ -12360,7 +12360,7 @@
     if (!/\.md$/i.test(rel)) return false;
     if (d.exists === false || d.is_readonly || d.is_copy_diff) return false;
     if (d.media_kind && d.media_kind !== "text") return false;
-    if (rel === ".siliu" || rel.startsWith(".siliu/")) return false;
+    if (rel === ".unitable" || rel.startsWith(".unitable/")) return false;
     return true;
   }
 
@@ -13290,7 +13290,7 @@
     }
   }
 
-  window.SiLiuMdEditor = {
+  window.UniTableMdEditor = {
     markdownToEditableHtml,
     editableDomToMarkdown,
   };
@@ -13659,7 +13659,7 @@
         pBox.appendChild(card);
       });
     }
-    window.SiLiuV4Workbench?.renderGroupPlanEnhancements();
+    window.UniTableWorkbench?.renderGroupPlanEnhancements();
   }
 
   function renderGroupSettingsTab() {
@@ -13822,7 +13822,7 @@
       const ownerRow = STATE.newGroupDraftMembers[0];
       const tpl = ownerPresets.find((x) => x.id === tplId);
       if (tpl) {
-        const isEn = Boolean(window.SiLiuI18n && window.SiLiuI18n.getLang() === "en");
+        const isEn = Boolean(window.UniTableI18n && window.UniTableI18n.getLang() === "en");
         ownerRow.roleTitle = formatDisplayDuty(tpl.description || tpl.name, { is_owner: true }) || tpl.name || "统筹规划、分工与验收";
         ownerRow.rolePrompt = (isEn ? tpl.prompt_text : tpl.prompt_zh || tpl.prompt_text) || "";
         if (tpl.default_perm) ownerRow.perm = tpl.default_perm;
@@ -14143,11 +14143,11 @@
         ? `
         <div class="sw-metric-card">
           <div class="sw-metric-top"><span>5 小时窗口剩余</span><span class="sw-metric-val">${p5}%</span></div>
-          <progress class="siliu-progress ${progCls(p5)}" max="100" value="${p5}" aria-label="5小时窗口剩余额度"></progress>
+          <progress class="unitable-progress ${progCls(p5)}" max="100" value="${p5}" aria-label="5小时窗口剩余额度"></progress>
         </div>
         <div class="sw-metric-card">
           <div class="sw-metric-top"><span>7 天窗口剩余</span><span class="sw-metric-val">${p7 ?? "--"}%</span></div>
-          ${p7 !== null ? `<progress class="siliu-progress ${progCls(p7)}" max="100" value="${p7}" aria-label="7天窗口剩余额度"></progress>` : `<span class="mcard-meta">官方未返回 7 天刻度</span>`}
+          ${p7 !== null ? `<progress class="unitable-progress ${progCls(p7)}" max="100" value="${p7}" aria-label="7天窗口剩余额度"></progress>` : `<span class="mcard-meta">官方未返回 7 天刻度</span>`}
         </div>`
         : `<div class="sw-metric-card"><div class="sw-metric-top"><span>官方账号窗口</span><span class="agent-meta-muted">按软件客户端额度计</span></div><span class="mcard-meta">该软件未开放数值百分比读取</span></div>`;
     const quotaHtml = `
@@ -14706,7 +14706,7 @@
           eSelEl.disabled = true;
           eSelEl.innerHTML = `<option value="">固定档位（无需手动调节）</option>`;
         }
-        window.SiLiuV4Workbench?.renderMemberModelHint($("#ms-model-hint", body), mSelEl.value);
+        window.UniTableWorkbench?.renderMemberModelHint($("#ms-model-hint", body), mSelEl.value);
       };
       mSelEl.onchange = syncEffortOnly;
       syncEffortOnly();
@@ -14716,12 +14716,12 @@
     $("#ms-sw", body).addEventListener("change", (e) => {
       const nsw = swById(e.target.value);
       syncMsModelAndEffort(e.target.value, nsw ? nsw.default_model : "", "");
-      window.SiLiuV4Workbench?.refreshChecklistCompatibility(body, e.target.value);
+      window.UniTableWorkbench?.refreshChecklistCompatibility(body, e.target.value);
     });
     $("#ms-perm", body).addEventListener("change", () => {
-      window.SiLiuV4Workbench?.refreshChecklistCompatibility(body, $("#ms-sw", body).value);
+      window.UniTableWorkbench?.refreshChecklistCompatibility(body, $("#ms-sw", body).value);
     });
-    window.SiLiuV4Workbench?.enhanceMemberSettings(body, m, g);
+    window.UniTableWorkbench?.enhanceMemberSettings(body, m, g);
 
     const dcChk = $("#ms-direct-contact-en", body);
     const dcWrap = $("#ms-direct-contact-scope-wrap", body);
@@ -14734,13 +14734,13 @@
     $("#ms-tpl", body).addEventListener("change", (e) => {
       const tpl = roleTpls.find((t) => t.id === e.target.value);
       if (tpl) {
-        const isEn = Boolean(window.SiLiuI18n && window.SiLiuI18n.getLang() === "en");
+        const isEn = Boolean(window.UniTableI18n && window.UniTableI18n.getLang() === "en");
         $("#ms-prompt", body).value = (isEn ? tpl.prompt_text : tpl.prompt_zh || tpl.prompt_text) || "";
         $("#ms-perm", body).value = tpl.default_perm || m.perm;
         if (!m.is_owner && tpl.workspace_mode && $("#ms-wsmode", body)) {
           $("#ms-wsmode", body).value = tpl.workspace_mode;
         }
-        window.SiLiuV4Workbench?.refreshChecklistCompatibility(body, $("#ms-sw", body).value);
+        window.UniTableWorkbench?.refreshChecklistCompatibility(body, $("#ms-sw", body).value);
       }
     });
 
@@ -14827,7 +14827,7 @@
               : $("#ms-direct-contact-en", body)?.checked
               ? $("#ms-direct-contact-scope", body)?.value || "desktop"
               : "none",
-            checklists: window.SiLiuV4Workbench ? window.SiLiuV4Workbench.readSelectedChecklists(body, m) : (m.checklists || []),
+            checklists: window.UniTableWorkbench ? window.UniTableWorkbench.readSelectedChecklists(body, m) : (m.checklists || []),
           },
         });
         if (r.softwares) STATE.softwares = r.softwares;
@@ -15055,7 +15055,7 @@
       `<option value="">不套用预设</option>` + roleTpls.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
     const applyRolePresetToForm = (t) => {
       if (!t) return;
-      const isEn = Boolean(window.SiLiuI18n && window.SiLiuI18n.getLang() === "en");
+      const isEn = Boolean(window.UniTableI18n && window.UniTableI18n.getLang() === "en");
       const isPmTpl = t.role_kind === "pm" || t.id === "tpl-role-pm" || (t.name || "").includes("项目经理");
       const cleanDuty = formatDisplayDuty(t.name || "", { role_kind: isPmTpl ? "pm" : "worker" }) || t.name;
       const tplNickMap = {
@@ -15624,7 +15624,7 @@
         }
         vBox.appendChild(row);
       });
-      window.SiLiuI18n?.scheduleApplyDom();
+      window.UniTableI18n?.scheduleApplyDom();
     };
     draw(false);
   }
@@ -15640,7 +15640,7 @@
   function renderTemplatesModal() {
     const panel = $("#tpl-panel-role");
     if (!panel) return;
-    const isEn = Boolean(window.SiLiuI18n && window.SiLiuI18n.getLang() === "en");
+    const isEn = Boolean(window.UniTableI18n && window.UniTableI18n.getLang() === "en");
     const g = currentGroup();
 
     // Unified Agent presets: merge owner + role presets (lineup removed per D-56 DEL-01)
@@ -15921,8 +15921,8 @@
       listBox.appendChild(card);
     });
 
-    window.SiLiuV4Workbench?.renderAssetsTabs();
-    window.SiLiuV4Workbench?.renderToolsCenter();
+    window.UniTableWorkbench?.renderAssetsTabs();
+    window.UniTableWorkbench?.renderToolsCenter();
   }
 
   function renderUserCommSettings() {
@@ -16382,7 +16382,7 @@
   async function renderGlobalSettingsModal() {
     const st = STATE.settings;
     const storedTheme = getStoredThemeOverride() || "system";
-    const curLang = window.SiLiuI18n ? window.SiLiuI18n.getLang() : st.ui_lang || "zh-CN";
+    const curLang = window.UniTableI18n ? window.UniTableI18n.getLang() : st.ui_lang || "zh-CN";
     const sysDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
     // Tab 1: Language & Appearance (Notifications consolidated into Section 6 per D-56 DEL-09; score card removed per DEL-06)
     const pNotif = $("#set-panel-notif");
@@ -16414,14 +16414,14 @@
       switchSettingsSection("notifications");
     });
     $("#st-ui-lang", pNotif).addEventListener("change", (e) => {
-      window.SiLiuI18n?.setLang(e.target.value);
+      window.UniTableI18n?.setLang(e.target.value);
     });
     $("#st-theme-mode", pNotif).addEventListener("change", (e) => {
       applyColorSchemeMode(e.target.value);
     });
     $("#st-save-notif", pNotif).addEventListener("click", async () => {
       const chosenLang = $("#st-ui-lang", pNotif).value;
-      window.SiLiuI18n?.setLang(chosenLang, { silent: true });
+      window.UniTableI18n?.setLang(chosenLang, { silent: true });
       applyColorSchemeMode($("#st-theme-mode", pNotif).value);
       const r = await api("/api/settings", {
         method: "POST",
@@ -16562,7 +16562,7 @@
       else openSettingsCenter("models");
     });
     if ($("#btn-lang-toggle")) {
-      $("#btn-lang-toggle").addEventListener("click", () => window.SiLiuI18n?.toggleLang());
+      $("#btn-lang-toggle").addEventListener("click", () => window.UniTableI18n?.toggleLang());
     }
     if ($("#btn-settings-back")) {
       $("#btn-settings-back").addEventListener("click", closeSettingsCenter);
@@ -17301,7 +17301,7 @@
         const p = $(`#tools-panel-${k}`);
         if (p) p.hidden = k !== val;
       });
-      window.SiLiuV4Workbench?.renderToolsCenter();
+      window.UniTableWorkbench?.renderToolsCenter();
     });
     bindAccessibleTabs('#setsec-system [role="tablist"]', "data-settab", (val) => {
       ["notif", "diag", "backup", "privacy"].forEach((k) => {
@@ -18015,10 +18015,10 @@
     if ($("#btn-demo-longtask")) {
       $("#btn-demo-longtask").addEventListener("click", () => runDemoScenario("long_task_demo"));
     }
-    window.SiLiuV4Workbench?.bindStaticEvents();
+    window.UniTableWorkbench?.bindStaticEvents();
   }
 
-  const DEBUG_MUTED_KEY = "siliu_debug_muted";
+  const DEBUG_MUTED_KEY = "unitable_debug_muted";
 
   function getDebugModeSource() {
     let sessionMuted = false;
@@ -18040,7 +18040,7 @@
     const chk = $("#chk-debug-card-badges");
     const hint = $("#debug-mode-source-hint");
     const exitBtn = $("#btn-exit-debug-mode");
-    const t = (zh, en) => (window.SiLiuI18n ? window.SiLiuI18n.t(zh, en) : zh);
+    const t = (zh, en) => (window.UniTableI18n ? window.UniTableI18n.t(zh, en) : zh);
     if (fold) {
       fold.hidden = !active;
       if (!active) {
@@ -18066,7 +18066,7 @@
         requestAnimationFrame(() => fold.scrollIntoView({ behavior: "smooth", block: "nearest" }));
       }
     }
-    window.SiLiuV4Workbench?.renderModelProfilesStudio?.(false);
+    window.UniTableWorkbench?.renderModelProfilesStudio?.(false);
   }
 
   function exitDebugMode() {
@@ -18079,8 +18079,8 @@
     } catch (_err) {}
     applyDebugModeUi();
     toast(
-      window.SiLiuI18n
-        ? window.SiLiuI18n.t(
+      window.UniTableI18n
+        ? window.UniTableI18n.t(
             "已在本页暂时隐藏调试工具；彻底关闭请去掉 --debug 参数重启服务",
             "Hidden for this tab; restart the server without --debug to disable globally"
           )
@@ -18097,24 +18097,24 @@
       renderTemplatesModal();
       renderUserCommSettings?.();
       renderGlobalSettingsModal().catch(() => {});
-      window.SiLiuV4Workbench?.renderModelProfilesStudio?.(false);
+      window.UniTableWorkbench?.renderModelProfilesStudio?.(false);
     } else {
-      window.SiLiuV4Workbench?.renderAssetsTabs();
-      window.SiLiuV4Workbench?.renderToolsCenter();
-      window.SiLiuV4Workbench?.renderModelProfilesStudio?.(false);
+      window.UniTableWorkbench?.renderAssetsTabs();
+      window.UniTableWorkbench?.renderToolsCenter();
+      window.UniTableWorkbench?.renderModelProfilesStudio?.(false);
     }
     if (STATE.view === "butler") {
       renderButlerRightPane();
-      window.SiLiuV4Workbench?.renderButlerNeedsMeAndChoice?.();
+      window.UniTableWorkbench?.renderButlerNeedsMeAndChoice?.();
     } else if (STATE.view === "group") {
       renderGroupHeader();
       renderGroupPlanTab();
-      window.SiLiuV4Workbench?.renderPinnedNeedsMeBar();
+      window.UniTableWorkbench?.renderPinnedNeedsMeBar();
     }
-    window.SiLiuI18n?.scheduleApplyDom?.();
+    window.UniTableI18n?.scheduleApplyDom?.();
   }
 
-  window.SiLiuHost = {
+  window.UniTableHost = {
     STATE,
     $,
     $$,

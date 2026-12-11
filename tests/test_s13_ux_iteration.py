@@ -9,10 +9,10 @@ BRANCH_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = BRANCH_ROOT.parent
 sys.path.insert(0, str(BRANCH_ROOT))
 
-from siliu.connectors import SoftwareRegistry
-from siliu.db import SiLiuV5DB
-from siliu.orchestrator import V5Orchestrator
-from siliu.workspace import WorkspaceManager
+from unitable.connectors import SoftwareRegistry
+from unitable.db import UniTableDB
+from unitable.orchestrator import V5Orchestrator
+from unitable.workspace import WorkspaceManager
 
 
 class TestS13UxIteration(unittest.TestCase):
@@ -67,7 +67,7 @@ global.requestAnimationFrame = (cb) => cb();
 eval(fs.readFileSync({str(web_dir / "v4_workbench.js")!r}, "utf8"));
 eval(fs.readFileSync({str(web_dir / "i18n.js")!r}, "utf8"));
 
-const cls = window.SiLiuV4Workbench.classifyPendingCard;
+const cls = window.UniTableWorkbench.classifyPendingCard;
 const assert = (cond, msg) => {{ if (!cond) {{ console.error("ASSERT_FAIL:", msg); process.exit(1); }} }};
 
 // Multi-option cards -> "choice" (待选择)
@@ -92,7 +92,7 @@ const textNode = {{ nodeType: 3, nodeValue: "待确认", __origZh: null }};
 const el = {{ nodeType: 1, tagName: "SPAN", hasAttribute: () => false, firstChild: textNode, closest: () => null }};
 textNode.nextSibling = null;
 global.document.body = el;
-window.SiLiuI18n.applyDom();
+window.UniTableI18n.applyDom();
 assert(textNode.nodeValue === "Needs Review", "i18n translates 待确认 -> Needs Review, got " + textNode.nodeValue);
 console.log("NODE_VERIFY_OK");
 """
@@ -179,7 +179,7 @@ console.log("NODE_VERIFY_OK");
     def test_04_backend_choice_and_disagree_card_submission_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            db = SiLiuV5DB(tmp_path / "data")
+            db = UniTableDB(tmp_path / "data")
             ws = WorkspaceManager(db)
             reg = SoftwareRegistry(db)
             orch = V5Orchestrator(db, reg, ws)
@@ -340,7 +340,7 @@ console.log("NODE_VERIFY_OK");
         self.assertIn("function refreshSidebarGroupTimes(", app_js)
         self.assertIn("group-nav-trailing", app_js)
         self.assertIn("group-nav-time", app_js)
-        self.assertIn(".siliu-hover-tooltip.is-group-card", css)
+        self.assertIn(".unitable-hover-tooltip.is-group-card", css)
         self.assertIn(".ghcard-meta-row", css)
         self.assertIn(".group-nav-time", css)
         self.assertIn("font-variant-numeric: tabular-nums", css)
@@ -358,8 +358,8 @@ console.log("NODE_VERIFY_OK");
         self.assertIn("--scrollbar-thumb:", css[contrast_idx : contrast_idx + 300])
 
     def test_06_hermes_acp_model_filtering_and_current_default(self):
-        from siliu.integrations.core_runners import _extract_acp_current_model
-        from siliu.integrations.registry import filter_hermes_acp_models
+        from unitable.integrations.core_runners import _extract_acp_current_model
+        from unitable.integrations.registry import filter_hermes_acp_models
 
         self.assertEqual(
             _extract_acp_current_model(
@@ -498,7 +498,7 @@ const fs = require("fs");
 let curLang = "en";
 global.window = {{ addEventListener: () => {{}}, matchMedia: () => ({{ matches: false }}) }};
 global.document = {{
-  title: "思流协作平台",
+  title: "UniTable",
   documentElement: {{ lang: "zh-CN" }},
   body: {{ nodeType: 1, tagName: "BODY", hasAttribute: () => false, firstChild: null, closest: () => null }},
   addEventListener: () => {{}},
@@ -509,7 +509,7 @@ global.MutationObserver = class {{ observe() {{}} }};
 global.requestAnimationFrame = (cb) => cb();
 
 eval(fs.readFileSync({str(web_dir / "i18n.js")!r}, "utf8"));
-const tr = window.SiLiuI18n.translate;
+const tr = window.UniTableI18n.translate;
 const assert = (c, msg) => {{ if (!c) {{ console.error("ASSERT_FAIL:", msg); process.exit(1); }} }};
 
 // 1. Every static Chinese string & UI attribute in index.html must translate to English
@@ -592,7 +592,7 @@ global.document.body = {{
   nodeType: 1, tagName: "DIV", hasAttribute: () => false, firstChild: proseEl, closest: () => null,
 }};
 
-window.SiLiuI18n.setLang("en", {{ silent: true }});
+window.UniTableI18n.setLang("en", {{ silent: true }});
 assert(global.document.title === "UniTable", "Document title switched to EN");
 assert(proseNode.nodeValue === "这是用户原文不要翻译", "Protected prose must remain untouched");
 assert(cardBtnTxt.nodeValue === "Confirm Roles & Start", "Card button inside bubble must translate");
@@ -608,11 +608,11 @@ assert(taInnerTxt.nodeValue === "用户手写的中文草稿", "TEXTAREA user te
 
 // Dynamic fresh Chinese update while in EN mode must refresh __origZh and re-translate
 cardBtnTxt.nodeValue = "保存中…";
-window.SiLiuI18n.applyDom();
+window.UniTableI18n.applyDom();
 assert(cardBtnTxt.nodeValue === "Saving…", "Dynamic Chinese text update in EN mode must translate, got " + cardBtnTxt.nodeValue);
 
 // Lossless roundtrip back to zh-CN
-window.SiLiuI18n.setLang("zh-CN", {{ silent: true }});
+window.UniTableI18n.setLang("zh-CN", {{ silent: true }});
 assert(global.document.title === "UniTable", "Document title remains unified UniTable brand in ZH");
 assert(cardBtnTxt.nodeValue === "保存中…", "Roundtrip back to ZH restores latest original Chinese");
 assert(
@@ -627,7 +627,7 @@ console.log("I18N_VERIFY_OK");
 
     def test_08_butler_superseded_cards_reconciliation(self):
         with tempfile.TemporaryDirectory() as tmp:
-            db = SiLiuV5DB(Path(tmp) / "data")
+            db = UniTableDB(Path(tmp) / "data")
             try:
                 # 1. Iterative proposals: v1 pending -> v2 pending -> v3 confirmed
                 b1 = db.add_butler_message(
@@ -728,7 +728,7 @@ console.log("I18N_VERIFY_OK");
     def test_14_markdown_inline_and_wide_editor_backend_and_ui(self):
         """S13 Y-11 (D-52): Markdown inline & wide-reader edit, pre-write snapshot, conflict check & readonly guards."""
         with tempfile.TemporaryDirectory() as td:
-            db = SiLiuV5DB(str(Path(td) / "test.db"))
+            db = UniTableDB(str(Path(td) / "test.db"))
             try:
                 ws = WorkspaceManager(db)
                 proj = Path(td) / "proj"
@@ -797,7 +797,7 @@ console.log("I18N_VERIFY_OK");
                 self.assertTrue(restore_res["ok"])
                 self.assertEqual(md_file.read_text(encoding="utf-8"), v2_text)
 
-                # 6. Guard rails: .siliu public log, non-.md, traversal, archived group
+                # 6. Guard rails: .unitable public log, non-.md, traversal, archived group
                 res_pub = ws.write_workspace_markdown_file(g["id"], pub_rel, "# hijack\n")
                 self.assertFalse(res_pub["ok"])
                 res_py = ws.write_workspace_markdown_file(g["id"], "app.py", "x = 1\n")
@@ -842,7 +842,7 @@ console.log("I18N_VERIFY_OK");
             md_file = proj / "plan.md"
             md_file.write_text("# 初始方案\n\n- 一级\n  - 二级\n", encoding="utf-8")
 
-            db = SiLiuV5DB(str(root / "test_live.db"))
+            db = UniTableDB(str(root / "test_live.db"))
             try:
                 g = db.create_group({"name": "即时编辑验证组", "folder_path": str(proj)})
                 ws = WorkspaceManager(db)
@@ -934,14 +934,14 @@ console.log("I18N_VERIFY_OK");
 
     def test_y15_owner_exec_default_and_large_file_read_guard(self):
         """S13 v1.0 (Y-15 / D-57): Group Owner defaults to exec; recent messages retain up to 6000 chars + line anchors; fs/read_text_file paginates and guards large files."""
-        from siliu.harness import build_delivery_package
-        from siliu.integrations.core_runners import read_text_file_with_guard
+        from unitable.harness import build_delivery_package
+        from unitable.integrations.core_runners import read_text_file_with_guard
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             proj = root / "proj_y15"
-            (proj / ".siliu").mkdir(parents=True)
-            db = SiLiuV5DB(str(root / "test_y15.db"))
+            (proj / ".unitable").mkdir(parents=True)
+            db = UniTableDB(str(root / "test_y15.db"))
             try:
                 g = db.create_group({"name": "大文件保护测试组", "folder_path": str(proj)})
                 owner = db.add_member({"group_id": g["id"], "sw_id": "antigravity", "is_owner": True})
@@ -950,7 +950,7 @@ console.log("I18N_VERIFY_OK");
                 self.assertEqual(worker["perm"], "read")
 
                 # Build a large >30KB public group log with multiple ## #<no> headings
-                log_rel = ".siliu/群聊记录-大文件保护测试组.md"
+                log_rel = ".unitable/群聊记录-大文件保护测试组.md"
                 log_path = proj / log_rel
                 chunks = ["# 协作组群聊公共记录：大文件保护测试组\n"]
                 for k in range(1, 26):

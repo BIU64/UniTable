@@ -16,15 +16,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer
-from siliu.asset_registry import (
+from unitable.asset_registry import (
     BUILTIN_CHECKLISTS,
     BUILTIN_MEMBER_TEMPLATES,
     DEFAULT_SOFTWARE_TIPS,
     DEFAULT_SOFTWARE_TIPS_EN,
     render_checklist_markdown,
 )
-from siliu.followup_engine import build_followup_wakeup_prompt
-from siliu.harness import (
+from unitable.followup_engine import build_followup_wakeup_prompt
+from unitable.harness import (
     MEMBER_GROUP_RULES_TEXT,
     OWNER_ACTION_PROTOCOL_TEXT,
     PM_ACTION_PROTOCOL_TEXT,
@@ -35,8 +35,8 @@ from siliu.harness import (
     build_owner_draft_member_prompt,
     build_owner_opening_prompt,
 )
-from siliu.session_relay import build_fresh_session_handoff_block, build_self_handoff_prompt
-from siliu.toolkit import (
+from unitable.session_relay import build_fresh_session_handoff_block, build_self_handoff_prompt
+from unitable.toolkit import (
     COLLAB_TOOL_SPECS,
     TOOLKIT_VERSION,
     UI_WIDGET_SPECS,
@@ -53,7 +53,7 @@ BANNED_BUZZWORDS = [
 
 class TestPromptLedgerSync(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="siliu_prompt_sync_")
+        self._tmp = tempfile.TemporaryDirectory(prefix="unitable_prompt_sync_")
         self.base = pathlib.Path(self._tmp.name)
         self.app = V5AppServer(data_dir=self.base / "data", auto_scan_on_boot=False)
         self.db = self.app.db
@@ -246,7 +246,7 @@ class TestPromptLedgerSync(unittest.TestCase):
         # Workspace toolkit sync writes English INDEX.md, UI specs, tool specs, checklists & prefs
         ws_dir = self.base / "tk_ws"
         sync_workspace_toolkit(str(ws_dir), prefs=self.db.get_current_preferences())
-        idx_md = (ws_dir / ".siliu" / "toolkit" / "INDEX.md").read_text(encoding="utf-8")
+        idx_md = (ws_dir / ".unitable" / "toolkit" / "INDEX.md").read_text(encoding="utf-8")
         self.assertIn("disagree_card", idx_md)
         self.assertIn("summary_notice", idx_md)
         self.assertIn("native_app", idx_md)

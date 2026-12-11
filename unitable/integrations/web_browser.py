@@ -5,7 +5,7 @@ and retrieving generated videos, images, audio, or documents back into `<group_w
 
 1. `antigravity_browser`: Reuses the user's logged-in browser inside Antigravity (`agy`) to execute
    the web task and save generated artifacts directly into `<cwd>/outputs/<subdir>/`.
-2. `local_chrome_cdp`: Uses a persistent local Chrome/Edge profile (`~/.siliu/browser-profiles/<sw_id>`)
+2. `local_chrome_cdp`: Uses a persistent local Chrome/Edge profile (`~/.unitable/browser-profiles/<sw_id>`)
    with `Browser.setDownloadBehavior` pointed to `<cwd>/outputs/<subdir>/`.
 
 Safety rule: If a login screen or verification challenge is encountered, pause immediately and ask
@@ -32,7 +32,7 @@ from .providers import AGY_PATHS, _find_exec, find_local_chrome_binary
 
 def get_browser_profile_dir(sw_id: str) -> pathlib.Path:
     safe_id = re.sub(r"[^a-zA-Z0-9._-]+", "-", sw_id or "web-tool").strip("-") or "web-tool"
-    return pathlib.Path.home() / ".siliu" / "browser-profiles" / safe_id
+    return pathlib.Path.home() / ".unitable" / "browser-profiles" / safe_id
 
 
 def launch_standalone_chrome_profile(
@@ -216,8 +216,8 @@ _WEB_RESULT_HARVEST_JS = r"""
     const els = Array.from(document.querySelectorAll(sel));
     if (els.length) {
       const last = els[els.length - 1];
-      if (!last.dataset.siliuDownloaded) {
-        last.dataset.siliuDownloaded = '1';
+      if (!last.dataset.unitableDownloaded) {
+        last.dataset.unitableDownloaded = '1';
         last.click();
         clickedDownload = true;
         break;

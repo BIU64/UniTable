@@ -30,14 +30,14 @@ def archive_member_turn_to_workspace(
     model_used: str = "",
 ) -> str:
     """
-    Append the completed turn into `<folder_path>/.siliu/sessions/<member>-<sid>.md`
+    Append the completed turn into `<folder_path>/.unitable/sessions/<member>-<sid>.md`
     so any future session in the same workspace can look up exact historical details by session ID.
-    Returns workspace-relative archive path (e.g. `.siliu/sessions/codex-1-thr_abc.md`).
+    Returns workspace-relative archive path (e.g. `.unitable/sessions/codex-1-thr_abc.md`).
     """
     if not folder_path:
         return ""
     root = pathlib.Path(folder_path).expanduser().resolve()
-    sess_dir = root / ".siliu" / "sessions"
+    sess_dir = root / ".unitable" / "sessions"
     sess_dir.mkdir(parents=True, exist_ok=True)
     sid_tag = _safe_seg(ext_session_id or "local", "local")[:28]
     m_tag = _safe_seg(member_name, "member")
@@ -61,7 +61,7 @@ def archive_member_turn_to_workspace(
     )
     with fpath.open("a", encoding="utf-8") as f:
         f.write(entry)
-    return f".siliu/sessions/{fname}"
+    return f".unitable/sessions/{fname}"
 
 
 def should_auto_relay_session(
@@ -102,11 +102,11 @@ def save_self_handoff_file(
     handoff_text: str,
     seq: int = 1,
 ) -> str:
-    """Persist the member's self-written handoff note into `.siliu/handoffs/` and return relative path."""
+    """Persist the member's self-written handoff note into `.unitable/handoffs/` and return relative path."""
     if not folder_path:
         return ""
     root = pathlib.Path(folder_path).expanduser().resolve()
-    h_dir = root / ".siliu" / "handoffs"
+    h_dir = root / ".unitable" / "handoffs"
     h_dir.mkdir(parents=True, exist_ok=True)
     m_tag = _safe_seg(member_name, "member")
     fname = f"{m_tag}-handoff-{seq:02d}.md"
@@ -117,7 +117,7 @@ def save_self_handoff_file(
         f"{(handoff_text or '').strip()}\n"
     )
     fpath.write_text(body, encoding="utf-8")
-    return f".siliu/handoffs/{fname}"
+    return f".unitable/handoffs/{fname}"
 
 
 def build_fresh_session_handoff_block(
@@ -128,7 +128,7 @@ def build_fresh_session_handoff_block(
 ) -> str:
     """
     Build the context continuity block injected into the first turn of a newly rolled-over session (#11):
-    - For `native_app`: injects self-written handoff + all historical `ext_session_id`s + `.siliu/sessions/` archive paths;
+    - For `native_app`: injects self-written handoff + all historical `ext_session_id`s + `.unitable/sessions/` archive paths;
     - For `api_only`: injects ONLY the self-written handoff text (never passes unreadable local file paths!).
     """
     if not handoff_record and not past_sessions:
@@ -156,7 +156,7 @@ def build_fresh_session_handoff_block(
                     lines.append(f"- Session `{sid}` ({ended}) -> `{arc}`")
                 else:
                     lines.append(f"- Session `{sid}` ({ended})")
-            lines.append(f"- Or search by keyword: `{_PY_CMD} .siliu/toolkit/bin/siliu-tool search-history <keyword>`")
+            lines.append(f"- Or search by keyword: `{_PY_CMD} .unitable/toolkit/bin/unitable-tool search-history <keyword>`")
     elif conn_kind == "api_only":
         lines.append("\n*(API-only session without local file tools; rely on this handoff note and excerpts supplied in this turn.)*")
     return "\n".join(lines)

@@ -50,7 +50,7 @@ UI_WIDGET_SPECS: list[dict[str, Any]] = [
   - `allowOther` (optional): show a free-text supplement input (default `true`)
 
 ## Minimal Example
-```siliu-ui
+```unitable-ui
 {"type":"choice_card","title":"选择接下来优先推进的方向","prompt":"请选择本轮最希望先完成的一项：","multi":false,"options":[{"id":"A","label":"先输出简明对比摘要","summary":"10 分钟内看清核心差异与结论","pros":"见效快、便于先定大方向","cons":"暂不含逐条原始细节","recommended":true},{"id":"B","label":"先整理完整原始资料清单","summary":"逐项核对出处后再统一归纳","pros":"底层依据扎实","cons":"耗时较长"}]}
 ```
 """,
@@ -85,7 +85,7 @@ UI_WIDGET_SPECS: list[dict[str, Any]] = [
   - `fields` (required): array of `{key, label, kind ("text"|"select"|"checkbox"|"textarea"), value, options? (for "select"), placeholder?}`
 
 ## Minimal Example
-```siliu-ui
+```unitable-ui
 {"type":"form_card","title":"确认本次整理范围与输出格式","summary":"已按常见习惯填好默认值，可直接确认或微调：","fields":[{"key":"format","label":"输出格式","kind":"select","value":"markdown","options":["markdown","html","csv"]},{"key":"audience","label":"面向读者","kind":"text","value":"内部产品与研发同事"},{"key":"include_sources","label":"附上原始出处链接","kind":"checkbox","value":true}]}
 ```
 """,
@@ -119,7 +119,7 @@ UI_WIDGET_SPECS: list[dict[str, Any]] = [
   - `items` (required): array of `{id, label, detail?, checked? (default true)}`
 
 ## Minimal Example
-```siliu-ui
+```unitable-ui
 {"type":"checklist_card","title":"请勾选本次报告需要包含的模块","summary":"已按常见需求默认勾选前两项，可按需增删：","items":[{"id":"c1","label":"核心结论与对比摘要","detail":"控制在一页内方便快速浏览","checked":true},{"id":"c2","label":"风险与常见反例清单","detail":"列出容易踩坑的前提条件","checked":true},{"id":"c3","label":"原始数据明细附表","detail":"仅需深度复核时勾选","checked":false}]}
 ```
 """,
@@ -154,7 +154,7 @@ UI_WIDGET_SPECS: list[dict[str, Any]] = [
   - `reason` (optional): concise rationale for the recommended column, including its main trade-off
 
 ## Minimal Example
-```siliu-ui
+```unitable-ui
 {"type":"matrix_card","title":"两种整理方式对比","columns":[{"id":"sqlite","label":"本地数据库存储","recommended":true},{"id":"json","label":"纯文本文件存储","recommended":false}],"rows":[{"dimension":"多人并发安全性","values":{"sqlite":"原生事务防写坏","json":"多进程同时写易覆盖"}},{"dimension":"直接查看便利度","values":{"sqlite":"需通过界面查看","json":"任意编辑器可直接打开"}},{"dimension":"主要代价","values":{"sqlite":"改结构需补兼容逻辑","json":"记录变多后整文件读写变慢"}}],"reason":"本地数据库零额外依赖且并发更稳，代价是结构调整时需做好旧库兼容"}
 ```
 """,
@@ -188,7 +188,7 @@ UI_WIDGET_SPECS: list[dict[str, Any]] = [
   - `lowLabel` / `highLabel` (optional): endpoint labels
 
 ## Minimal Example
-```siliu-ui
+```unitable-ui
 {"type":"rating_card","question":"这一版结构清晰度是否符合你的预期？","maxScore":5,"lowLabel":"还需大改","highLabel":"可直接定稿"}
 ```
 """,
@@ -223,7 +223,7 @@ UI_WIDGET_SPECS: list[dict[str, Any]] = [
   - `html` (alternative): concise self-contained HTML/SVG snippet when no file is written (do not reference external network scripts)
 
 ## Minimal Example
-```siliu-ui
+```unitable-ui
 {"type":"sandbox_preview","title":"流程与进度示意预览","summary":"支持在右侧栏展开全高查看","html":"<div style='padding:16px;display:flex;justify-content:space-between;align-items:center;border:1px solid #d1d5db;border-radius:8px'><strong>当前进度 2/3</strong><span>支持展开查看完整排布</span></div>"}
 ```
 """,
@@ -241,12 +241,12 @@ COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
         "file": "tools/read-messages.md",
         "title": "Read group messages by `#no` or search history",
         "title_zh": "按编号抽读消息与搜索历史",
-        "summary": "Fetch exact message ranges (`siliu-tool read-messages 12-16`) or search chat & session archives on demand.",
+        "summary": "Fetch exact message ranges (`unitable-tool read-messages 12-16`) or search chat & session archives on demand.",
         "capability_zh": "按 `#编号` 范围精准读取群聊原文，或在聊天记录与老会话档案中按关键词检索，不必把整份长记录塞进上下文。",
         "capability_en": "Fetch exact message ranges by `#no` or search chat logs and archived sessions by keyword without loading full history.",
         "applicability_zh": "适用性参考（非强制）：查证早先说过的话、复核用户原话、回看上一阶段排查结论或跨轮回溯细节时按需调用。",
         "applicability_en": "Advisory (not mandatory): Use whenever checking earlier details, verifying verbatim user statements, or tracing prior phase notes.",
-        "hard_constraints_zh": "全体角色可用（只读成员也可通过安全白名单执行 `siliu-tool`）；只读当前工作区内的记录文件。",
+        "hard_constraints_zh": "全体角色可用（只读成员也可通过安全白名单执行 `unitable-tool`）；只读当前工作区内的记录文件。",
         "hard_constraints_en": "Available to all roles (including read-only members via the safe allowlist); strictly read-only within the current workspace.",
         "roles": ["owner", "pm", "worker"],
         "doc": """# Platform Tool: Read Messages by Number & Search History (`read-messages` / `search-history`)
@@ -254,12 +254,12 @@ COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
 - **Category**: Platform Collaboration & Knowledge Tool (read-only; available to all roles).
 - **Capability**: Pull exact `#msgNo` ranges or keyword matches from group logs and archived sessions instead of loading full chat history into context.
 - **Applicability (advisory, not a hard restriction)**: Use whenever you need earlier context, exact user quotes, or prior findings across long discussions.
-- **Hard boundaries**: Read-only within the current workspace `.siliu/` directory (`read`-only members may run `siliu-tool` via the platform safe allowlist).
+- **Hard boundaries**: Read-only within the current workspace `.unitable/` directory (`read`-only members may run `unitable-tool` via the platform safe allowlist).
 - **CLI usage**:
-  - Read one message: `python3 .siliu/toolkit/bin/siliu-tool read-messages 12`
-  - Read a range: `python3 .siliu/toolkit/bin/siliu-tool read-messages 12-16`
-  - Search chat logs & archived sessions: `python3 .siliu/toolkit/bin/siliu-tool search-history <keyword>`
-- **File fallback (when shell commands are unavailable)**: Open `.siliu/群聊记录-*.md` directly and locate the `## #12` heading block.
+  - Read one message: `python3 .unitable/toolkit/bin/unitable-tool read-messages 12`
+  - Read a range: `python3 .unitable/toolkit/bin/unitable-tool read-messages 12-16`
+  - Search chat logs & archived sessions: `python3 .unitable/toolkit/bin/unitable-tool search-history <keyword>`
+- **File fallback (when shell commands are unavailable)**: Open `.unitable/群聊记录-*.md` directly and locate the `## #12` heading block.
 """,
     },
     {
@@ -289,12 +289,12 @@ COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
   - Running workers are protected from unmentioned interruptions: dispatching to a currently busy worker queues safely behind its active turn unless the user explicitly asked to stop/redirect it (`"interruptRunning": true`, Owner only) or you emit `stop_member` first.
 
 ## Example
-```siliu-action
-{"type":"dispatch_step","targetMember":"codex-1","stepIndex":0,"brief":{"task":{"summary":"整理并发写锁边界与修复补丁","items":[{"title":"定位竞态入口","children":["核查同时写入同一配置文件的路径"]},{"title":"补齐回归校验","children":["确保重复写入不覆盖已确认字段"]}]},"criteria":["说明涉及改动文件与原因","跑通对应检查命令返回码为 0","汇报修改位置与核查结果"],"notes":"仅改动目标模块，不碰无关前端样式文件","quotes":[{"msgNo":1,"speaker":"我","text":"保持纯原生实现"}],"materials":["siliu/policy.py"]}}
+```unitable-action
+{"type":"dispatch_step","targetMember":"codex-1","stepIndex":0,"brief":{"task":{"summary":"整理并发写锁边界与修复补丁","items":[{"title":"定位竞态入口","children":["核查同时写入同一配置文件的路径"]},{"title":"补齐回归校验","children":["确保重复写入不覆盖已确认字段"]}]},"criteria":["说明涉及改动文件与原因","跑通对应检查命令返回码为 0","汇报修改位置与核查结果"],"notes":"仅改动目标模块，不碰无关前端样式文件","quotes":[{"msgNo":1,"speaker":"我","text":"保持纯原生实现"}],"materials":["unitable/policy.py"]}}
 ```
 
 ## Stop a Specific Running Member on User Request (`stop_member` · Owner only)
-```siliu-action
+```unitable-action
 {"type":"stop_member","targetMember":"codex-1","reason":"按你的要求先停下旧方向，准备改走新方案"}
 ```
 """,
@@ -324,17 +324,17 @@ COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
   - Write all user-facing text in plain everyday Chinese.
 
 ## 1. Update Plan Step (`update_plan` · Owner / PM only)
-```siliu-action
+```unitable-action
 {"type":"update_plan","stepIndex":0,"status":"done","evidenceMsgNo":6,"consensusAdd":"可选：新增一条本组已确认共识"}
 ```
 
 ## 2. Refresh Right-Side Progress Board (`pm_board` · Owner / PM only)
-```siliu-action
+```unitable-action
 {"type":"pm_board","goalProgress":"已完成 1/3 步（依据 #6）","stepSummary":"codex-1 已提交初稿并附核查输出，待另一位只读成员复核","risks":"暂无偏题风险","needsUser":"暂无"}
 ```
 
 ## 3. Propose Adding a Plan Step (`propose_plan_step` · All roles)
-```siliu-action
+```unitable-action
 {"type":"propose_plan_step","title":"补充边界场景回归核验（tests/test_lock.py）","afterStepIndex":-1,"owner":"codex-1","recommendedModel":"","criteria":"核验 20 次并发请求仅成功 1 次且检查命令返回码为 0","reason":"交付前核对关键边界，不改动业务源码"}
 ```
 """,
@@ -364,17 +364,17 @@ COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
   - Write `memberName` (concise unique 2–8 char no-space role nickname like `UIUX分析`/`前端开发`/`代码核查`), `roleTitle` (6–16 char main duty), `rolePrompt`, `reason`, and `text` in plain everyday Chinese with zero pompous titles.
 
 ## 1. Propose Adding a Member (`propose_add_member`)
-```siliu-action
+```unitable-action
 {"type":"propose_add_member","memberName":"后端开发","swId":"codex","model":"gpt-5.4","effort":"low","perm":"write","roleKind":"worker","workspaceMode":"shared","roleTitle":"实现核心接口与自测","rolePrompt":"按任务简报在指定范围内完成最小清晰修改，跑通验证并汇报结果，全程用平实中文","reason":"当前群内尚无具备改文件权限的执行成员"}
 ```
 
 ## 2. Switch Existing Member's Software / Model / Effort (`update_member`)
-```siliu-action
+```unitable-action
 {"type":"update_member","targetMember":"codex-1","swId":"codex","model":"gpt-5.4","effort":"medium"}
 ```
 
 ## 3. Record a User Preference Observation (`pref_observation`)
-```siliu-action
+```unitable-action
 {"type":"pref_observation","text":"倾向不引入额外第三方重型依赖，优先使用标准库实现"}
 ```
 """,
@@ -399,17 +399,17 @@ COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
 - **Capability**: Dispatch 2-3 controlled members concurrently in isolated read-only sessions so they produce independent outputs without anchoring on each other, with graceful degradation if one times out.
 - **Applicability (advisory, not a hard restriction)**: Use whenever independent perspectives add value—comparing competing designs, unbiased brainstorming, parallel fact-checking of a document, multi-angle content critique, or red-team/blue-team risk reviews.
 - **Hard boundaries**:
-  - Owner only; participants run under Layer-1 forced `read` permission with isolated `.siliu/blind_drafts/` protection (`unrestricted_cli` is automatically rejected).
+  - Owner only; participants run under Layer-1 forced `read` permission with isolated `.unitable/blind_drafts/` protection (`unrestricted_cli` is automatically rejected).
   - Instruct participants in `promptBrief` to output their complete structured response directly in chat reply text (not to a disk file).
   - Never blur real trade-offs into a fake compromise; write user-facing fields in plain everyday Chinese.
 
 ## 1. Launch Independent Comparison (`run_isolated_comparison`)
-```siliu-action
+```unitable-action
 {"type":"run_isolated_comparison","title":"多视角独立分析对比","promptBrief":"请先核实当前已有材料，再围绕主目标在回复正文中独立输出：1. 核心观点或做法；2. 优点与成立前提；3. 主要代价与最容易忽略的反例","memberNames":["codex-1","deeps-1"],"timeoutSec":180}
 ```
 
 ## 2. Surface Unresolved Disagreements (`disagree_card`)
-```siliu-action
+```unitable-action
 {"type":"disagree_card","title":"两套方案存在核心取舍，请决定","options":[{"id":"A","label":"轻量快速路径","summary":"改动最小、当天可见效","pros":"实施快、无额外依赖","cons":"后续扩展空间较窄"},{"id":"B","label":"通用抽象路径","summary":"前期多搭一层统一接口","pros":"后续接入新模块更省力","cons":"首轮投入与调试较多"}],"recommendedId":"B","reason":"后续还有多个同类型模块接入，前期统一接口可避免反复返工"}
 ```
 """,
@@ -440,12 +440,12 @@ COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
   - Write `title`, `expectedAction`, and `summary` in plain everyday Chinese.
 
 ## 1. Register Follow-Up (`schedule_followup`)
-```siliu-action
+```unitable-action
 {"type":"schedule_followup","title":"回查长耗时构建结果与状态","intervalSec":60,"maxAttempts":6,"expectedAction":"确认完成则汇报结果并结案；若出现失败或超时则写明原因并提醒用户","probe":{"kind":"none"}}
 ```
 
 ## 2. Close Current Wakeup (`resolve_followup`)
-```siliu-action
+```unitable-action
 {"type":"resolve_followup","followupId":"fup-xxxx","action":"complete","summary":"核查确认任务已正常完成并产出了预期结果，已结案"}
 ```
 """,
@@ -476,27 +476,27 @@ COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
   - Write all user-facing values in plain everyday Chinese with zero pompous titles.
 
 ## 1. Trigger Self-Written Handoff (`handoff_fresh_session` · Owner)
-```siliu-action
+```unitable-action
 {"type":"handoff_fresh_session","targetMember":"codex-1","reason":"调研阶段已完成，清空中间试错记录进入下一阶段"}
 ```
 
 ## 2. Attach Skills to a Member (`attach_checklists` · Owner)
-```siliu-action
+```unitable-action
 {"type":"attach_checklists","targetMember":"codex-1","checklistIds":["chk-cross-file-refactor"]}
 ```
 
 ## 3. Create Read-Only Temporary Member (`create_temp_member` · Owner)
-```siliu-action
+```unitable-action
 {"type":"create_temp_member","memberName":"文案核查","swId":"deepseek","roleTitle":"只读核查文案表述与合规风险","rolePrompt":"只读逐条核查文案表述与合规风险，列出具体位置与修改建议，无实证不猜测，用平实中文汇报","checklistIds":["chk-multi-option-compare"]}
 ```
 
 ## 4. Declare Deliverables & Trust Status (`declare_deliverables` · All roles)
-```siliu-action
+```unitable-action
 {"type":"declare_deliverables","items":[{"title":"方案对比文档","relPath":"docs/proposal.md","trustStatus":"self_checked","note":"已完成初稿与自查，待另一位只读成员复核"}]}
 ```
 
 ## 5. Propose Saving a Proven Skill (`propose_save_asset` · Owner)
-```siliu-action
+```unitable-action
 {"type":"propose_save_asset","title":"跨时区时间格式核对清单","steps":["核对接口返回时间是否统一带时区偏移","核对前端展示与本地时区换算是否一致"],"antiExamples":["不要混用无时区字符串与本地时间戳"]}
 ```
 """,
@@ -514,50 +514,50 @@ EXTERNAL_TOOL_SPECS: list[dict[str, Any]] = [
         "file": "tools/external-wechat.md",
         "title": "WeChat (OpenClaw official channel)",
         "title_zh": "微信（OpenClaw 官方通道）",
-        "summary": "Read recent authorized WeChat inbox messages (`siliu-tool ext-inbox`) or send WeChat text/file/image messages (`wechat_send_message`, approval-gated).",
+        "summary": "Read recent authorized WeChat inbox messages (`unitable-tool ext-inbox`) or send WeChat text/file/image messages (`wechat_send_message`, approval-gated).",
         "capability_zh": "通过微信官方 OpenClaw 扫码通道接收并响应外部微信消息，同时供已授权的全局管家或协作组 Agent 读取近期微信收件箱、向本人推送文字进展或本地文件/图片附件，或起草微信回复。",
         "capability_en": "Receive and respond to WeChat messages via the official OpenClaw QR channel, and let authorized Agents read recent inbox summaries or send/draft WeChat text, files, and images.",
         "applicability_zh": "适用性参考（非强制）：离开电脑时推送长任务完成/卡点提醒、把协作组产出的报告文档或图片直接发到手机微信、在手机微信里远程派活或回复编号审批、或把外部微信来信汇总整理并起草回复时按需使用。",
         "applicability_en": "Advisory (not mandatory): Use for mobile progress alerts, sending deliverable reports/files/images to WeChat, remote dispatch/approval from WeChat, or summarizing and drafting replies to external WeChat messages.",
         "hard_constraints_zh": "仅对明确授权的全局管家或协作组开放；凭证隔离存放在本机受保护文件内不暴露给 Agent；单群成员仅可发本组目录内文件，全局管家可附带 `sourceGroup` 只读发送协作组目录内文件（严禁跨目录或发送内部凭据/草稿文件）；陌生联系人来信自动拦截至待批准列表；发给非免确认对象的消息一律先弹确认卡经用户核对后才发出。",
-        "hard_constraints_en": "Only exposed to explicitly authorized scopes; credentials stay isolated on host and never enter prompts; group members may only send files within their own workspace, while Global Butler may pass `sourceGroup` to send files from a registered group workspace (internal `.siliu/` and secret files are always blocked); unknown senders require manual approval; non-whitelisted sends require user confirmation.",
+        "hard_constraints_en": "Only exposed to explicitly authorized scopes; credentials stay isolated on host and never enter prompts; group members may only send files within their own workspace, while Global Butler may pass `sourceGroup` to send files from a registered group workspace (internal `.unitable/` and secret files are always blocked); unknown senders require manual approval; non-whitelisted sends require user confirmation.",
         "status_stage": "phase1_live",
         "doc": """# External Software Tool: WeChat via OpenClaw Official Channel (`wechat_openclaw`)
 
 - **Category**: External Software Tool (real external side effects; strictly scoped to authorized groups/Butler).
 - **Capability**:
-  1. **Read recent WeChat inbox (read-only)**: Run `python3 .siliu/toolkit/bin/siliu-tool ext-inbox [limit] [keyword]` to inspect sanitized recent messages received via the bound WeChat channel.
+  1. **Read recent WeChat inbox (read-only)**: Run `python3 .unitable/toolkit/bin/unitable-tool ext-inbox [limit] [keyword]` to inspect sanitized recent messages received via the bound WeChat channel.
   2. **Send or draft a WeChat text, file, or image message (`wechat_send_message`)**: Send a text notice and/or local file/image attachment (`.md`, `.pdf`, `.docx`, `.xlsx`, `.png`, `.jpg`, etc., up to 50 MB) to the bound owner (`target: "owner"`) or propose sending to an approved WeChat contact (`target: "<sender_id>"`).
 - **Applicability (advisory, not a hard restriction)**: Use whenever checking recent incoming WeChat messages, sending a concise completion/blocker alert or deliverable report file to the user's phone, or drafting a response to an external message helps the collaboration.
 - **Hard boundaries**:
   - Only available when the user has bound WeChat AND authorized this group (or Global Butler) in Settings -> Tools -> External Software Tools.
   - At least one of `text` or `filePath` must be provided.
-  - File boundary: single-group roles may only send files inside their own workspace; Global Butler may send files from any registered collaboration group by specifying `sourceGroup` (group ID or exact name) and `filePath` (relative path inside that group, verified via `group-files`). Internal `.siliu/` folders, blind drafts, databases, and secret files are always blocked.
+  - File boundary: single-group roles may only send files inside their own workspace; Global Butler may send files from any registered collaboration group by specifying `sourceGroup` (group ID or exact name) and `filePath` (relative path inside that group, verified via `group-files`). Internal `.unitable/` folders, blind drafts, databases, and secret files are always blocked.
   - Sending to `"owner"` executes directly only when the user enabled direct owner notices; otherwise, and for all other contacts, the platform intercepts the call and shows an interactive confirmation card so the user can edit or cancel before anything leaves the machine.
   - The WeChat official protocol requires a cached conversation `context_token` from the recipient's recent message; if none exists yet, the platform reports that clearly without retrying in a loop.
   - Write `text` and `reason` in plain everyday Chinese.
 
-## 1. Read Recent WeChat Inbox (`siliu-tool ext-inbox`)
-- `python3 .siliu/toolkit/bin/siliu-tool ext-inbox 10`
-- `python3 .siliu/toolkit/bin/siliu-tool ext-inbox 10 <keyword>`
+## 1. Read Recent WeChat Inbox (`unitable-tool ext-inbox`)
+- `python3 .unitable/toolkit/bin/unitable-tool ext-inbox 10`
+- `python3 .unitable/toolkit/bin/unitable-tool ext-inbox 10 <keyword>`
 
 ## 2. Send / Propose a WeChat Message or File (`wechat_send_message`)
 - Text message:
-```siliu-action
+```unitable-action
 {"type":"wechat_send_message","target":"owner","text":"协作组已完成本轮核查，共有 1 处待确认改动，请回来查看。","reason":"向用户手机同步关键进展"}
 ```
-- Global Butler sending a collaboration group's report file (first check exact path via `siliu-tool group-files <groupId>`):
-```siliu-action
+- Global Butler sending a collaboration group's report file (first check exact path via `unitable-tool group-files <groupId>`):
+```unitable-action
 {"type":"wechat_send_message","target":"owner","sourceGroup":"grp-7ac91949","filePath":"南京雨花石收藏现状调研报告.md","text":"这是协作组整理好的雨花石调研报告原文件，请查收。","reason":"按用户要求将协作组报告文件发送到微信"}
 ```
 - Single-group member sending a file from its own workspace (`sourceGroup` omitted):
-```siliu-action
+```unitable-action
 {"type":"wechat_send_message","target":"owner","filePath":"reports/summary.pdf","text":"最新整理好的摘要 PDF 已发到你微信。","reason":"发送本组交付文件"}
 ```
 
 ## 3. Bind, Rebind, Disconnect or Test WeChat in Global Butler Chat (`butler_wechat_card`, Global Butler Only)
 When the user asks Global Butler to bind, rebind, switch WeChat accounts, disconnect credentials, or troubleshoot WeChat notifications, **do NOT say you cannot help**—emit the inline `butler_wechat_card` so the user can scan the QR code, disconnect old credentials, or send a test notice right inside Global Butler chat:
-```siliu-action
+```unitable-action
 {"type":"butler_wechat_card","title":"微信（OpenClaw 官方通道）绑定与换绑","subtitle":"可直接在下方重新扫码换绑、先断开旧凭证或发送测试消息。","showNotificationsJump":true}
 ```
 """,
@@ -586,7 +586,7 @@ EXTERNAL_TOOLS_ROADMAP: list[dict[str, Any]] = [
         "title_en": "External MCP Servers & Custom Webhooks",
         "stage_zh": "计划于第三期接入",
         "stage_en": "Planned for Phase 3",
-        "capability_zh": "统一挂载本地或远程标准 MCP 服务（Notion、GitHub、Linear、日历、邮件、数据库等）及自定义 Webhook，一次配置后按授权供思流内全部 AI 成员安全共用。",
+        "capability_zh": "统一挂载本地或远程标准 MCP 服务（Notion、GitHub、Linear、日历、邮件、数据库等）及自定义 Webhook，一次配置后按授权供UniTable内全部 AI 成员安全共用。",
         "capability_en": "Connect local or remote MCP servers (Notion, GitHub, Linear, Calendar, Mail, DBs) and webhooks once, sharing them safely across all authorized Agents.",
         "applicability_zh": "适用性参考（非强制）：读取外部文档/工单、同步归档结果、联动个人笔记或团队系统。",
         "applicability_en": "Advisory: Read external docs/issues, archive outputs, or connect personal notes and team systems.",
@@ -726,7 +726,7 @@ PHASE2_UI_WIDGET_SPECS: list[dict[str, Any]] = [
   - `allowDraftSave` (optional): show a secondary `"仅保存草稿"` button (default `false`)
 
 ## Minimal Example
-```siliu-ui
+```unitable-ui
 {"type":"action_confirm_card","title":"发送本周项目进展同步","targetApp":"邮件 / 微信","recipient":"项目同步群","actionSummary":"确认后将按下方正文同步本周已完成项与下周计划","riskLevel":"external_send","bodyText":"各位好，本周已完成接口改造与回归核验，下周进入联调阶段。","allowDraftSave":true}
 ```
 """,
@@ -759,7 +759,7 @@ PHASE2_UI_WIDGET_SPECS: list[dict[str, Any]] = [
   - `hunks` (required): array of `{id, heading?, before, after, note?}`
 
 ## Minimal Example
-```siliu-ui
+```unitable-ui
 {"type":"diff_review_card","title":"方案摘要 2 处表述润色审阅","sourceLabel":"docs/proposal.md","hunks":[{"id":"h1","heading":"第一段：开场目标","before":"本次系统将全面升级多端协作体验，显著提升办公效率。","after":"本次更新把常用工具集中到同一页面，减少来回切换。","note":"去掉空泛说法，改为具体变化"},{"id":"h2","heading":"第三段：验收标准","before":"确保页面切换体验非常流畅顺手。","after":"点击切换后 0.2 秒内完成显示，刷新页面状态不丢失。"}]}
 ```
 """,
@@ -797,7 +797,7 @@ PHASE2_UI_WIDGET_SPECS: list[dict[str, Any]] = [
   - `items` (optional, required for `"candidate_list"`): array of `{id, label, path?, detail?, checked?}`
 
 ## Minimal Example
-```siliu-ui
+```unitable-ui
 {"type":"resource_picker_card","title":"请勾选本次整理需要参考的文件","prompt":"可直接搜索文件名勾选，也可补充说明其他目录：","mode":"workspace_files","multi":true,"filterHint":".md"}
 ```
 """,
@@ -833,7 +833,7 @@ PHASE2_UI_WIDGET_SPECS: list[dict[str, Any]] = [
   - `chart` (optional): `{kind ("bar"|"line"|"share"), labelKey, valueKey, title?, unit?}`
 
 ## Minimal Example
-```siliu-ui
+```unitable-ui
 {"type":"data_view_card","title":"各方案耗时与费用统计","summary":"点击列头可排序，支持一键导出 CSV","columns":[{"key":"name","label":"方案"},{"key":"cost","label":"预估费用(元)","type":"number"},{"key":"days","label":"预计工期(天)","type":"number"}],"rows":[{"name":"方案 A（纯本地）","cost":0,"days":3},{"name":"方案 B（托管接口）","cost":280,"days":1.5},{"name":"方案 C（混合部署）","cost":120,"days":2}],"selectable":true,"exportable":true,"chart":{"kind":"bar","labelKey":"name","valueKey":"cost","title":"预估费用对比","unit":"元"}}
 ```
 """,
@@ -855,21 +855,21 @@ PHASE2_PLATFORM_TOOL_SPECS: list[dict[str, Any]] = [
         "hard_constraints_zh": "仅限当前项目工作区允许范围内的文件，自动跳过隐藏目录及超大二进制文件；恢复前自动留一份“恢复前备份”。",
         "hard_constraints_en": "Strictly sandboxed to current workspace files (skips hidden/oversized files); restoring automatically saves a pre-restore backup first.",
         "roles": ["owner", "pm", "worker"],
-        "doc": """# Platform Tool: Pre-Change Safety Checkpoint & Restore (`create_snapshot` / `siliu-tool snapshot-list`)
+        "doc": """# Platform Tool: Pre-Change Safety Checkpoint & Restore (`create_snapshot` / `unitable-tool snapshot-list`)
 
 - **Category**: Platform Collaboration & Knowledge Tool (workspace-scoped; available to all roles).
-- **Capability**: Save a named multi-file checkpoint under `.siliu/checkpoints/` (works even when the folder is not a Git repository) and display a card in chat with a one-click restore button.
+- **Capability**: Save a named multi-file checkpoint under `.unitable/checkpoints/` (works even when the folder is not a Git repository) and display a card in chat with a one-click restore button.
 - **Applicability (advisory, not a hard restriction)**: Use before batch document edits, multi-file refactors, or large data cleanups so the user can revert everything cleanly in one click.
 - **Hard boundaries**: Strictly sandboxed inside the current project folder (up to 200 files / 2MB per file / 20MB total); write `label` in plain everyday Chinese.
 
 ## 1. Create Named Checkpoint (`create_snapshot`)
-```siliu-action
+```unitable-action
 {"type":"create_snapshot","label":"批量润色方案文档前","relPaths":["docs/proposal.md","docs/summary.md"]}
 ```
 *(Omit `relPaths` to snapshot all non-hidden business files in the current workspace.)*
 
 ## 2. List Existing Checkpoints
-- `python3 .siliu/toolkit/bin/siliu-tool snapshot-list`
+- `python3 .unitable/toolkit/bin/unitable-tool snapshot-list`
 """,
     },
     {
@@ -888,7 +888,7 @@ PHASE2_PLATFORM_TOOL_SPECS: list[dict[str, Any]] = [
         "roles": ["owner", "pm", "worker"],
         "doc": """# Platform Tool: Offline Document Extractor & Deterministic Calculator (`extract-doc` / `calc` / `calc-col`)
 
-- **Category**: Platform Collaboration & Knowledge Tool (read-only; available to all roles via `siliu-tool` allowlist).
+- **Category**: Platform Collaboration & Knowledge Tool (read-only; available to all roles via `unitable-tool` allowlist).
 - **Capability**:
   1. Extract clean Markdown/text from `.docx` (paragraphs & tables), `.xlsx` (multi-sheet tables), `.csv`/`.tsv`, `.pdf`, `.rtf`, and text files with row/line slicing;
   2. Evaluate arithmetic, statistical (`sum`, `avg`, `median`, `min`, `max`, `pct`, `pct_change`, `round`, `sqrt`), and date (`days_between('2026-11-01','2026-11-24')`) expressions deterministically;
@@ -897,9 +897,9 @@ PHASE2_PLATFORM_TOOL_SPECS: list[dict[str, Any]] = [
 - **Hard boundaries**: Strictly read-only inside the current workspace; calculator enforces an AST whitelist and rejects arbitrary Python code.
 
 ## CLI Usage
-- Extract document: `python3 .siliu/toolkit/bin/siliu-tool extract-doc reports/q3.xlsx --sheet 汇总 --start 0 --limit 50`
-- Exact math/date calc: `python3 .siliu/toolkit/bin/siliu-tool calc "pct_change(120, 156)"`
-- Table column summary: `python3 .siliu/toolkit/bin/siliu-tool calc-col data/budget.csv 金额`
+- Extract document: `python3 .unitable/toolkit/bin/unitable-tool extract-doc reports/q3.xlsx --sheet 汇总 --start 0 --limit 50`
+- Exact math/date calc: `python3 .unitable/toolkit/bin/unitable-tool calc "pct_change(120, 156)"`
+- Table column summary: `python3 .unitable/toolkit/bin/unitable-tool calc-col data/budget.csv 金额`
 """,
     },
     {
@@ -908,9 +908,9 @@ PHASE2_PLATFORM_TOOL_SPECS: list[dict[str, Any]] = [
         "file": "tools/memory-bridge.md",
         "title": "Cross-layer memory search & lightweight note recording",
         "title_zh": "跨层记忆检索与轻量笔记投递",
-        "summary": "Search global rules, project wiki (`.siliu/wiki/`), and group consensus on demand, or drop short notes into pending inboxes.",
+        "summary": "Search global rules, project wiki (`.unitable/wiki/`), and group consensus on demand, or drop short notes into pending inboxes.",
         "capability_zh": "按关键词按需检索全局偏好、本项目百科目录与本组已定共识，并支持零延迟往后台待整理收件箱投递百字以内的新规矩或项目避坑笔记。",
-        "capability_en": "Search global rules, current project wiki (`.siliu/wiki/`), and group consensus on demand, or queue short pending notes without blocking.",
+        "capability_en": "Search global rules, current project wiki (`.unitable/wiki/`), and group consensus on demand, or queue short pending notes without blocking.",
         "applicability_zh": "适用性参考（非强制）：核对本项目历史规范、理解用户含糊指代前查证背景、或在对话中顺手记录用户新拍板的决定与避坑经验。",
         "applicability_en": "Advisory (not mandatory): Use to check project history/conventions, disambiguate brief references, or record newly confirmed decisions/gotchas.",
         "hard_constraints_zh": "全体角色可用；仅检索当前项目与全局档案，不跨无关协作组翻私人碎聊；投递仅入待整理队列，不会直接覆盖用户加锁的全局固定规矩。",
@@ -920,16 +920,16 @@ PHASE2_PLATFORM_TOOL_SPECS: list[dict[str, Any]] = [
 
 - **Category**: Platform Collaboration & Knowledge Tool (all roles; S14-aligned).
 - **Capability**:
-  1. Search global preference files, current project `.siliu/wiki/` notes, and current group logs on demand (`siliu-tool search-memory <keyword>`);
+  1. Search global preference files, current project `.unitable/wiki/` notes, and current group logs on demand (`unitable-tool search-memory <keyword>`);
   2. Queue a concise (< 280 chars) project or global memory note (`record_memory`) into the pending inbox for later consolidation or user confirmation.
 - **Applicability (advisory, not a hard restriction)**: Use whenever checking prior project decisions, resolving short user references, or noting a newly discovered gotcha or durable user habit.
 - **Hard boundaries**: Never crosses into unrelated collaboration groups; never directly overwrites locked global fixed rules; write `text` in plain everyday Chinese.
 
-## 1. Search Memory (`siliu-tool search-memory`)
-- `python3 .siliu/toolkit/bin/siliu-tool search-memory 权限`
+## 1. Search Memory (`unitable-tool search-memory`)
+- `python3 .unitable/toolkit/bin/unitable-tool search-memory 权限`
 
 ## 2. Queue Lightweight Memory Note (`record_memory`)
-```siliu-action
+```unitable-action
 {"type":"record_memory","scope":"project","category":"gotcha","text":"本项目的微信扫码状态接口为 35 秒长轮询，超时需视作继续等待而非报错。"}
 ```
 """,
@@ -963,7 +963,7 @@ S17_PLATFORM_TOOL_SPECS: list[dict[str, Any]] = [
   - If the user disabled Group Owner direct contact, platform code routes the request to Global Butler with timezone/DND/preference context and returns an immediate receipt to the Group Owner.
 
 ## Minimal Example
-```siliu-action
+```unitable-action
 {"type":"contact_user","tier":"L2","title":"官网改版首屏排版待拍板","body":"两位成员给出了两套首屏结构方案，已整理对比，需要你选定一套后再开始写页面。","actionType":"choice","options":[{"id":"A","label":"方案一：大字标题配双栏演示","recommended":true},{"id":"B","label":"方案二：三步流程卡片导览"}]}
 ```
 """,
@@ -997,7 +997,7 @@ S17_PLATFORM_TOOL_SPECS: list[dict[str, Any]] = [
   - Optional fields: `durationMode` (`"once"` default | `"persistent"`), `connectorId` (default `"wechat_openclaw"`), `title`, `resumeInstruction` (concise task to auto-continue once confirmed).
 
 ## Minimal Example
-```siliu-action
+```unitable-action
 {"type":"request_permission_change","targetGroup":"南京雨花石调研组","targetMember":"群主","permissionType":"member_perm","requestedValue":"exec","durationMode":"once","reason":"需要运行本机转换工具将 Markdown 报告生成 PDF 并核对中文排版","resumeInstruction":"将工作区内的《南京雨花石收藏现状调研报告.md》转换为排版清晰的 PDF 并检查中文字体与表格分页"}
 ```
 """,
@@ -1086,7 +1086,7 @@ def build_tools_catalog_payload(
                 "applicability_en": t.get("applicability_en") or "",
                 "hard_constraints_zh": t.get("hard_constraints_zh") or "",
                 "hard_constraints_en": t.get("hard_constraints_en") or "",
-                "spec_file": f".siliu/toolkit/{t['file']}",
+                "spec_file": f".unitable/toolkit/{t['file']}",
                 "settings_link": t.get("settings_link") or "",
             }
         )
@@ -1403,10 +1403,10 @@ def summarize_message_for_fold(msg: dict[str, Any]) -> str:
 
 
 # ==============================================================================
-# 4. Workspace `.siliu/toolkit/` File Generator & Local `siliu-tool` CLI
+# 4. Workspace `.unitable/toolkit/` File Generator & Local `unitable-tool` CLI
 # ==============================================================================
 
-_SILIU_TOOL_CLI_SOURCE = '''#!/usr/bin/env python3
+_UNITABLE_TOOL_CLI_SOURCE = '''#!/usr/bin/env python3
 """UniTable Local Workspace Capability Lookup, Message Reader & Widget Validator CLI."""
 import json
 import os
@@ -1415,7 +1415,7 @@ import re
 import sys
 
 TOOLKIT_DIR = pathlib.Path(__file__).resolve().parent.parent
-SILIU_DIR = TOOLKIT_DIR.parent
+UNITABLE_DIR = TOOLKIT_DIR.parent
 
 WIDGET_REQUIRED = {
     "choice_card": ["title", "options"],
@@ -1462,7 +1462,7 @@ def validate_obj(obj):
         return False, "顶层必须是 JSON 对象 {...}"
     t = obj.get("type")
     if not t or t not in WIDGET_REQUIRED:
-        return False, f"未知的组件或工具 type={t!r}，请先查看 .siliu/toolkit/INDEX.md"
+        return False, f"未知的组件或工具 type={t!r}，请先查看 .unitable/toolkit/INDEX.md"
     missing = [k for k in WIDGET_REQUIRED[t] if k not in obj or obj[k] in (None, "", [])]
     if missing:
         return False, f"{t} 缺少必填字段: {', '.join(missing)}"
@@ -1496,14 +1496,14 @@ def validate_obj(obj):
     return True, "校验通过"
 
 def cmd_read_messages(rng: str) -> int:
-    logs = sorted(SILIU_DIR.glob("群聊记录-*.md"))
+    logs = sorted(UNITABLE_DIR.glob("群聊记录-*.md"))
     if not logs:
         print("当前目录下暂无群聊记录文件。")
         return 0
     content = logs[0].read_text(encoding="utf-8")
     m = re.match(r"^#?(\\d+)(?:\\s*[-~]\\s*#?(\\d+))?$", rng.strip())
     if not m:
-        print("用法: siliu-tool read-messages <编号 或 起始-结束>，例如 12 或 10-15", file=sys.stderr)
+        print("用法: unitable-tool read-messages <编号 或 起始-结束>，例如 12 或 10-15", file=sys.stderr)
         return 1
     start_no = int(m.group(1))
     end_no = int(m.group(2) or start_no)
@@ -1524,16 +1524,16 @@ def cmd_read_messages(rng: str) -> int:
 def cmd_search_history(kw: str) -> int:
     q = kw.strip().lower()
     if not q:
-        print("用法: siliu-tool search-history <关键词>", file=sys.stderr)
+        print("用法: unitable-tool search-history <关键词>", file=sys.stderr)
         return 1
     hits = []
-    candidates = list(sorted(SILIU_DIR.glob("群聊记录-*.md"))) + list(sorted((SILIU_DIR / "sessions").glob("*.md")))
+    candidates = list(sorted(UNITABLE_DIR.glob("群聊记录-*.md"))) + list(sorted((UNITABLE_DIR / "sessions").glob("*.md")))
     for fp in candidates:
         if not fp.exists():
             continue
         for idx, ln in enumerate(fp.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
             if q in ln.lower():
-                rel = fp.relative_to(SILIU_DIR.parent).as_posix()
+                rel = fp.relative_to(UNITABLE_DIR.parent).as_posix()
                 hits.append(f"{rel}:{idx}: {ln.strip()[:160]}")
                 if len(hits) >= 25:
                     break
@@ -1542,15 +1542,15 @@ def cmd_search_history(kw: str) -> int:
     print("\\n".join(hits) if hits else f"未在历史记录或本地会话档案中搜到「{kw}」。")
     return 0
 
-SILIU_APP_ROOT = "__SILIU_APP_ROOT__"
-SILIU_GATEWAY_URL = "__SILIU_GATEWAY_URL__"
-SILIU_SCOPE_TOKEN_FILE = "__SILIU_SCOPE_TOKEN_FILE__"
-SILIU_OUTBOX_NAME = "__SILIU_OUTBOX_NAME__"
-SILIU_DENIED_SUBPATHS_JSON = """__SILIU_DENIED_SUBPATHS_JSON__"""
+UNITABLE_APP_ROOT = "__UNITABLE_APP_ROOT__"
+UNITABLE_GATEWAY_URL = "__UNITABLE_GATEWAY_URL__"
+UNITABLE_SCOPE_TOKEN_FILE = "__UNITABLE_SCOPE_TOKEN_FILE__"
+UNITABLE_OUTBOX_NAME = "__UNITABLE_OUTBOX_NAME__"
+UNITABLE_DENIED_SUBPATHS_JSON = """__UNITABLE_DENIED_SUBPATHS_JSON__"""
 
 def _load_denied_subpaths():
-    raw = SILIU_DENIED_SUBPATHS_JSON.strip()
-    if not raw or raw.startswith("__SILIU_"):
+    raw = UNITABLE_DENIED_SUBPATHS_JSON.strip()
+    if not raw or raw.startswith("__UNITABLE_"):
         return []
     try:
         arr = json.loads(raw)
@@ -1574,7 +1574,7 @@ def _is_blocked_blind_path(rel_path: str) -> bool:
     norm = (rel_path or "").replace("\\\\", "/").lower()
     if "blind_drafts" in norm:
         return True
-    ws_root = SILIU_DIR.parent.resolve()
+    ws_root = UNITABLE_DIR.parent.resolve()
     try:
         p = pathlib.Path(rel_path).expanduser()
         target = (p if p.is_absolute() else (ws_root / p)).resolve()
@@ -1595,13 +1595,13 @@ def _is_blocked_blind_path(rel_path: str) -> bool:
 def _load_gateway_creds():
     gw_url = (
         os.environ.get("UNITABLE_GATEWAY_URL")
-        or os.environ.get("SILIU_GATEWAY_URL")
-        or ("" if SILIU_GATEWAY_URL.startswith("__SILIU_") else SILIU_GATEWAY_URL)
+        or os.environ.get("UNITABLE_GATEWAY_URL")
+        or ("" if UNITABLE_GATEWAY_URL.startswith("__UNITABLE_") else UNITABLE_GATEWAY_URL)
     ).strip()
     tok_file = (
         os.environ.get("UNITABLE_SCOPE_TOKEN_FILE")
-        or os.environ.get("SILIU_SCOPE_TOKEN_FILE")
-        or ("" if SILIU_SCOPE_TOKEN_FILE.startswith("__SILIU_") else SILIU_SCOPE_TOKEN_FILE)
+        or os.environ.get("UNITABLE_SCOPE_TOKEN_FILE")
+        or ("" if UNITABLE_SCOPE_TOKEN_FILE.startswith("__UNITABLE_") else UNITABLE_SCOPE_TOKEN_FILE)
     ).strip()
     token = ""
     if tok_file:
@@ -1617,7 +1617,7 @@ def _load_gateway_creds():
     return gw_url.rstrip("/"), token
 
 def _call_gateway(tool_name: str, arguments: dict):
-    """Call local SiLiu Platform Tool Gateway. Returns (handled, exit_code)."""
+    """Call local UniTable Platform Tool Gateway. Returns (handled, exit_code)."""
     gw_url, token = _load_gateway_creds()
     if not gw_url or not token:
         return False, 0
@@ -1628,7 +1628,7 @@ def _call_gateway(tool_name: str, arguments: dict):
         data=json.dumps({"tool": tool_name, "arguments": arguments}, ensure_ascii=False).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
-            "X-SiLiu-Scope-Token": token,
+            "X-Unitable-Scope-Token": token,
         },
         method="POST",
     )
@@ -1670,7 +1670,7 @@ def cmd_group_detail(args) -> int:
 
 def cmd_group_messages(args) -> int:
     if not args:
-        print("用法: siliu-tool group-messages <群名或编号> [消息编号范围或关键词]", file=sys.stderr)
+        print("用法: unitable-tool group-messages <群名或编号> [消息编号范围或关键词]", file=sys.stderr)
         return 1
     ref = args[0].strip()
     rest = " ".join(args[1:]).strip()
@@ -1689,7 +1689,7 @@ def cmd_group_messages(args) -> int:
 def cmd_search_groups(args) -> int:
     q = " ".join(a for a in args if a != "--active-only").strip()
     if not q:
-        print("用法: siliu-tool search-groups <关键词>", file=sys.stderr)
+        print("用法: unitable-tool search-groups <关键词>", file=sys.stderr)
         return 1
     handled, code = _call_gateway("search_groups", {"query": q, "include_archived": "--active-only" not in args})
     if handled:
@@ -1699,7 +1699,7 @@ def cmd_search_groups(args) -> int:
 
 def cmd_group_files(args) -> int:
     if not args:
-        print("用法: siliu-tool group-files <群名或编号> [子目录]", file=sys.stderr)
+        print("用法: unitable-tool group-files <群名或编号> [子目录]", file=sys.stderr)
         return 1
     ref = args[0].strip()
     subdir = " ".join(args[1:]).strip()
@@ -1714,7 +1714,7 @@ def cmd_group_files(args) -> int:
 
 def cmd_read_group_file(args) -> int:
     if len(args) < 2:
-        print("用法: siliu-tool read-group-file <群名或编号> <相对路径> [--sheet 表名] [--start 起始行] [--limit 行数]", file=sys.stderr)
+        print("用法: unitable-tool read-group-file <群名或编号> <相对路径> [--sheet 表名] [--start 起始行] [--limit 行数]", file=sys.stderr)
         return 1
     ref = args[0].strip()
     rel_p = args[1].strip()
@@ -1781,14 +1781,14 @@ def cmd_ext_inbox(args) -> int:
     return 0
 
 def _load_p2_mod():
-    if SILIU_APP_ROOT and not SILIU_APP_ROOT.startswith("__SILIU_") and SILIU_APP_ROOT not in sys.path:
-        sys.path.insert(0, SILIU_APP_ROOT)
-    from siliu import platform_tools_p2 as p2
+    if UNITABLE_APP_ROOT and not UNITABLE_APP_ROOT.startswith("__UNITABLE_") and UNITABLE_APP_ROOT not in sys.path:
+        sys.path.insert(0, UNITABLE_APP_ROOT)
+    from unitable import platform_tools_p2 as p2
     return p2
 
 def cmd_extract_doc(args) -> int:
     if not args:
-        print("用法: siliu-tool extract-doc <相对路径> [--sheet 表名] [--start 起始行] [--limit 行数]", file=sys.stderr)
+        print("用法: unitable-tool extract-doc <相对路径> [--sheet 表名] [--start 起始行] [--limit 行数]", file=sys.stderr)
         return 1
     rel_path = args[0]
     sheet = ""
@@ -1815,7 +1815,7 @@ def cmd_extract_doc(args) -> int:
         return code
     try:
         p2 = _load_p2_mod()
-        res = p2.extract_workspace_document(SILIU_DIR.parent, rel_path, sheet=sheet, start=start, limit=limit)
+        res = p2.extract_workspace_document(UNITABLE_DIR.parent, rel_path, sheet=sheet, start=start, limit=limit)
         print(f"# 文档解析：{res.get('rel_path')}（类型：{res.get('kind')}）")
         if res.get("sheets"):
             print(f"工作表：{', '.join(res['sheets'])}（当前：{res.get('active_sheet')}）")
@@ -1827,7 +1827,7 @@ def cmd_extract_doc(args) -> int:
 
 def cmd_calc(args) -> int:
     if not args:
-        print('用法: siliu-tool calc "<算术或统计表达式>"', file=sys.stderr)
+        print('用法: unitable-tool calc "<算术或统计表达式>"', file=sys.stderr)
         return 1
     handled, code = _call_gateway("calc", {"expr": " ".join(args)})
     if handled:
@@ -1843,7 +1843,7 @@ def cmd_calc(args) -> int:
 
 def cmd_calc_col(args) -> int:
     if len(args) < 2:
-        print("用法: siliu-tool calc-col <相对路径> <列名或序号> [--sheet 表名]", file=sys.stderr)
+        print("用法: unitable-tool calc-col <相对路径> <列名或序号> [--sheet 表名]", file=sys.stderr)
         return 1
     rel_path = args[0]
     col = args[1]
@@ -1860,7 +1860,7 @@ def cmd_calc_col(args) -> int:
         return code
     try:
         p2 = _load_p2_mod()
-        res = p2.summarize_table_column(SILIU_DIR.parent, rel_path, col, sheet=sheet)
+        res = p2.summarize_table_column(UNITABLE_DIR.parent, rel_path, col, sheet=sheet)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     except Exception as exc:
@@ -1873,7 +1873,7 @@ def cmd_snapshot_list() -> int:
         return code
     try:
         p2 = _load_p2_mod()
-        items = p2.list_workspace_checkpoints(SILIU_DIR.parent, limit=20)
+        items = p2.list_workspace_checkpoints(UNITABLE_DIR.parent, limit=20)
         if not items:
             print("当前工作区暂无命名安全快照。")
             return 0
@@ -1888,26 +1888,26 @@ def cmd_search_memory(args) -> int:
     q_raw = " ".join(args).strip()
     kw = q_raw.lower()
     if not kw:
-        print("用法: siliu-tool search-memory <关键词>", file=sys.stderr)
+        print("用法: unitable-tool search-memory <关键词>", file=sys.stderr)
         return 1
     handled, code = _call_gateway("search_memory", {"query": q_raw, "scope": "all"})
     if handled:
         return code
     hits = []
-    scan_roots = [TOOLKIT_DIR / "prefs", SILIU_DIR / "wiki"]
+    scan_roots = [TOOLKIT_DIR / "prefs", UNITABLE_DIR / "wiki"]
     for sr in scan_roots:
         if not sr.exists():
             continue
         for fp in sorted(sr.rglob("*.md")):
             for lno, ln in enumerate(fp.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                 if kw in ln.lower():
-                    hits.append(f"{fp.relative_to(SILIU_DIR.parent).as_posix()}:{lno}: {ln.strip()[:160]}")
+                    hits.append(f"{fp.relative_to(UNITABLE_DIR.parent).as_posix()}:{lno}: {ln.strip()[:160]}")
                     if len(hits) >= 20:
                         break
-    for lg in sorted(SILIU_DIR.glob("群聊记录-*.md")):
+    for lg in sorted(UNITABLE_DIR.glob("群聊记录-*.md")):
         for lno, ln in enumerate(lg.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
             if kw in ln.lower():
-                hits.append(f"{lg.relative_to(SILIU_DIR.parent).as_posix()}:{lno}: {ln.strip()[:160]}")
+                hits.append(f"{lg.relative_to(UNITABLE_DIR.parent).as_posix()}:{lno}: {ln.strip()[:160]}")
                 if len(hits) >= 25:
                     break
     print("\\n".join(hits) if hits else f"未在偏好、项目百科或本组记录中搜到「{' '.join(args)}」。")
@@ -1930,7 +1930,7 @@ def main() -> int:
             if _is_inside_dir(cand, TOOLKIT_DIR) and cand.exists() and cand.is_file():
                 print(cand.read_text(encoding="utf-8"))
                 return 0
-        print(f"未找到说明文件 {args[1]}，请运行 siliu-tool list 查看文件名。", file=sys.stderr)
+        print(f"未找到说明文件 {args[1]}，请运行 unitable-tool list 查看文件名。", file=sys.stderr)
         return 1
     if sub == "models":
         mf = TOOLKIT_DIR / "models_summary.md"
@@ -1973,7 +1973,7 @@ def main() -> int:
                 _log_read(cand.stem)
                 print(cand.read_text(encoding="utf-8"))
                 return 0
-        print(f"未找到 Skill {q}，请先运行 siliu-tool assets 查看编号。", file=sys.stderr)
+        print(f"未找到 Skill {q}，请先运行 unitable-tool assets 查看编号。", file=sys.stderr)
         return 1
     if sub == "read-messages" and len(args) >= 2:
         return cmd_read_messages(args[1])
@@ -2017,8 +2017,8 @@ def main() -> int:
                 print(f"校验未通过：{msg}", file=sys.stderr)
                 return 1
         if sub == "emit":
-            env_out = (os.environ.get("UNITABLE_OUTBOX_FILE") or os.environ.get("SILIU_OUTBOX_FILE") or "").strip()
-            default_ob = "" if SILIU_OUTBOX_NAME.startswith("__SILIU_") else SILIU_OUTBOX_NAME.strip()
+            env_out = (os.environ.get("UNITABLE_OUTBOX_FILE") or os.environ.get("UNITABLE_OUTBOX_FILE") or "").strip()
+            default_ob = "" if UNITABLE_OUTBOX_NAME.startswith("__UNITABLE_") else UNITABLE_OUTBOX_NAME.strip()
             if env_out:
                 cand_ob = pathlib.Path(env_out)
                 outbox = cand_ob if _is_inside_dir(cand_ob, TOOLKIT_DIR) else (TOOLKIT_DIR / ".outbox.jsonl")
@@ -2066,7 +2066,7 @@ def build_toolkit_index_markdown(
     disabled_set = {str(x).strip() for x in (disabled_ui_tools or []) if str(x).strip()}
     active_ui = [w for w in ALL_UI_WIDGET_SPECS if w["id"] not in disabled_set]
     ui_rows = "\n".join(
-        f"| `{w['id']}` | {w['title']} | All roles | `.siliu/toolkit/{w['file']}` | {w['summary']} |"
+        f"| `{w['id']}` | {w['title']} | All roles | `.unitable/toolkit/{w['file']}` | {w['summary']} |"
         for w in active_ui
     ) or "| _(none)_ | All optional UI widgets are disabled in Settings | - | - | - |"
     role_label_map = {
@@ -2075,17 +2075,17 @@ def build_toolkit_index_markdown(
         ("owner",): "Owner only",
     }
     tool_rows = "\n".join(
-        f"| `{t['id']}` | {t['title']} | {role_label_map.get(tuple(t['roles']), 'Role-gated')} | `.siliu/toolkit/{t['file']}` | {t['summary']} |"
+        f"| `{t['id']}` | {t['title']} | {role_label_map.get(tuple(t['roles']), 'Role-gated')} | `.unitable/toolkit/{t['file']}` | {t['summary']} |"
         for t in ALL_PLATFORM_TOOL_SPECS
     )
     butler_scope_sec = (
         "\n## 2.5 Global Control Scope Commands (Global Butler · Live Read-Only Gateway)\n\n"
-        "- `python3 .siliu/toolkit/bin/siliu-tool groups-overview [--all]` — live status table of active (or all) collaboration groups.\n"
-        "- `python3 .siliu/toolkit/bin/siliu-tool group-detail <groupNameOrId>` — live plan steps, PM board, pending cards, members, deliverables, consensus & wiki index (wakes no member).\n"
-        "- `python3 .siliu/toolkit/bin/siliu-tool group-messages <groupNameOrId> [rangeOrKw]` — verbatim message slice from active or archived group.\n"
-        "- `python3 .siliu/toolkit/bin/siliu-tool search-groups <keyword>` — search across active and archived groups.\n"
-        "- `python3 .siliu/toolkit/bin/siliu-tool group-files <groupNameOrId> [subdir]` — list deliverables and readable files inside a collaboration group (read-only).\n"
-        "- `python3 .siliu/toolkit/bin/siliu-tool read-group-file <groupNameOrId> <relPath> [--start 0] [--limit 120]` — read a deliverable or workspace file in paginated chunks without truncation (read-only).\n"
+        "- `python3 .unitable/toolkit/bin/unitable-tool groups-overview [--all]` — live status table of active (or all) collaboration groups.\n"
+        "- `python3 .unitable/toolkit/bin/unitable-tool group-detail <groupNameOrId>` — live plan steps, PM board, pending cards, members, deliverables, consensus & wiki index (wakes no member).\n"
+        "- `python3 .unitable/toolkit/bin/unitable-tool group-messages <groupNameOrId> [rangeOrKw]` — verbatim message slice from active or archived group.\n"
+        "- `python3 .unitable/toolkit/bin/unitable-tool search-groups <keyword>` — search across active and archived groups.\n"
+        "- `python3 .unitable/toolkit/bin/unitable-tool group-files <groupNameOrId> [subdir]` — list deliverables and readable files inside a collaboration group (read-only).\n"
+        "- `python3 .unitable/toolkit/bin/unitable-tool read-group-file <groupNameOrId> <relPath> [--start 0] [--limit 120]` — read a deliverable or workspace file in paginated chunks without truncation (read-only).\n"
         "- Cross-group confirmed actions (`send_message` | `pause_all` | `resume`): emit a `butler_dispatch_card` block so the user confirms before execution.\n"
         "- Permission change proposals (`member_perm` | `direct_contact` | `external_tool`, mandatory user confirmation with temporary one-turn or persistent option): emit `request_permission_change`.\n"
         "- Clear, unambiguous direct relay or inquiry to a specific Group Owner (group-visible audit trail, max 2 turns, auto-queued if owner busy): emit a `butler_message_owner` block (`{\"type\":\"butler_message_owner\",\"targetGroup\":\"群名或ID\",\"intent\":\"relay\"|\"query\"|\"confirm\",\"text\":\"转达或询问内容\"}`).\n"
@@ -2096,7 +2096,7 @@ def build_toolkit_index_markdown(
     active_ext = [e for e in EXTERNAL_TOOL_SPECS if e["id"] in auth_ext_set]
     if active_ext:
         ext_rows = "\n".join(
-            f"| `{e['id']}` | {e['title']} | Authorized scope | `.siliu/toolkit/{e['file']}` | {e['summary']} |"
+            f"| `{e['id']}` | {e['title']} | Authorized scope | `.unitable/toolkit/{e['file']}` | {e['summary']} |"
             for e in active_ext
         )
         ext_sec = (
@@ -2112,11 +2112,11 @@ def build_toolkit_index_markdown(
         )
     pref_sec = (
         "\n## 4. User Preference Topic Files (Optional · Read Only When Relevant)\n"
-        "- Index: `.siliu/toolkit/prefs/PREFS_INDEX.md` (consult only when working in a matching specialty area).\n"
+        "- Index: `.unitable/toolkit/prefs/PREFS_INDEX.md` (consult only when working in a matching specialty area).\n"
         if has_pref_topics
         else ""
     )
-    return f"""# SiLiu Workspace Tools Index (Frontend UI + Platform Collaboration + External Software · {TOOLKIT_VERSION})
+    return f"""# UniTable Workspace Tools Index (Frontend UI + Platform Collaboration + External Software · {TOOLKIT_VERSION})
 
 > **Progressive Lookup Rule**: Do not read spec files during routine discussion or direct edits. Open only the specific single-page `.md` spec below when you decide to render a frontend UI widget or invoke a platform/external tool.
 > **Applicability vs. Hard Boundaries**: Examples and applicability notes in each spec are **advisory suggestions, not mandatory scenario restrictions**—use any available UI widget or tool whenever it makes communication clearer or saves the user typing. Only rules explicitly marked as **Hard boundaries** are enforced constraints.
@@ -2128,7 +2128,7 @@ def build_toolkit_index_markdown(
 | :--- | :--- | :--- | :--- | :--- |
 {ui_rows}
 
-*(Status notices also support `notice_bar` (`level`: `"info"`|`"important"`|`"warn"`, `summary`, `detail?`). Owner-only collaboration cards also include `disagree_card` — see `.siliu/toolkit/tools/isolated-comparison.md` — and `summary_notice` (`{{"type":"summary_notice","summary":"...","detail":"...","level":"info"|"important"|"warn"}}`).)*
+*(Status notices also support `notice_bar` (`level`: `"info"`|`"important"`|`"warn"`, `summary`, `detail?`). Owner-only collaboration cards also include `disagree_card` — see `.unitable/toolkit/tools/isolated-comparison.md` — and `summary_notice` (`{{"type":"summary_notice","summary":"...","detail":"...","level":"info"|"important"|"warn"}}`).)*
 
 ## 2. Platform Collaboration & Knowledge Tools (Internal State · Role-Gated)
 
@@ -2138,8 +2138,8 @@ def build_toolkit_index_markdown(
 {butler_scope_sec}{ext_sec}{pref_sec}
 ## 5. Two Ways to Invoke (Pick Either)
 
-1. **Fenced JSON block (works for all roles, including `read`-only and `api_only` members)**: Append a ```` ```siliu-ui ```` or ```` ```siliu-action ```` JSON block at the end of your reply.
-2. **CLI validation & submit (available to local `native_app` members, including `read`-only roles via the platform safe allowlist; `api_only` members use option 1)**: Run `python3 .siliu/toolkit/bin/siliu-tool emit '<json>'` (or `validate '<json>'` first); missing required fields return immediate feedback.
+1. **Fenced JSON block (works for all roles, including `read`-only and `api_only` members)**: Append a ```` ```unitable-ui ```` or ```` ```unitable-action ```` JSON block at the end of your reply.
+2. **CLI validation & submit (available to local `native_app` members, including `read`-only roles via the platform safe allowlist; `api_only` members use option 1)**: Run `python3 .unitable/toolkit/bin/unitable-tool emit '<json>'` (or `validate '<json>'` first); missing required fields return immediate feedback.
 """
 
 
@@ -2160,13 +2160,13 @@ def sync_workspace_toolkit(
     member_id: str = "",
     denied_subpaths: list[str] | None = None,
 ) -> None:
-    """Ensure `<folder_path>/.siliu/toolkit/` has up-to-date progressive disclosure docs, checklists & CLI."""
+    """Ensure `<folder_path>/.unitable/toolkit/` has up-to-date progressive disclosure docs, checklists & CLI."""
     if not folder_path:
         return
     root = pathlib.Path(folder_path).expanduser().resolve()
     if not root.exists():
         root.mkdir(parents=True, exist_ok=True)
-    tk_root = root / ".siliu" / "toolkit"
+    tk_root = root / ".unitable" / "toolkit"
 
     prefs_dict = prefs or {}
     topics = list(prefs_dict.get("topics_en") or prefs_dict.get("topics") or [])
@@ -2211,38 +2211,38 @@ def sync_workspace_toolkit(
 
     def _render_cli(tok_f: str, ob_name: str) -> str:
         return (
-            _SILIU_TOOL_CLI_SOURCE.replace("__SILIU_APP_ROOT__", app_root_str, 1)
-            .replace("__SILIU_GATEWAY_URL__", (gateway_url or "").strip(), 1)
-            .replace("__SILIU_SCOPE_TOKEN_FILE__", (tok_f or "").strip(), 1)
-            .replace("__SILIU_OUTBOX_NAME__", ob_name, 1)
-            .replace("__SILIU_DENIED_SUBPATHS_JSON__", denied_json, 1)
+            _UNITABLE_TOOL_CLI_SOURCE.replace("__UNITABLE_APP_ROOT__", app_root_str, 1)
+            .replace("__UNITABLE_GATEWAY_URL__", (gateway_url or "").strip(), 1)
+            .replace("__UNITABLE_SCOPE_TOKEN_FILE__", (tok_f or "").strip(), 1)
+            .replace("__UNITABLE_OUTBOX_NAME__", ob_name, 1)
+            .replace("__UNITABLE_DENIED_SUBPATHS_JSON__", denied_json, 1)
         )
 
-    # Always keep default `siliu-tool` updated; when `member_id` is provided, also emit an isolated
-    # per-member binary (`siliu-tool-<member_id>`) pinned to that member's scope token & outbox file.
-    _write_if_changed(tk_root / "bin" / "siliu-tool", _render_cli(scope_token_file, ".outbox.jsonl"), executable=True)
+    # Always keep default `unitable-tool` updated; when `member_id` is provided, also emit an isolated
+    # per-member binary (`unitable-tool-<member_id>`) pinned to that member's scope token & outbox file.
+    _write_if_changed(tk_root / "bin" / "unitable-tool", _render_cli(scope_token_file, ".outbox.jsonl"), executable=True)
     if safe_mid:
         _write_if_changed(
-            tk_root / "bin" / f"siliu-tool-{safe_mid}",
+            tk_root / "bin" / f"unitable-tool-{safe_mid}",
             _render_cli(scope_token_file, per_member_ob),
             executable=True,
         )
 
-    # Sync built-in + custom skills BOTH as DeepSeek Harness compatible `.siliu/toolkit/skills/<name>/SKILL.md`
-    # AND `.siliu/toolkit/checklists/<id>.md` compatibility files (`S19-v0.1` Ch 2)
+    # Sync built-in + custom skills BOTH as DeepSeek Harness compatible `.unitable/toolkit/skills/<name>/SKILL.md`
+    # AND `.unitable/toolkit/checklists/<id>.md` compatibility files (`S19-v0.1` Ch 2)
     from .skills_engine import discover_all_skills, render_dsh_skill_markdown, to_dsh_kebab_name
 
     disabled_skill_set = {str(x).strip().lower() for x in (disabled_skills or []) if str(x).strip()}
     all_chks = list(BUILTIN_CHECKLISTS) + [c for c in (custom_checklists or []) if c.get("kind", "checklist") == "checklist"]
     chk_rows = [
-        "# Available Skills & Checklists Index (read `.siliu/toolkit/skills/<name>/SKILL.md` or run `siliu-tool read-asset <name-or-id>`)\n",
+        "# Available Skills & Checklists Index (read `.unitable/toolkit/skills/<name>/SKILL.md` or run `unitable-tool read-asset <name-or-id>`)\n",
         "| ID / Name | Title | Source | Required Capabilities | Summary / When to Use |",
         "| :--- | :--- | :--- | :--- | :--- |",
     ]
     seen_index_names: set[str] = set()
     for chk in all_chks:
         cid = str(chk.get("id") or chk.get("slug") or "")
-        kebab_name = to_dsh_kebab_name(str(chk.get("slug") or chk.get("name") or cid), fallback="siliu-skill")
+        kebab_name = to_dsh_kebab_name(str(chk.get("slug") or chk.get("name") or cid), fallback="unitable-skill")
         if cid.lower() in disabled_skill_set or kebab_name.lower() in disabled_skill_set:
             continue
         caps = ",".join(chk.get("required_capabilities") or ["text_only"])
@@ -2297,7 +2297,7 @@ def sync_workspace_toolkit(
                 title = str(tp.get("title") or f"topic-{idx}").strip()
                 slug = re.sub(r'[\\/:*?"<>|\s]+', "-", title)[:28] or f"topic-{idx}"
                 fname = f"{idx:02d}-{slug}.md"
-                p_lines.append(f"- `{title}` -> `.siliu/toolkit/prefs/{fname}`")
+                p_lines.append(f"- `{title}` -> `.unitable/toolkit/prefs/{fname}`")
                 _write_if_changed(
                     tk_root / "prefs" / fname,
                     f"# Personal Preference Topic: {title}\n\n{str(tp.get('content') or '').strip()}\n",
@@ -2306,10 +2306,10 @@ def sync_workspace_toolkit(
 
 
 def drain_toolkit_outbox(folder_path: str, member_id: str = "") -> list[dict[str, Any]]:
-    """Read and clear any validated items submitted via `siliu-tool emit` during a turn."""
+    """Read and clear any validated items submitted via `unitable-tool emit` during a turn."""
     if not folder_path:
         return []
-    tk_dir = pathlib.Path(folder_path).expanduser().resolve() / ".siliu" / "toolkit"
+    tk_dir = pathlib.Path(folder_path).expanduser().resolve() / ".unitable" / "toolkit"
     targets: list[pathlib.Path] = []
     safe_mid = re.sub(r"[^a-zA-Z0-9_-]", "_", (member_id or "").strip())[:36]
     if safe_mid:
@@ -2847,7 +2847,7 @@ def validate_action_payload(
     actor_role: str = "worker",
     sender_name: str = "助手",
 ) -> tuple[bool, str]:
-    """Single source-of-truth validator shared across `siliu-tool` and `PlatformToolGateway`."""
+    """Single source-of-truth validator shared across `unitable-tool` and `PlatformToolGateway`."""
     if not isinstance(obj, dict):
         return False, "动作内容必须是 JSON 对象 {...}"
     t = str(obj.get("type") or obj.get("card_kind") or "").strip()

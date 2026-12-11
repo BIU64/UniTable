@@ -81,8 +81,8 @@ def normalize_relative_dates(text: str, ref_date: _dt.date | None = None) -> tup
     return out, replaced
 
 
-def ensure_siliu_gitignore(workspace_root: pathlib.Path) -> None:
-    """Ensure `.siliu/` is listed in `<workspace_root>/.gitignore` so local memory logs stay out of Git commits."""
+def ensure_unitable_gitignore(workspace_root: pathlib.Path) -> None:
+    """Ensure `.unitable/` is listed in `<workspace_root>/.gitignore` so local memory logs stay out of Git commits."""
     if not workspace_root.exists() or not workspace_root.is_dir():
         return
     gi = workspace_root / ".gitignore"
@@ -90,12 +90,12 @@ def ensure_siliu_gitignore(workspace_root: pathlib.Path) -> None:
         if gi.exists():
             raw = gi.read_text(encoding="utf-8", errors="replace")
             lines = [ln.strip() for ln in raw.splitlines()]
-            if ".siliu/" in lines or ".siliu" in lines:
+            if ".unitable/" in lines or ".unitable" in lines:
                 return
             suffix = "" if raw.endswith("\n") or not raw else "\n"
-            gi.write_text(f"{raw}{suffix}.siliu/\n", encoding="utf-8")
+            gi.write_text(f"{raw}{suffix}.unitable/\n", encoding="utf-8")
         else:
-            gi.write_text(".siliu/\n", encoding="utf-8")
+            gi.write_text(".unitable/\n", encoding="utf-8")
     except Exception:
         pass
 
@@ -115,10 +115,10 @@ def should_enable_project_wiki(group: dict[str, Any] | None, *, explicit_overrid
         return True
     try:
         ws = pathlib.Path(folder).expanduser()
-        if (ws / ".siliu" / "wiki" / "INDEX.md").exists():
+        if (ws / ".unitable" / "wiki" / "INDEX.md").exists():
             return True
         if ws.exists() and ws.is_dir():
-            ignored = {".siliu", ".gitignore", ".DS_Store"}
+            ignored = {".unitable", ".gitignore", ".DS_Store"}
             for child in ws.iterdir():
                 if child.name not in ignored:
                     return True
@@ -128,7 +128,7 @@ def should_enable_project_wiki(group: dict[str, Any] | None, *, explicit_overrid
 
 
 def _safe_wiki_rel_path(wiki_root: pathlib.Path, rel_path: str) -> pathlib.Path:
-    """Hard path guard: ensure any write stays strictly inside `<project>/.siliu/wiki/`."""
+    """Hard path guard: ensure any write stays strictly inside `<project>/.unitable/wiki/`."""
     clean_rel = str(rel_path or "").strip().lstrip("/")
     if not clean_rel or ".." in pathlib.Path(clean_rel).parts:
         raise PermissionError(f"非法百科文件路径：{rel_path}")
@@ -509,7 +509,7 @@ class DeterministicWikiLinter:
         max_index_lines: int = 150,
     ) -> dict[str, Any]:
         ws = workspace_root.expanduser().resolve()
-        wiki_dir = ws / ".siliu" / "wiki"
+        wiki_dir = ws / ".unitable" / "wiki"
         if not wiki_dir.exists():
             return {
                 "exists": False,
@@ -544,7 +544,7 @@ class DeterministicWikiLinter:
                 # 1. Check referenced project file paths (with `/` or known source extensions)
                 for m in cls._CODE_PATH_RE.finditer(line):
                     cand = m.group(1).strip()
-                    if cand.startswith(("http://", "https://", "pages/", "sections/", ".siliu/wiki/")):
+                    if cand.startswith(("http://", "https://", "pages/", "sections/", ".unitable/wiki/")):
                         if cand.startswith("pages/"):
                             referenced_pages.add(cand)
                         continue
@@ -612,13 +612,13 @@ class DeterministicWikiLinter:
 
 
 class ProjectWikiStore:
-    """Manages `<project_folder>/.siliu/wiki/` files, snapshots (up to 10), cursors, conflicts, and rollback."""
+    """Manages `<project_folder>/.unitable/wiki/` files, snapshots (up to 10), cursors, conflicts, and rollback."""
 
     MAX_SNAPSHOTS = 10
 
     def __init__(self, workspace_root: str | pathlib.Path) -> None:
         self.workspace_root = pathlib.Path(workspace_root).expanduser().resolve()
-        self.wiki_dir = self.workspace_root / ".siliu" / "wiki"
+        self.wiki_dir = self.workspace_root / ".unitable" / "wiki"
         self.pages_dir = self.wiki_dir / "pages"
         self.snapshots_dir = self.wiki_dir / ".snapshots"
         self.inbox_path = self.wiki_dir / "inbox" / "project_notes.jsonl"
@@ -631,7 +631,7 @@ class ProjectWikiStore:
         return self.index_path.exists()
 
     def ensure_dirs(self) -> None:
-        ensure_siliu_gitignore(self.workspace_root)
+        ensure_unitable_gitignore(self.workspace_root)
         self.pages_dir.mkdir(parents=True, exist_ok=True)
         self.snapshots_dir.mkdir(parents=True, exist_ok=True)
         self.inbox_path.parent.mkdir(parents=True, exist_ok=True)
@@ -997,7 +997,7 @@ def build_dream_consolidation_prompt(
         f"4. Keep `index_markdown` under {max_index_lines} lines in plain everyday Chinese (no buzzwords, no DB/JSON field tables in prose).\n\n"
         f"[Existing INDEX.md]\n{existing_index_md or '(Empty — initialize clean 3-part INDEX.md)'}\n\n"
         f"[Incremental Delta & Deterministic Lint JSON]\n{json.dumps(payload_preview, ensure_ascii=False, indent=2)}\n\n"
-        "Return one JSON block inside ```siliu-wiki-update ... ``` with keys:\n"
+        "Return one JSON block inside ```unitable-wiki-update ... ``` with keys:\n"
         '{"summary": "一句话中文整理摘要", "index_markdown": "# ...", "pages": {"pages/xxx.md": "# ..."}, '
         '"conflicts": [{"id": "conf-1", "topic": "...", "option_a": "...", "option_b": "..."}], '
         '"global_profile_candidates": [{"category": "forbidden|dislike|habit", "text": "...", "source": "..."}]}\n'
@@ -1226,7 +1226,7 @@ def _deterministic_consolidate_wiki(
 
 
 def _extract_wiki_update_json(raw_text: str) -> dict[str, Any] | None:
-    m = re.search(r"```(?:siliu-wiki-update|json)\s*(\{.*?\})\s*```", raw_text or "", flags=re.DOTALL)
+    m = re.search(r"```(?:unitable-wiki-update|json)\s*(\{.*?\})\s*```", raw_text or "", flags=re.DOTALL)
     cand = m.group(1) if m else (raw_text or "").strip()
     if not cand.startswith("{"):
         return None
@@ -1249,7 +1249,7 @@ async def run_project_dream_consolidation(
     max_index_lines: int = 150,
     model_runner_fn: Any = None,
 ) -> dict[str, Any]:
-    """Execute one complete Dream Consolidation pass on `<workspace_root>/.siliu/wiki/` (`S14-v0.2` Ch 5).
+    """Execute one complete Dream Consolidation pass on `<workspace_root>/.unitable/wiki/` (`S14-v0.2` Ch 5).
 
     1. Zero-Token cursor delta check -> strictly 0 model calls when `not has_delta` (unless `force=True` for manual lint).
     2. Zero-Token deterministic path/link/date lint.
@@ -1302,7 +1302,7 @@ async def run_project_dream_consolidation(
         idx_lines = idx_lines[: max_index_lines - 1] + [f"<!-- 已按 {max_index_lines} 行导读上限自动精简 -->"]
     store.index_path.write_text("\n".join(idx_lines).rstrip() + "\n", encoding="utf-8")
 
-    # Safely write pages strictly inside `.siliu/wiki/pages/`
+    # Safely write pages strictly inside `.unitable/wiki/pages/`
     pages_dict = plan_result.get("pages") or {}
     if isinstance(pages_dict, dict):
         for rel_p, body_txt in pages_dict.items():

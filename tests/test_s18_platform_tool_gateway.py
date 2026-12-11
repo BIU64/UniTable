@@ -2,7 +2,7 @@
 1. Dual-axis permission model (OS read-only vs. Platform Data Scopes)
 2. Unified Scoped Local Platform Tool Gateway & MCP JSON-RPC 2.0 endpoint
 3. Global Butler 3-tier progressive visibility (active-only Tier-0 overview + live Tier-1/2 drill-down + archived search)
-4. Thin `siliu-tool` live loopback proxy with scope tokens stored outside project folders
+4. Thin `unitable-tool` live loopback proxy with scope tokens stored outside project folders
 5. Butler cross-group confirmed dispatch (`send_message` / `pause_all` / `resume`) + archived guard
 """
 
@@ -25,10 +25,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer  # noqa: E402
-from siliu.harness import build_butler_prompt  # noqa: E402
-from siliu.policy import classify_acp_permission_request, is_safe_siliu_tool_invocation  # noqa: E402
-from siliu.tool_gateway import PlatformScope, build_active_groups_index_for_butler  # noqa: E402
-from siliu.toolkit import sync_workspace_toolkit  # noqa: E402
+from unitable.harness import build_butler_prompt  # noqa: E402
+from unitable.policy import classify_acp_permission_request, is_safe_unitable_tool_invocation  # noqa: E402
+from unitable.tool_gateway import PlatformScope, build_active_groups_index_for_butler  # noqa: E402
+from unitable.toolkit import sync_workspace_toolkit  # noqa: E402
 
 
 def _http_post_json(url: str, body: dict, headers: dict[str, str] | None = None) -> tuple[int, dict]:
@@ -107,14 +107,14 @@ class TestS18PlatformToolGateway(unittest.TestCase):
 
         asyncio.run(_run())
 
-    def test_02_dual_axis_scope_isolation_and_live_siliu_tool_proxy(self) -> None:
+    def test_02_dual_axis_scope_isolation_and_live_unitable_tool_proxy(self) -> None:
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_p = pathlib.Path(tmp)
                 ws_a = tmp_p / "ws_hw"
                 ws_b = tmp_p / "ws_design"
-                (ws_a / ".siliu" / "wiki").mkdir(parents=True)
-                (ws_a / ".siliu" / "wiki" / "INDEX.md").write_text("# 硬件品牌百科\n核心受众：极客与创作者。\n", encoding="utf-8")
+                (ws_a / ".unitable" / "wiki").mkdir(parents=True)
+                (ws_a / ".unitable" / "wiki" / "INDEX.md").write_text("# 硬件品牌百科\n核心受众：极客与创作者。\n", encoding="utf-8")
                 ws_b.mkdir(parents=True)
                 butler_ws = tmp_p / "data" / "workspaces" / "_butler"
 
@@ -149,9 +149,9 @@ class TestS18PlatformToolGateway(unittest.TestCase):
                     self.assertFalse(tok_file_a.resolve().is_relative_to(ws_a.resolve()))
                     self.assertEqual(stat.S_IMODE(os.stat(tok_file_a).st_mode), 0o600)
 
-                    # Read-only policy allows new siliu-tool commands while blocking ls/cat
-                    self.assertTrue(is_safe_siliu_tool_invocation("python3 .siliu/toolkit/bin/siliu-tool group-detail 硬件品牌", butler_ws))
-                    self.assertTrue(is_safe_siliu_tool_invocation("python3 .siliu/toolkit/bin/siliu-tool search-groups 固件", butler_ws))
+                    # Read-only policy allows new unitable-tool commands while blocking ls/cat
+                    self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool group-detail 硬件品牌", butler_ws))
+                    self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool search-groups 固件", butler_ws))
                     ls_cls = classify_acp_permission_request({"kind": "execute"}, {"command": "ls -la"}, "ls -la", str(butler_ws))
                     self.assertEqual(ls_cls["category"], "exec_cmd")
 
@@ -159,8 +159,8 @@ class TestS18PlatformToolGateway(unittest.TestCase):
                     app.db.add_message({"group_id": g_a["id"], "sender_id": "m1", "sender_name": "策略成员", "kind": "text", "text": "实时更新：已完成第 2 版命名清单。"})
 
                     loop = asyncio.get_running_loop()
-                    b_tool = str(butler_ws / ".siliu" / "toolkit" / "bin" / "siliu-tool")
-                    a_tool = str(ws_a / ".siliu" / "toolkit" / "bin" / "siliu-tool")
+                    b_tool = str(butler_ws / ".unitable" / "toolkit" / "bin" / "unitable-tool")
+                    a_tool = str(ws_a / ".unitable" / "toolkit" / "bin" / "unitable-tool")
 
                     # Butler Tier-0, Tier-1, Tier-2 & archived search via real loopback HTTP
                     p_ov = await loop.run_in_executor(None, lambda: subprocess.run([sys.executable, b_tool, "groups-overview"], capture_output=True, text=True))
@@ -194,7 +194,7 @@ class TestS18PlatformToolGateway(unittest.TestCase):
 
                     # Invalid token rejected with HTTP 403
                     st_bad, _ = await loop.run_in_executor(
-                        None, lambda: _http_post_json(f"{gw_url}/api/platform-tools/rpc", {"tool": "groups_overview"}, {"X-SiLiu-Scope-Token": "forged"})
+                        None, lambda: _http_post_json(f"{gw_url}/api/platform-tools/rpc", {"tool": "groups_overview"}, {"X-Unitable-Scope-Token": "forged"})
                     )
                     self.assertEqual(st_bad, 403)
                 finally:
@@ -218,16 +218,16 @@ class TestS18PlatformToolGateway(unittest.TestCase):
                     a_tok, _ = app.tool_gateway.issue_token_for_scope(PlatformScope(scope_kind="group_isolated", scope_id=g_a["id"], group_id=g_a["id"], actor_role="worker"))
 
                     # Initialize & tools/list for Butler vs Group A
-                    st_i, res_i = await app.route_api("POST", "/api/platform-tools/mcp", {}, {"jsonrpc": "2.0", "id": 1, "method": "initialize"}, headers={"x-siliu-scope-token": b_tok})
+                    st_i, res_i = await app.route_api("POST", "/api/platform-tools/mcp", {}, {"jsonrpc": "2.0", "id": 1, "method": "initialize"}, headers={"x-unitable-scope-token": b_tok})
                     self.assertEqual(st_i, 200)
-                    self.assertEqual(res_i["result"]["serverInfo"]["name"], "siliu-platform-tools")
+                    self.assertEqual(res_i["result"]["serverInfo"]["name"], "unitable-platform-tools")
 
-                    _, res_bl = await app.route_api("POST", "/api/platform-tools/mcp", {}, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers={"x-siliu-scope-token": b_tok})
+                    _, res_bl = await app.route_api("POST", "/api/platform-tools/mcp", {}, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers={"x-unitable-scope-token": b_tok})
                     b_names = {t["name"] for t in res_bl["result"]["tools"]}
                     self.assertIn("groups_overview", b_names)
                     self.assertIn("search_groups", b_names)
 
-                    _, res_al = await app.route_api("POST", "/api/platform-tools/mcp", {}, {"jsonrpc": "2.0", "id": 3, "method": "tools/list"}, headers={"x-siliu-scope-token": a_tok})
+                    _, res_al = await app.route_api("POST", "/api/platform-tools/mcp", {}, {"jsonrpc": "2.0", "id": 3, "method": "tools/list"}, headers={"x-unitable-scope-token": a_tok})
                     a_names = {t["name"] for t in res_al["result"]["tools"]}
                     self.assertNotIn("groups_overview", a_names)
                     self.assertNotIn("search_groups", a_names)
@@ -248,7 +248,7 @@ class TestS18PlatformToolGateway(unittest.TestCase):
                         "/api/platform-tools/mcp",
                         {},
                         {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "group_detail", "arguments": {"group_ref": g_b["name"]}}},
-                        headers={"x-siliu-scope-token": a_tok},
+                        headers={"x-unitable-scope-token": a_tok},
                     )
                     self.assertTrue(res_ac["result"]["isError"])
                     self.assertIn("权限拦截", res_ac["result"]["content"][0]["text"])

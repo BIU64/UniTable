@@ -1,5 +1,5 @@
 """Comprehensive automated tests for `S16-v0.2` & `R13-v1.1`:
-1. Standalone `siliu.integrations` module + backward-compatible `siliu.connectors` shim;
+1. Standalone `unitable.integrations` module + backward-compatible `unitable.connectors` shim;
 2. `WorkBuddy`, `豆包工作`, and `Google Flow` discovery, mode switching & Volcengine/Hunyuan presets;
 3. `DesktopChatboxCdpRunner` against a live local mock CDP HTTP + WebSocket server;
 4. `PtyInteractiveRunner` against a real OS pseudo-terminal (`pty`) interactive script;
@@ -31,9 +31,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer
-import siliu.connectors as legacy_connectors
-from siliu.db import SiLiuV5DB
-from siliu.integrations import (
+import unitable.connectors as legacy_connectors
+from unitable.db import UniTableDB
+from unitable.integrations import (
     COMPATIBLE_API_PRESETS,
     WEB_TOOL_PRESETS,
     DesktopChatboxCdpRunner,
@@ -43,12 +43,12 @@ from siliu.integrations import (
     collect_new_artifacts,
     snapshot_workspace_files,
 )
-from siliu.policy import (
+from unitable.policy import (
     MANAGED_RUNNER_KINDS,
     can_join_isolated_readonly,
     classify_software_connection_kind,
 )
-from siliu.workspace import WorkspaceManager
+from unitable.workspace import WorkspaceManager
 
 
 def _ws_encode_server_text(text: str) -> bytes:
@@ -268,7 +268,7 @@ class _MockCdpServer:
             if "via: 'button'" in expr:
                 self.submitted_prompts.append(expr)
                 return {"result": {"value": {"ok": True, "via": "button"}}}
-            if "siliuDownloaded" in expr:
+            if "unitableDownloaded" in expr:
                 self._poll_step += 1
                 if self._poll_step == 1 and self.download_dir:
                     out_vid = pathlib.Path(self.download_dir) / "flow-scene-01.mp4"
@@ -306,7 +306,7 @@ class TestS16IntegrationsAndFlow(unittest.TestCase):
 
     def test_02_registry_discovers_workbuddy_doubao_and_google_flow(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            db = SiLiuV5DB(pathlib.Path(tmp))
+            db = UniTableDB(pathlib.Path(tmp))
             try:
                 reg = SoftwareRegistry(db)
                 softwares = reg.scan_local_softwares()
@@ -529,7 +529,7 @@ class TestS16IntegrationsAndFlow(unittest.TestCase):
 
     def test_07_strict_zero_coined_words_audit(self) -> None:
         banned_phrases = [
-            "思流本地群聊桥",
+            "UniTable 本地群聊桥",
             "群聊桥",
             "会话桥",
             "双模底座",
@@ -543,7 +543,7 @@ class TestS16IntegrationsAndFlow(unittest.TestCase):
             ROOT / "README.md",
         ]
         targets.extend((ROOT / "docs").rglob("*.md"))
-        targets.extend((ROOT / "siliu").rglob("*.py"))
+        targets.extend((ROOT / "unitable").rglob("*.py"))
 
         violations: list[str] = []
         for path in targets:

@@ -1,6 +1,6 @@
 """Unified Scoped Local Platform Tool Gateway & MCP JSON-RPC Server (`S18-v0.1`).
 
-Separates OS filesystem/shell permissions from SiLiu Platform Data Scopes:
+Separates OS filesystem/shell permissions from UniTable Platform Data Scopes:
 - `global_control`: Global Butler (active groups overview, on-demand group detail & message slices,
   archived group search, cross-layer memory, authorized external inbox).
 - `group_isolated`: Single-group Owner / PM / Worker (strictly confined to own `group_id` and
@@ -170,7 +170,7 @@ class ScopeTokenStore:
             return self._by_token.get(t)
 
 
-_FORBIDDEN_CROSS_GROUP_PARTS = frozenset({".siliu", "blind_drafts", "runtime_scopes", ".git", "node_modules", "__pycache__", ".venv", "venv"})
+_FORBIDDEN_CROSS_GROUP_PARTS = frozenset({".unitable", "blind_drafts", "runtime_scopes", ".git", "node_modules", "__pycache__", ".venv", "venv"})
 _FORBIDDEN_CROSS_GROUP_NAMES = frozenset({"external_secrets.json", ".env", ".env.local"})
 
 
@@ -320,7 +320,7 @@ def build_active_groups_index_for_butler(db: Any) -> tuple[str, list[dict[str, A
 
 
 class PlatformToolGateway:
-    """Single real-time backend gateway serving both MCP JSON-RPC and thin `siliu-tool` CLI calls."""
+    """Single real-time backend gateway serving both MCP JSON-RPC and thin `unitable-tool` CLI calls."""
 
     def __init__(self, db: Any, data_dir: pathlib.Path, external_tools: Any = None):
         self.db = db
@@ -450,7 +450,7 @@ class PlatformToolGateway:
                     },
                     {
                         "name": "group_files",
-                        "description": "List registered deliverables and readable workspace files inside a specific collaboration group (read-only; excludes internal `.siliu/` and secret files).",
+                        "description": "List registered deliverables and readable workspace files inside a specific collaboration group (read-only; excludes internal `.unitable/` and secret files).",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -580,17 +580,17 @@ class PlatformToolGateway:
                 ]
             )
 
-        # Unified toolkit capabilities (same catalog, spec, Skills & validation entry as `siliu-tool`)
+        # Unified toolkit capabilities (same catalog, spec, Skills & validation entry as `unitable-tool`)
         tools.extend(
             [
                 {
                     "name": "toolkit_list",
-                    "description": "List all enabled frontend UI widgets, platform collaboration tools, and authorized external tools for the current scope (equivalent to `siliu-tool list`).",
+                    "description": "List all enabled frontend UI widgets, platform collaboration tools, and authorized external tools for the current scope (equivalent to `unitable-tool list`).",
                     "inputSchema": {"type": "object", "properties": {}},
                 },
                 {
                     "name": "toolkit_spec",
-                    "description": "Read the exact camelCase field schema and example for any UI widget or platform action (e.g. `choice_card`, `form_card`, `matrix_card`, `checklist_card`, `butler_group_card`, `butler_dispatch_card`, `request_permission_change`, `contact_user`; equivalent to `siliu-tool spec`).",
+                    "description": "Read the exact camelCase field schema and example for any UI widget or platform action (e.g. `choice_card`, `form_card`, `matrix_card`, `checklist_card`, `butler_group_card`, `butler_dispatch_card`, `request_permission_change`, `contact_user`; equivalent to `unitable-tool spec`).",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
@@ -601,7 +601,7 @@ class PlatformToolGateway:
                 },
                 {
                     "name": "toolkit_assets",
-                    "description": "List available Skills/checklists with optional keyword filter (equivalent to `siliu-tool assets`).",
+                    "description": "List available Skills/checklists with optional keyword filter (equivalent to `unitable-tool assets`).",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
@@ -611,7 +611,7 @@ class PlatformToolGateway:
                 },
                 {
                     "name": "toolkit_read_asset",
-                    "description": "Read the full steps of a specific Skill/checklist by ID (equivalent to `siliu-tool read-asset`).",
+                    "description": "Read the full steps of a specific Skill/checklist by ID (equivalent to `unitable-tool read-asset`).",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
@@ -622,7 +622,7 @@ class PlatformToolGateway:
                 },
                 {
                     "name": "toolkit_emit",
-                    "description": "Validate and submit any SiLiu frontend UI widget or platform action payload using the exact same JSON schema as `siliu-tool emit` / `siliu-action` (e.g. `choice_card`, `form_card`, `matrix_card`, `butler_group_card`, `butler_dispatch_card`, `butler_message_owner`, `request_permission_change`, `contact_user`, `dispatch_step`, `update_plan`). Call `toolkit_spec` first if unsure of exact camelCase fields; returns immediate validation feedback so you can fix mistakes in-turn.",
+                    "description": "Validate and submit any UniTable frontend UI widget or platform action payload using the exact same JSON schema as `unitable-tool emit` / `unitable-action` (e.g. `choice_card`, `form_card`, `matrix_card`, `butler_group_card`, `butler_dispatch_card`, `butler_message_owner`, `request_permission_change`, `contact_user`, `dispatch_step`, `update_plan`). Call `toolkit_spec` first if unsure of exact camelCase fields; returns immediate validation feedback so you can fix mistakes in-turn.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
@@ -967,7 +967,7 @@ class PlatformToolGateway:
 
             return {
                 "ok": True,
-                "text": f"已通过统一校验并提交「{atype}」，将在本轮回复结束后自动渲染或执行，无需在正文中重复手写 siliu-action 代码块。",
+                "text": f"已通过统一校验并提交「{atype}」，将在本轮回复结束后自动渲染或执行，无需在正文中重复手写 unitable-action 代码块。",
                 "data": {"action": payload},
                 "emitted_action": payload,
             }
@@ -1068,7 +1068,7 @@ class PlatformToolGateway:
         wiki_excerpt = ""
         folder = str(grp.get("folder_path") or "").strip()
         if folder:
-            for cand in (pathlib.Path(folder) / ".siliu" / "wiki" / "INDEX.md", pathlib.Path(folder) / ".siliu" / "wiki" / "index.md"):
+            for cand in (pathlib.Path(folder) / ".unitable" / "wiki" / "INDEX.md", pathlib.Path(folder) / ".unitable" / "wiki" / "index.md"):
                 if cand.exists() and cand.is_file():
                     try:
                         wiki_excerpt = cand.read_text(encoding="utf-8", errors="replace")[:2500].strip()
@@ -1325,7 +1325,7 @@ class PlatformToolGateway:
                 "result": {
                     "protocolVersion": "2025-03-26",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "siliu-platform-tools", "version": "1.0.0"},
+                    "serverInfo": {"name": "unitable-platform-tools", "version": "1.0.0"},
                 },
             }
         if method in ("notifications/initialized", "ping"):

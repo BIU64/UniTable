@@ -19,8 +19,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer  # noqa: E402
-from siliu.followup_engine import validate_followup_spec  # noqa: E402
-from siliu.toolkit import sync_workspace_toolkit  # noqa: E402
+from unitable.followup_engine import validate_followup_spec  # noqa: E402
+from unitable.toolkit import sync_workspace_toolkit  # noqa: E402
 
 
 def _raw_http(
@@ -146,14 +146,14 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
                     )
                     self.assertEqual(ws_evil_st, 403)
 
-                    # 4. Forged X-SiLiu-Debug header is rejected when debug_mode=False
+                    # 4. Forged X-Unitable-Debug header is rejected when debug_mode=False
                     st_dbg, _, _, body_dbg = await loop.run_in_executor(
                         None,
                         lambda: _raw_http(
                             port,
                             "POST",
                             f"/api/groups/{grp['id']}/demo-event",
-                            headers={"X-SiLiu-Debug": "1"},
+                            headers={"X-Unitable-Debug": "1"},
                             body={"scenario": "widgets_demo"},
                         ),
                     )
@@ -200,10 +200,9 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
                     )
                     self.assertEqual(st_bad, 401)
 
-                    # 4. Valid token via X-Unitable-Token / X-SiLiu-Token / Bearer / ?token= -> 200, WS -> 101
+                    # 4. Valid token via X-Unitable-Token / Bearer / ?token= -> 200, WS -> 101
                     for req_path, req_hdrs in (
                         ("/api/bootstrap", {"X-Unitable-Token": token}),
-                        ("/api/bootstrap", {"X-SiLiu-Token": token}),
                         ("/api/bootstrap", {"Authorization": f"Bearer {token}"}),
                         (f"/api/bootstrap?token={token}", {}),
                     ):
@@ -227,7 +226,7 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
 
         asyncio.run(_run())
 
-    def test_03_followup_engine_and_siliu_tool_security_guards(self) -> None:
+    def test_03_followup_engine_and_unitable_tool_security_guards(self) -> None:
         # 1. followup_engine blocks read/write members from registering readonly_cmd probes
         base_spec = {
             "title": "检查构建状态",
@@ -258,7 +257,7 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
         ok_good, err_good, _ = validate_followup_spec(base_spec, member_perm="exec")
         self.assertTrue(ok_good, f"Safe readonly_cmd should pass for exec: {err_good}")
 
-        # 2. siliu-tool blocks path traversal (`spec`, `read-asset`) and blind draft snooping (`extract-doc`)
+        # 2. unitable-tool blocks path traversal (`spec`, `read-asset`) and blind draft snooping (`extract-doc`)
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)
             ws = tmp_path / "workspace"
@@ -266,27 +265,27 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
             outside_secret = tmp_path / "outside_secret.md"
             outside_secret.write_text("TOP_SECRET_OUTSIDE_CONTENT", encoding="utf-8")
 
-            blind_dir = ws / ".siliu" / "blind_drafts"
+            blind_dir = ws / ".unitable" / "blind_drafts"
             blind_dir.mkdir(parents=True)
             (blind_dir / "peer_draft.md").write_text("BLIND_PEER_SECRET_DRAFT", encoding="utf-8")
 
             sync_workspace_toolkit(
                 folder_path=str(ws),
                 member_id="mem-ro-1",
-                denied_subpaths=[".siliu/blind_drafts"],
+                denied_subpaths=[".unitable/blind_drafts"],
             )
-            member_cli = ws / ".siliu" / "toolkit" / "bin" / "siliu-tool-mem-ro-1"
-            cli_bin = str(member_cli if member_cli.exists() else (ws / ".siliu" / "toolkit" / "bin" / "siliu-tool"))
+            member_cli = ws / ".unitable" / "toolkit" / "bin" / "unitable-tool-mem-ro-1"
+            cli_bin = str(member_cli if member_cli.exists() else (ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"))
 
             for args in (
                 ["spec", "../../../outside_secret.md"],
                 ["spec", str(outside_secret)],
                 ["read-asset", "../../../outside_secret"],
-                ["extract-doc", ".siliu/blind_drafts/peer_draft.md"],
+                ["extract-doc", ".unitable/blind_drafts/peer_draft.md"],
             ):
                 r = subprocess.run([sys.executable, cli_bin, *args], cwd=str(ws), capture_output=True, text=True)
                 combined = r.stdout + "\n" + r.stderr
-                self.assertNotEqual(r.returncode, 0, f"siliu-tool {args} must be rejected, got stdout={r.stdout!r}")
+                self.assertNotEqual(r.returncode, 0, f"unitable-tool {args} must be rejected, got stdout={r.stdout!r}")
                 self.assertNotIn("TOP_SECRET_OUTSIDE_CONTENT", combined)
                 self.assertNotIn("BLIND_PEER_SECRET_DRAFT", combined)
 
@@ -579,6 +578,7 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
             )
             + r")\b"
         )
+        legacy_brand_re = re.compile(r"\x73\x69\x6c\x69\x75|\u601d\u6d41", re.I)
 
         # Ensure excluded Chinese/internal/dev docs do not exist in the public English release
         for forbidden_rel in (
@@ -618,6 +618,7 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
         priv_hits: list[str] = []
         codename_hits: list[str] = []
         doc_cjk_hits: list[str] = []
+        legacy_brand_hits: list[str] = []
         self_path = pathlib.Path(__file__).resolve()
 
         for p in public_files:
@@ -631,6 +632,8 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
                 priv_hits.append(rel)
             if (rel in public_doc_roots or rel.startswith(("docs/", ".github/"))) and cjk_re.search(txt):
                 doc_cjk_hits.append(rel)
+            if legacy_brand_re.search(txt):
+                legacy_brand_hits.append(rel)
             # Enforce zero internal codenames across all shipped code & public docs (excluding test fixtures)
             if not rel.startswith("tests/"):
                 found = sorted(set(codename_re.findall(txt)))
@@ -640,6 +643,7 @@ class TestUniTableReleaseReadiness(unittest.TestCase):
         self.assertEqual(priv_hits, [], f"Found personal home path in public repo files: {priv_hits}")
         self.assertEqual(doc_cjk_hits, [], f"Found Chinese/CJK characters in public docs or root configs: {doc_cjk_hits}")
         self.assertEqual(codename_hits, [], f"Found unreleased internal model codenames in public files: {codename_hits}")
+        self.assertEqual(legacy_brand_hits, [], f"Found legacy brand references in public repo files: {legacy_brand_hits}")
 
 
 if __name__ == "__main__":

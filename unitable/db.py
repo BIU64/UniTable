@@ -1,4 +1,4 @@
-"""SQLite WAL Persistence Layer for SiLiu V5.0 (Branch C)."""
+"""SQLite WAL Persistence Layer for UniTable V5.0 (Branch C)."""
 
 from __future__ import annotations
 
@@ -265,7 +265,7 @@ def _chmod_0600_quiet(path: pathlib.Path) -> None:
         pass
 
 
-class SiLiuV5DB:
+class UniTableDB:
     """Thread-safe SQLite WAL store for UniTable softwares, groups, members, messages, snapshots, preferences, templates."""
 
     def __init__(self, data_dir: str | pathlib.Path):
@@ -275,7 +275,7 @@ class SiLiuV5DB:
         self.backups_dir.mkdir(parents=True, exist_ok=True)
         self.workspaces_dir = self.data_dir / "workspaces"
         self.workspaces_dir.mkdir(parents=True, exist_ok=True)
-        self.db_path = self.data_dir / "siliu_v5.db"
+        self.db_path = self.data_dir / "unitable.db"
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(str(self.db_path), timeout=15.0, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -1667,7 +1667,7 @@ class SiLiuV5DB:
                 else:
                     import re as _re
                     safe_gname = _re.sub(r'[\\/:*?"<>|\s]+', "-", (g.get("name") or "group").strip()).strip("-")[:32] or "group"
-                    default_dir = pathlib.Path.home() / "Documents" / "SiLiu-Workspaces" / f"{safe_gname}-{gid[-4:]}"
+                    default_dir = pathlib.Path.home() / "Documents" / "UniTable-Workspaces" / f"{safe_gname}-{gid[-4:]}"
                 default_dir.mkdir(parents=True, exist_ok=True)
                 folder_path = str(default_dir)
                 is_default_folder = 1
@@ -2674,7 +2674,7 @@ class SiLiuV5DB:
             return out_tpls
 
     def discover_local_project_folders(self) -> list[dict[str, str]]:
-        """Discover local project folders from Codex Desktop, SiLiu-Workspaces, and active groups (`D-32`)."""
+        """Discover local project folders from Codex Desktop, UniTable-Workspaces, and active groups (`D-32`)."""
         items: list[dict[str, str]] = []
         seen: set[str] = set()
 
@@ -2701,17 +2701,17 @@ class SiLiuV5DB:
             except Exception:
                 pass
 
-        # 2. Existing SiLiu-Workspaces under ~/Documents
-        doc_ws = pathlib.Path.home() / "Documents" / "SiLiu-Workspaces"
+        # 2. Existing UniTable-Workspaces under ~/Documents
+        doc_ws = pathlib.Path.home() / "Documents" / "UniTable-Workspaces"
         if doc_ws.exists():
             for child in sorted(doc_ws.iterdir()):
                 if child.is_dir() and not child.name.startswith("."):
-                    _add(child.name, str(child), "思流目录")
+                    _add(child.name, str(child), "UniTable 目录")
 
         # 3. Current active group folders
         for g in self.list_groups(include_archived=False):
             fp = g.get("folder_path", "")
-            if fp and "/.siliu_data/" not in fp:
+            if fp and "/.unitable_data/" not in fp:
                 _add(g["name"], fp, "现有协作组")
         return items
 
@@ -2923,10 +2923,10 @@ class SiLiuV5DB:
     def create_backup(self, label: str = "手动备份") -> dict[str, Any]:
         with self._lock:
             ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-            bname = f"siliu-backup-{ts}.db"
+            bname = f"unitable-backup-{ts}.db"
             dest = self.backups_dir / bname
             if dest.exists():
-                bname = f"siliu-backup-{ts}-{uuid.uuid4().hex[:4]}.db"
+                bname = f"unitable-backup-{ts}-{uuid.uuid4().hex[:4]}.db"
                 dest = self.backups_dir / bname
             bconn = sqlite3.connect(str(dest))
             try:
@@ -2935,7 +2935,7 @@ class SiLiuV5DB:
                 bconn.close()
             _chmod_0600_quiet(dest)
             # Prune beyond latest 14 backups
-            backups = sorted(self.backups_dir.glob("siliu-backup-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+            backups = sorted(self.backups_dir.glob("unitable-backup-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
             for old in backups[14:]:
                 try:
                     old.unlink()
@@ -2950,7 +2950,7 @@ class SiLiuV5DB:
 
     def list_backups(self) -> list[dict[str, Any]]:
         items = []
-        for p in sorted(self.backups_dir.glob("siliu-backup-*.db"), key=lambda x: x.stat().st_mtime, reverse=True):
+        for p in sorted(self.backups_dir.glob("unitable-backup-*.db"), key=lambda x: x.stat().st_mtime, reverse=True):
             st = p.stat()
             items.append(
                 {

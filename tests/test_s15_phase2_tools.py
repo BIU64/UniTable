@@ -24,8 +24,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server import V5AppServer  # noqa: E402
-from siliu.policy import is_safe_siliu_tool_invocation  # noqa: E402
-from siliu.toolkit import (  # noqa: E402
+from unitable.policy import is_safe_unitable_tool_invocation  # noqa: E402
+from unitable.toolkit import (  # noqa: E402
     build_normalized_widget_card,
     build_tools_catalog_payload,
     sync_workspace_toolkit,
@@ -187,7 +187,7 @@ class TestS15Phase2Tools(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = pathlib.Path(tmp) / "ws"
             sync_workspace_toolkit(str(ws))
-            tool_bin = ws / ".siliu" / "toolkit" / "bin" / "siliu-tool"
+            tool_bin = ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"
             for sample in (
                 {"type": "action_confirm_card", "title": "确认发布"},
                 {"type": "diff_review_card", "title": "审阅", "hunks": [{"id": "1", "before": "a", "after": "b"}]},
@@ -306,9 +306,9 @@ class TestS15Phase2Tools(unittest.TestCase):
                 self.assertEqual(snap_msgs[0]["card"]["file_count"], 2)
 
                 # Verify CLI allowlist & listing
-                self.assertTrue(is_safe_siliu_tool_invocation("python3 .siliu/toolkit/bin/siliu-tool snapshot-list", ws))
+                self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool snapshot-list", ws))
                 cli_out = subprocess.run(
-                    [sys.executable, str(ws / ".siliu" / "toolkit" / "bin" / "siliu-tool"), "snapshot-list"],
+                    [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "snapshot-list"],
                     capture_output=True,
                     text=True,
                     check=True,
@@ -336,7 +336,7 @@ class TestS15Phase2Tools(unittest.TestCase):
                 self.assertEqual((ws / "budget.csv").read_text(encoding="utf-8"), "item,cost\nA,100\n")
 
                 # Safety backup captured the pre-restore state
-                bk_file = ws / ".siliu" / "checkpoints" / res_r["backup_checkpoint_id"] / "files" / "docs" / "plan.md"
+                bk_file = ws / ".unitable" / "checkpoints" / res_r["backup_checkpoint_id"] / "files" / "docs" / "plan.md"
                 self.assertEqual(bk_file.read_text(encoding="utf-8"), "误改后的内容 v2\n")
 
                 # Snapshot card message updated with restored_at
@@ -397,9 +397,9 @@ class TestS15Phase2Tools(unittest.TestCase):
                 self.assertFalse(r_out["ok"])
 
                 # CLI allowlist & invocation
-                self.assertTrue(is_safe_siliu_tool_invocation("python3 .siliu/toolkit/bin/siliu-tool extract-doc review.docx", ws))
+                self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool extract-doc review.docx", ws))
                 cli_out = subprocess.run(
-                    [sys.executable, str(ws / ".siliu" / "toolkit" / "bin" / "siliu-tool"), "extract-doc", "review.docx"],
+                    [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "extract-doc", "review.docx"],
                     capture_output=True,
                     text=True,
                     check=True,
@@ -454,10 +454,10 @@ class TestS15Phase2Tools(unittest.TestCase):
                     self.assertFalse(r_b["ok"])
 
                 # CLI allowlist & invocation
-                self.assertTrue(is_safe_siliu_tool_invocation("python3 .siliu/toolkit/bin/siliu-tool calc 'pct(30, 120)'", ws))
-                self.assertTrue(is_safe_siliu_tool_invocation("python3 .siliu/toolkit/bin/siliu-tool calc-col clean_sales.csv revenue", ws))
+                self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool calc 'pct(30, 120)'", ws))
+                self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool calc-col clean_sales.csv revenue", ws))
                 cli_calc = subprocess.run(
-                    [sys.executable, str(ws / ".siliu" / "toolkit" / "bin" / "siliu-tool"), "calc", "pct(30, 120)"],
+                    [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "calc", "pct(30, 120)"],
                     capture_output=True,
                     text=True,
                     check=True,
@@ -471,8 +471,8 @@ class TestS15Phase2Tools(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_p = pathlib.Path(tmp)
                 ws = tmp_p / "mem_ws"
-                (ws / ".siliu" / "wiki").mkdir(parents=True)
-                (ws / ".siliu" / "wiki" / "decisions.md").write_text("# 项目决策\n采用本地 SQLite 存储历史记录。\n", encoding="utf-8")
+                (ws / ".unitable" / "wiki").mkdir(parents=True)
+                (ws / ".unitable" / "wiki" / "decisions.md").write_text("# 项目决策\n采用本地 SQLite 存储历史记录。\n", encoding="utf-8")
 
                 app = V5AppServer(data_dir=tmp_p / "data", auto_scan_on_boot=False)
                 app.db.save_new_preference_version(
@@ -496,9 +496,9 @@ class TestS15Phase2Tools(unittest.TestCase):
                 self.assertIn("group_consensus", layers)
 
                 # CLI search-memory allowlist & run
-                self.assertTrue(is_safe_siliu_tool_invocation("python3 .siliu/toolkit/bin/siliu-tool search-memory SQLite", ws))
+                self.assertTrue(is_safe_unitable_tool_invocation("python3 .unitable/toolkit/bin/unitable-tool search-memory SQLite", ws))
                 cli_mem = subprocess.run(
-                    [sys.executable, str(ws / ".siliu" / "toolkit" / "bin" / "siliu-tool"), "search-memory", "SQLite"],
+                    [sys.executable, str(ws / ".unitable" / "toolkit" / "bin" / "unitable-tool"), "search-memory", "SQLite"],
                     capture_output=True,
                     text=True,
                     check=True,
@@ -522,7 +522,7 @@ class TestS15Phase2Tools(unittest.TestCase):
                 self.assertEqual(prefs_after["fixed_rules"], rules_before)
                 self.assertTrue(any("周报结论放在第一段" in str(n.get("text", "")) for n in prefs_after["pending_notes"]))
 
-                inbox_file = ws / ".siliu" / "wiki" / "inbox" / "project_notes.jsonl"
+                inbox_file = ws / ".unitable" / "wiki" / "inbox" / "project_notes.jsonl"
                 self.assertTrue(inbox_file.exists())
                 lines = [json.loads(ln) for ln in inbox_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
                 self.assertTrue(any("UTF-8 BOM" in ln["text"] for ln in lines))

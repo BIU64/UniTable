@@ -10,11 +10,11 @@ import unittest
 import urllib.request
 
 from server import V5AppServer
-from siliu.data_lock import DataDirLock, DataDirLockError
-from siliu.db import SiLiuV5DB
-from siliu.harness import build_butler_prompt
-from siliu.toolkit import lookup_toolkit_spec, validate_action_payload
-from siliu.workflow_skills import (
+from unitable.data_lock import DataDirLock, DataDirLockError
+from unitable.db import UniTableDB
+from unitable.harness import build_butler_prompt
+from unitable.toolkit import lookup_toolkit_spec, validate_action_payload
+from unitable.workflow_skills import (
     BUILTIN_WORKFLOW_SKILLS,
     build_butler_workflow_skills_prompt_block,
     list_workflow_skills,
@@ -63,7 +63,7 @@ class TestWorkflowSkillsAndSetupCards(unittest.TestCase):
 
     def test_03_workflow_skills_state_and_prompt_injection(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            db = SiLiuV5DB(pathlib.Path(td))
+            db = UniTableDB(pathlib.Path(td))
             try:
                 sws = [{"id": "codex", "name": "Codex", "status": "connected", "default_model": "gpt-5.4", "enabled_models": ["gpt-5.4"], "kind": "codex_app_server"}]
                 items = list_workflow_skills(db, softwares=sws, wechat_status={}, groups=[])

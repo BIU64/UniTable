@@ -351,9 +351,9 @@
         }
       }
     }
-    const ariaLbl = window.SiLiuI18n ? window.SiLiuI18n.t("微信绑定二维码", "WeChat Bind QR Code") : "微信绑定二维码";
+    const ariaLbl = window.UniTableI18n ? window.UniTableI18n.t("微信绑定二维码", "WeChat Bind QR Code") : "微信绑定二维码";
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${full} ${full}" width="${pxSize}" height="${pxSize}" shape-rendering="crispEdges" role="img" aria-label="${ariaLbl}"><rect width="${full}" height="${full}" fill="#ffffff"/><path d="${paths.join("")}" fill="#111111"/></svg>`;
   }
 
-  window.SiLiuQrLocal = { buildMatrix, renderQrSvg };
+  window.UniTableQrLocal = { buildMatrix, renderQrSvg };
 })();
