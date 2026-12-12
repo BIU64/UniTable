@@ -1171,7 +1171,9 @@ class WorkspaceManager:
         if p == p.parent:
             return True
         home = pathlib.Path.home().resolve()
-        app_root = pathlib.Path(__file__).resolve().parent.parent
+        from .runtime_paths import get_install_root
+
+        app_root = get_install_root()
         outer_repo = app_root.parent
         sys_tmp = pathlib.Path(tempfile.gettempdir()).resolve()
         protected = {

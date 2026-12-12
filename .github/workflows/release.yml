@@ -1,0 +1,165 @@
+name: Release Standalone Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Release tag or version (e.g. v1.1.1; leave empty to use pyproject.toml version)"
+        required: false
+        default: ""
+      publish_release:
+        description: "Publish a GitHub Release with these standalone packages (false = build & upload artifacts only)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Standalone (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            label: macos-arm64
+          - os: windows-latest
+            label: windows-x64
+          - os: ubuntu-latest
+            label: linux-x64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Resolve package version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            RAW_TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ -n "${{ inputs.version_tag }}" ]]; then
+            RAW_TAG="${{ inputs.version_tag }}"
+          else
+            RAW_TAG="$(python -c 'import re, pathlib; m=re.search(r"^version\s*=\s*\"([^\"]+)\"", pathlib.Path("pyproject.toml").read_text(encoding="utf-8"), re.M); print("v" + (m.group(1) if m else "0.0.0"))')"
+          fi
+          CLEAN_VER="${RAW_TAG#v}"
+          echo "tag=v${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+          echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+          echo "Building version v${CLEAN_VER}"
+
+      - name: Install build-time PyInstaller
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "pyinstaller>=6.10,<7"
+
+      - name: Build and smoke-test standalone package
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python scripts/build_standalone.py --version "${{ steps.ver.outputs.version }}" --smoke-test
+
+      - name: Upload standalone package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: unitable-${{ matrix.label }}
+          path: |
+            dist/UniTable-*.zip
+            dist/UniTable-*.zip.sha256
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all standalone artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Resolve release tag & prepare release notes
+        id: rel
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            RAW_TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ -n "${{ inputs.version_tag }}" ]]; then
+            RAW_TAG="${{ inputs.version_tag }}"
+          else
+            RAW_TAG="$(python -c 'import re, pathlib; m=re.search(r"^version\s*=\s*\"([^\"]+)\"", pathlib.Path("pyproject.toml").read_text(encoding="utf-8"), re.M); print("v" + (m.group(1) if m else "0.0.0"))')"
+          fi
+          TAG="v${RAW_TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          cat release-artifacts/*.sha256 | sort -k2 > release-artifacts/SHA256SUMS.txt
+          ls -lh release-artifacts/
+
+          python - "$TAG" <<'PY'
+          import pathlib, sys
+
+          tag = sys.argv[1]
+          notes = f"""## UniTable {tag} — Standalone Packages (No Python Required)
+
+          Download the zip archive matching your system, unzip it, and launch directly:
+
+          - **macOS (Apple Silicon)**: `UniTable-{tag}-macos-arm64.zip` -> unzip and double-click `Start-UniTable.command`
+          - **Windows (64-bit)**: `UniTable-{tag}-windows-x64.zip` -> unzip and double-click `UniTable.exe`
+          - **Linux (64-bit)**: `UniTable-{tag}-linux-x64.zip` -> unzip and run `./start-unitable.sh`
+
+          UniTable stores all local data in `~/UniTableData` (Windows: `%USERPROFILE%\\UniTableData`) and automatically opens `http://127.0.0.1:8768` in your browser.
+
+          ### First-Time Launch Notice (Unsigned Builds)
+
+          These open-source packages are built transparently via GitHub Actions and are not yet signed with paid Apple or Windows code-signing certificates, so your operating system may show a one-time warning on first launch:
+
+          - **macOS**: If macOS reports that the app/files cannot be verified, open Terminal inside the unzipped `UniTable` folder, run:
+            ```bash
+            xattr -dr com.apple.quarantine .
+            ```
+            then double-click `Start-UniTable.command` again.
+          - **Windows**: If Windows SmartScreen displays *"Windows protected your PC"*, click **More info** -> **Run anyway**.
+
+          ### Verify Checksums
+
+          SHA-256 checksums for all archives are included in `SHA256SUMS.txt`.
+          """
+          cleaned = "\n".join(line[10:] if line.startswith("          ") else line for line in notes.splitlines()) + "\n"
+          pathlib.Path("release-notes.md").write_text(cleaned, encoding="utf-8")
+          PY
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.rel.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-artifacts/UniTable-*.zip release-artifacts/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" release-artifacts/UniTable-*.zip release-artifacts/SHA256SUMS.txt \
+              --title "UniTable ${TAG}" \
+              --notes-file release-notes.md
+          fi

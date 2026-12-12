@@ -63,12 +63,28 @@ Single-step AI coding and writing tools are already strong, yet complex work—c
 
 ## Quick Start
 
-### Requirements
+### Option A: Download Standalone Package (No Python Required)
+
+For everyday users who do not want to install Python or use Git:
+
+1. Download the archive for your system from [GitHub Releases](https://github.com/BIU64/UniTable/releases/latest):
+   - **macOS (Apple Silicon)**: `UniTable-v*-macos-arm64.zip` -> unzip and double-click `Start-UniTable.command`
+   - **Windows (64-bit)**: `UniTable-v*-windows-x64.zip` -> unzip and double-click `UniTable.exe`
+   - **Linux (64-bit)**: `UniTable-v*-linux-x64.zip` -> unzip and run `./start-unitable.sh`
+2. UniTable automatically opens `http://127.0.0.1:8768` in your default browser and stores your local data in `~/UniTableData` (Windows: `%USERPROFILE%\UniTableData`).
+
+> **First-Time Launch Notice (Unsigned Builds)**: Standalone packages are built automatically via GitHub Actions and are not yet signed with paid Apple or Windows code-signing certificates. On first launch:
+> - **macOS**: If Gatekeeper warns that the developer cannot be verified, open Terminal inside the unzipped `UniTable` folder, run `xattr -dr com.apple.quarantine .`, then double-click `Start-UniTable.command` again.
+> - **Windows**: If SmartScreen displays *"Windows protected your PC"*, click **More info** -> **Run anyway**.
+
+### Option B: Run from Source (Developers)
+
+#### Requirements
 - **Operating Systems**: macOS, Linux, and Windows
 - **Runtime**: Python 3.10 or higher (**zero external Python packages**; vanilla HTML/CSS/JS frontend with no build toolchain)
 - **Optional AI Tools**: Any one or more of the local AI tools above, a local `Ollama` / `LM Studio` server, or an OpenAI/Anthropic-compatible API key
 
-### Clone & Launch the Workbench
+#### Clone & Launch the Workbench
 
 ```bash
 git clone https://github.com/BIU64/UniTable.git

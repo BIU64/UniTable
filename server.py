@@ -68,6 +68,12 @@ from unitable.platform_tools_p2 import (
     summarize_table_column,
 )
 from unitable.policy import redact_software_for_client, validate_checklist_compatibility
+from unitable.runtime_paths import (
+    get_default_data_dir,
+    get_install_root,
+    get_web_dir,
+    is_frozen,
+)
 from unitable.skills_engine import discover_all_skills, to_dsh_kebab_name, write_custom_skill_bundle
 from unitable.butler_hub import ButlerHub
 from unitable.tool_gateway import PlatformToolGateway, build_active_groups_index_for_butler
@@ -76,8 +82,8 @@ from unitable.user_comm import UserCommManager
 from unitable.workspace import WorkspaceManager
 from unitable.ws_protocol import compute_accept_key, encode_ws_frame, read_ws_frame
 
-ROOT_DIR = pathlib.Path(__file__).resolve().parent
-WEB_DIR = ROOT_DIR / "web"
+ROOT_DIR = get_install_root()
+WEB_DIR = get_web_dir()
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 MAX_HTTP_HEADERS = 100
@@ -2990,6 +2996,8 @@ async def run_server(
         app.set_local_gateway_endpoint(endpoint_url)
         debug_tag = " [DEBUG MODE]" if debug_mode else ""
         print(f"[UniTable]{debug_tag} Listening on http://{host}:{bound_port}  (data: {data_dir})", flush=True)
+        if is_frozen():
+            print("[UniTable] Keep this window open while using UniTable. Press Ctrl+C or close the window to stop.", flush=True)
         if open_browser:
             try:
                 webbrowser.open(endpoint_url)
@@ -3004,45 +3012,88 @@ async def run_server(
         dir_lock.release()
 
 
-def main() -> None:
+def _try_open_existing_instance(data_dir: pathlib.Path) -> str:
+    """When double-clicking UniTable while already running, open the live URL in the default browser."""
+    lock_path = pathlib.Path(data_dir).expanduser().resolve() / ".server.lock"
+    if not lock_path.is_file():
+        return ""
+    try:
+        info = json.loads(lock_path.read_text(encoding="utf-8"))
+        host = str(info.get("host") or "127.0.0.1").strip()
+        port = int(info.get("port") or 0)
+        if not port:
+            return ""
+        open_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+        url = f"http://{open_host}:{port}"
+        webbrowser.open(url)
+        return url
+    except Exception:
+        return ""
+
+
+def main(argv: list[str] | None = None) -> None:
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            if hasattr(_stream, "reconfigure"):
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+    frozen = is_frozen()
     parser = argparse.ArgumentParser(description="UniTable — Local Multi-AI Collaboration Server")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8768)
+    parser.add_argument("--port", type=int, default=int(os.environ.get("UNITABLE_PORT", "8768") or "8768"))
     parser.add_argument(
         "--data-dir",
-        default=os.environ.get("UNITABLE_DATA_DIR", str(ROOT_DIR / ".unitable_data")),
+        default=str(get_default_data_dir()),
     )
     parser.add_argument(
         "--auth-token",
         default=os.environ.get("UNITABLE_AUTH_TOKEN", ""),
     )
     parser.add_argument("--skip-boot-scan", action="store_true")
-    parser.add_argument(
+    open_group = parser.add_mutually_exclusive_group()
+    open_group.add_argument(
         "--open",
         dest="open_browser",
         action="store_true",
-        help="启动完成后自动在默认浏览器中打开 UniTable 页面",
+        default=frozen,
+        help="Open UniTable in the default browser automatically after startup (default for standalone packages)",
+    )
+    open_group.add_argument(
+        "--no-open",
+        dest="open_browser",
+        action="store_false",
+        help="Do not open a browser window automatically on startup",
     )
     parser.add_argument(
         "--debug",
         action="store_true",
         default=_env_truthy(os.environ.get("UNITABLE_DEBUG", "")),
-        help="开启调试模式（在设置中心展示特殊场景演示与核对工具）",
+        help="Enable debug mode (shows demo and diagnostic tools in Settings)",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    target_data_dir = pathlib.Path(args.data_dir)
     try:
         asyncio.run(
             run_server(
                 args.host,
                 args.port,
-                pathlib.Path(args.data_dir),
+                target_data_dir,
                 auto_scan=not args.skip_boot_scan,
                 auth_token=args.auth_token,
                 debug_mode=args.debug,
                 open_browser=args.open_browser,
             )
         )
+    except KeyboardInterrupt:
+        print("\n[UniTable] Stopped.", flush=True)
     except DataDirLockError as exc:
+        if args.open_browser:
+            existing_url = _try_open_existing_instance(target_data_dir)
+            if existing_url:
+                print(f"[UniTable] Already running at {existing_url} — opened in your browser.", flush=True)
+                return
         print(f"[UniTable] 启动已阻止：{exc}", file=sys.stderr, flush=True)
         sys.exit(2)
 

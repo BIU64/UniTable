@@ -21,8 +21,9 @@ from typing import Any, Callable
 
 from .db import UniTableDB, now_iso
 from .model_profiles import BUILTIN_MODEL_PROFILES, canonicalize_model_id, classify_model_family
+from .runtime_paths import get_package_data_dir
 
-BASELINE_PATH = pathlib.Path(__file__).resolve().parent / "data" / "model_eval_baseline.json"
+BASELINE_PATH = get_package_data_dir() / "model_eval_baseline.json"
 
 DEFAULT_SOURCE_URLS: dict[str, str] = {
     "models_dev": "https://models.dev/api.json",

@@ -6,7 +6,8 @@ This guide walks you through installing, launching, connecting your first AI too
 
 ## 1. Prerequisites
 
-- **Python 3.10+** (verify with `python3 --version` on macOS/Linux or `py -3 --version` on Windows)
+- **Standalone Package (recommended for non-technical users)**: No Python installation required — just download the zip for your OS from [GitHub Releases](https://github.com/BIU64/UniTable/releases/latest).
+- **Source Checkout (developers)**: **Python 3.10+** (verify with `python3 --version` on macOS/Linux or `py -3 --version` on Windows)
 - A modern desktop browser (Chrome, Edge, Safari, or Firefox)
 - At least one AI backend:
   - A local AI CLI/client you already use (`Antigravity`, `Codex`, `Claude Code`, `DeepSeek Harness`, `Gemini CLI`, `Hermes Agent`, `OpenClaw`, `OpenCode`, `Grok CLI`, `Qwen CLI`, `Kimi CLI`, `WorkBuddy`, `Doubao Work`), **or**
@@ -18,6 +19,21 @@ UniTable has **zero third-party runtime dependencies**, so no `pip install -r re
 ---
 
 ## 2. Start UniTable
+
+### Option A: Standalone Package (No Python Required)
+
+1. Download and unzip the latest package for your OS from [GitHub Releases](https://github.com/BIU64/UniTable/releases/latest).
+2. Launch it directly:
+   - **macOS (Apple Silicon)**: double-click `Start-UniTable.command`
+   - **Windows (64-bit)**: double-click `UniTable.exe`
+   - **Linux (64-bit)**: run `./start-unitable.sh`
+3. Your browser opens `http://127.0.0.1:8768` automatically, and all data is saved under `~/UniTableData` (Windows: `%USERPROFILE%\UniTableData`).
+
+> **First-Time Launch Notice (Unsigned Builds)**: Because these community builds are not yet signed with paid Apple or Windows certificates:
+> - **macOS**: If macOS blocks the unzipped files, open Terminal in the unzipped `UniTable` folder, run `xattr -dr com.apple.quarantine .`, and double-click `Start-UniTable.command` again.
+> - **Windows**: If SmartScreen shows *"Windows protected your PC"*, click **More info** -> **Run anyway**.
+
+### Option B: Run from Source (Developers)
 
 Clone the repository and use the one-step launcher (which stores your user data in `~/UniTableData` outside the code directory and opens your browser automatically):
 

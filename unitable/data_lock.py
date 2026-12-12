@@ -15,6 +15,8 @@ import threading
 import time
 from typing import Any
 
+from .runtime_paths import get_install_root
+
 try:
     import fcntl
 except Exception:  # pragma: no cover - Windows fallback
@@ -101,7 +103,7 @@ class DataDirLock:
                 "pid": os.getpid(),
                 "host": self.host,
                 "port": self.port,
-                "code_dir": str(pathlib.Path(__file__).resolve().parent.parent),
+                "code_dir": str(get_install_root()),
                 "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "platform": sys.platform,
             }
@@ -129,7 +131,7 @@ class DataDirLock:
                 "pid": os.getpid(),
                 "host": self.host,
                 "port": self.port,
-                "code_dir": str(pathlib.Path(__file__).resolve().parent.parent),
+                "code_dir": str(get_install_root()),
                 "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "platform": sys.platform,
             }
