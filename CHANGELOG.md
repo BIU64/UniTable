@@ -4,19 +4,26 @@ All notable changes to **UniTable** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.1.0] - 2026-12-12
+## [1.2.0] - 2026-12-12
 
 ### Added
 - **Standalone no-Python packages via GitHub Actions**: Added `scripts/build_standalone.py`, `unitable/runtime_paths.py`, and `.github/workflows/release.yml` to build and smoke-test standalone macOS (Apple Silicon), Windows (x64), and Linux (x64) zip packages automatically on version tags, complete with SHA-256 checksums and unsigned first-launch notices.
-- **One-step launch scripts & single-instance data lock**: Added cross-platform `start.command` / `start.sh` / `start.bat`, `--open` / `--no-open` browser launch flags, automatic focus of an already-running instance on re-launch, and exclusive `.server.lock` (`unitable/data_lock.py`) to prevent concurrent database writes or duplicate WeChat polling.
-- **Global Butler read-only cross-group file inspection**: Added `group-files` and `read-group-file` via the scoped local gateway so Global Butler can inspect group deliverables and read long files in paginated chunks without 200-char truncation while keeping single-group members isolated.
-- **WeChat (OpenClaw iLink) file & image attachment sending**: Added pure-Python stdlib AES-128-ECB + PKCS#7 CDN upload and `file_item` / `image_item` sending with workspace path boundaries, CDN host allowlisting, and bilingual attachment details on confirmation cards.
 - **Unified permission visibility & confirmation requests**: Added structured confirmation requests, temporary grants with automatic revert, and denial escalation across members and external tools.
-- **Workflow skills, inline WeChat/setup cards, and 3-step first-launch guidance** in `README.md` and `docs/QUICKSTART.md`.
+- **Double-click browser focus & `--no-open` option**: Re-launching a standalone package while UniTable is already running now opens the live workbench URL in the browser instead of failing on the data-dir lock.
 
 ### Changed
 - **Unified `unitable` naming**: Renamed the core Python package, local storage defaults, workspace hidden folder, helper CLI (`unitable-tool`), protocol blocks (`unitable-action` / `unitable-ui`), frontend globals/CSS, and docs cleanly to `UniTable` / `unitable`, with CI regression checks.
 - **Cross-platform & startup resilience**: Hardened startup and subprocess environments against stale local proxies and dangling CA bundle paths, separated probe timeouts from sign-in errors, escaped Windows paths in generated CLI wrappers, and verified all offline tests across Ubuntu, macOS, and Windows.
+
+## [1.1.0] - 2026-12-11
+
+### Added
+- **One-step launch scripts & single-instance data lock**: Added cross-platform `start.command` / `start.sh` / `start.bat`, `--open` browser launch flag, and exclusive `.server.lock` (`unitable/data_lock.py`) to prevent concurrent database writes or duplicate WeChat polling.
+- **Global Butler read-only cross-group file inspection**: Added `group-files` and `read-group-file` via the scoped local gateway so Global Butler can inspect group deliverables and read long files in paginated chunks without 200-char truncation while keeping single-group members isolated.
+- **WeChat (OpenClaw iLink) file & image attachment sending**: Added pure-Python stdlib AES-128-ECB + PKCS#7 CDN upload and `file_item` / `image_item` sending with workspace path boundaries, CDN host allowlisting, and bilingual attachment details on confirmation cards.
+- **Workflow skills, inline WeChat/setup cards, and 3-step first-launch guidance** in `README.md` and `docs/QUICKSTART.md`.
+
+### Changed
 - Hardened read-only `unitable-tool` allowlisting (accepting benign `cd <workspace> && ... 2>&1`), bypassed system proxies for local loopback gateway calls, and added automatic stale Butler session recovery when the Butler workspace path changes.
 
 ## [1.0.0] - 2026-12-03
