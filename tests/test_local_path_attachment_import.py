@@ -40,7 +40,7 @@ class TestLocalPathAttachmentImport(unittest.TestCase):
                 cn_name = "抖音小站容器权限与能力评估报告.md"
                 ext_file = ext_dir / cn_name
                 ext_file.write_text("# 能力评估\n支持 Canvas 与 Three.js\n", encoding="utf-8")
-                encoded_uri = "file://" + urllib.parse.quote(str(ext_file))
+                encoded_uri = ext_file.as_uri()
 
                 res = ws.import_local_file_paths([encoded_uri], group_id=gid)
                 self.assertEqual(len(res["saved_items"]), 1)
