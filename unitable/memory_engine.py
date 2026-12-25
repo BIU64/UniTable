@@ -10,6 +10,8 @@ import time
 import uuid
 from typing import Any
 
+from .prompt_library import render_prompt
+
 
 def _now_iso() -> str:
     return _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -974,9 +976,10 @@ def build_dream_consolidation_prompt(
         if mode == "deep"
         else "Perform a concise incremental update, keeping edits minimal and accurate."
     )
+    today_str = _today_ymd()
     payload_preview = {
         "project_name": project_name,
-        "today": _today_ymd(),
+        "today": today_str,
         "lint_findings": {
             "missing_paths": lint_report.get("missing_paths", []),
             "broken_links": lint_report.get("broken_links", []),
@@ -986,21 +989,16 @@ def build_dream_consolidation_prompt(
         "inbox_notes": delta.get("inbox_notes", []),
         "new_group_slices": delta.get("group_slices", []),
     }
-    return (
-        f"You are consolidating the Project Wiki and Archival Finding Aid for project `{project_name}` (today is {_today_ymd()}).\n"
-        f"{depth_hint}\n\n"
-        "Core Rules:\n"
-        "1. 20/80 Split: Put only reusable architecture facts, confirmed decisions, and recurring gotchas (top 20%) into concise Wiki pages (`pages/<slug>.md`). "
-        "Keep transient experiments, benchmarks, and process discussions (80%) as one-line pointers in the Archival Finding Aid table (`YYYY-MM-DD | Group #start-#end | Summary`).\n"
-        "2. Validity Status: Tag every decision/rule with `[状态: 现行有效]`, `[状态: 有适用前提 · <condition>]`, `[状态: 已被新决定替代 -> <new>]`, or `[状态: 待确认争议]`, plus `[来源: <group>#<msg_no> · YYYY-MM-DD]`. Never promote one-off turn constraints into project rules.\n"
-        "3. Explicit Dates & Path Health: Convert all relative dates (昨天/今天/上周) to `YYYY-MM-DD`. Clean up or flag `missing_paths` reported by the deterministic linter. If two groups state conflicting facts, do NOT guess—emit an item in `conflicts`.\n"
-        f"4. Keep `index_markdown` under {max_index_lines} lines in plain everyday Chinese (no buzzwords, no DB/JSON field tables in prose).\n\n"
-        f"[Existing INDEX.md]\n{existing_index_md or '(Empty — initialize clean 3-part INDEX.md)'}\n\n"
-        f"[Incremental Delta & Deterministic Lint JSON]\n{json.dumps(payload_preview, ensure_ascii=False, indent=2)}\n\n"
-        "Return one JSON block inside ```unitable-wiki-update ... ``` with keys:\n"
-        '{"summary": "一句话中文整理摘要", "index_markdown": "# ...", "pages": {"pages/xxx.md": "# ..."}, '
-        '"conflicts": [{"id": "conf-1", "topic": "...", "option_a": "...", "option_b": "..."}], '
-        '"global_profile_candidates": [{"category": "forbidden|dislike|habit", "text": "...", "source": "..."}]}\n'
+    return render_prompt(
+        "memory_dream_consolidation",
+        {
+            "project_name": project_name,
+            "today": today_str,
+            "depth_hint": depth_hint,
+            "max_index_lines": max_index_lines,
+            "existing_index_md": existing_index_md or "(Empty — initialize clean 3-part INDEX.md)",
+            "payload_json": json.dumps(payload_preview, ensure_ascii=False, indent=2),
+        },
     )
 
 

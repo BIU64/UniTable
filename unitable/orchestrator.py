@@ -61,6 +61,11 @@ from .platform_tools_p2 import (
     create_workspace_checkpoint,
     record_memory_note,
 )
+from .prompt_library import (
+    get_effective_prompt,
+    parse_execute_direction_prompt,
+    render_prompt,
+)
 from .workflow_skills import (
     build_butler_workflow_skills_prompt_block,
     build_instant_workflow_card,
@@ -200,6 +205,21 @@ class V5Orchestrator:
             "member_id": member_id,
             "denied_subpaths": denied_list,
         }
+
+    def _get_aux_session_id(self, purpose: str, sw_id: str) -> str:
+        """Return reusable downstream session ID for a background auxiliary purpose on a given software."""
+        if not purpose or not sw_id:
+            return ""
+        return str(self.db.get_settings().get(f"aux_sid_{purpose}_{sw_id}", "") or "").strip()
+
+    def _save_aux_session_id(self, purpose: str, sw_id: str, sid: str) -> None:
+        """Persist reusable downstream session ID for a background auxiliary purpose immediately."""
+        clean_sid = str(sid or "").strip()
+        if not purpose or not sw_id or not clean_sid:
+            return
+        key = f"aux_sid_{purpose}_{sw_id}"
+        if str(self.db.get_settings().get(key, "") or "").strip() != clean_sid:
+            self.db.set_setting(key, clean_sid)
 
     def _emit_software_with_members(self, sw_id: str) -> None:
         fresh_sw = self.db.get_software(sw_id)
@@ -551,15 +571,18 @@ class V5Orchestrator:
                     butler_cwd = str(self.db.workspaces_dir / "_butler")
                     try:
                         async with self._butler_lock:
-                            runner = self.registry.get_or_create_runner(f"butler_assess:{sw['id']}", sw, butler_cwd)
+                            runner = self.registry.get_or_create_runner(f"butler_bg:{sw['id']}", sw, butler_cwd)
                             res = await runner.run_turn(
                                 prompt_text=assess_prompt,
-                                ext_session_id="",
+                                ext_session_id=self._get_aux_session_id("butler_bg", sw["id"]),
                                 model=use_model,
                                 effort=use_effort,
                                 effective_perm="read",
                                 danger_patterns=settings.get("danger_commands", []),
+                                on_session_id=lambda sid: self._save_aux_session_id("butler_bg", sw["id"], sid),
                             )
+                            if res.get("ext_session_id"):
+                                self._save_aux_session_id("butler_bg", sw["id"], str(res["ext_session_id"]))
                             raw_reply = str(res.get("text") or "")
                             used_live_butler = True
                     except Exception as exc:
@@ -844,19 +867,21 @@ class V5Orchestrator:
         pathlib.Path(bg_cwd).mkdir(parents=True, exist_ok=True)
         try:
             res = await self._execute_tracked_turn(
-                runner_key=f"butler_bg:{event_type}:{sw['id']}",
+                runner_key=f"butler_bg:{sw['id']}",
                 sw=sw,
-                cwd=bg_cwd,
+                target_cwd=bg_cwd,
                 prompt_text=prompt,
-                ext_session_id="",
+                get_ext_session_id=lambda: self._get_aux_session_id("butler_bg", sw["id"]),
+                on_session_id=lambda sid: self._save_aux_session_id("butler_bg", sw["id"], sid),
                 model=use_model,
                 effort="low" if use_effort in ("high", "xhigh", "max") else use_effort,
                 effective_perm="read",
                 danger_patterns=[],
                 timeout=60.0,
                 enable_health_watcher=False,
-                enable_disk_watcher=False,
             )
+            if res.get("ext_session_id"):
+                self._save_aux_session_id("butler_bg", sw["id"], str(res["ext_session_id"]))
             self.db.add_software_usage(sw["id"], int(res.get("tokens", 30)), cached_tokens=int(res.get("cached_tokens", 0)))
             return {"ok": True, "text": str(res.get("text") or ""), "error": ""}
         except Exception as exc:
@@ -1088,6 +1113,7 @@ class V5Orchestrator:
                     )
                 except Exception:
                     workflow_skills_block = ""
+                pending_butler_handoff = str(settings.get(f"butler_handoff_{sw['id']}", "") or "").strip() if not ext_sid else ""
                 prompt, new_b_hash = build_butler_prompt(
                     user_text=user_text,
                     recent_history=history,
@@ -1100,6 +1126,7 @@ class V5Orchestrator:
                     model_profiles_brief=butler_mp_brief,
                     active_groups_brief=active_groups_brief,
                     workflow_skills_block=workflow_skills_block,
+                    handoff_note=pending_butler_handoff,
                 )
                 att_sum, butler_imgs = self._prepare_attachments_for_turn(str(self.db.data_dir), file_list)
                 if att_sum:
@@ -1118,6 +1145,7 @@ class V5Orchestrator:
                         model_profiles_brief=butler_mp_brief,
                         active_groups_brief=active_groups_brief,
                         workflow_skills_block=workflow_skills_block,
+                        handoff_note=pending_butler_handoff,
                     )
                     if att_sum:
                         fresh_p = f"{fresh_p}\n\n### 用户随消息附带的图片或文件\n{att_sum}"
@@ -1161,15 +1189,8 @@ class V5Orchestrator:
                         )
                         butler_api_system = (
                             raw_sys.split("[User Message]", 1)[0].strip()
-                            + "\n\n[Native Platform Tools Note]\n"
-                            + "You are running over a direct inference API without local shell or file access. "
-                            + "Ignore references to reading `.unitable/toolkit/` files or running `python3 .unitable/toolkit/bin/unitable-tool` in a terminal; "
-                            + "instead call the attached unified platform tools directly:\n"
-                            + "- Live data: `groups_overview`, `group_detail`, `group_messages`, `search_groups`, `group_files`, `read_group_file`, `search_memory`, `ext_inbox`.\n"
-                            + "- Unified toolkit: `toolkit_list` (browse enabled frontend UI widgets & platform tools), "
-                            + "`toolkit_spec` (read exact camelCase fields for any widget/action such as `choice_card`, `form_card`, `matrix_card`, `butler_group_card`, `butler_dispatch_card`, `contact_user`), "
-                            + "`toolkit_assets` / `toolkit_read_asset` (browse/read Skills), and "
-                            + "`toolkit_emit` (validate and submit any UI widget or platform action using the same JSON schema; fixes missing fields in-turn, no need to repeat a fenced `unitable-action` block afterwards)."
+                            + "\n\n"
+                            + get_effective_prompt("api_butler_tools_note", db=self.db)
                         )
                         hist_pool = list(history)
                         if hist_pool and hist_pool[-1].get("sender") == "user" and str(hist_pool[-1].get("text") or "").strip() == user_text.strip():
@@ -1226,6 +1247,12 @@ class V5Orchestrator:
                     acc_thought.append(td)
                     self.emit("butler_thought", {"id": bid, "delta": td})
 
+                def _on_butler_sid(new_sid: str) -> None:
+                    clean_sid = str(new_sid or "").strip()
+                    if clean_sid:
+                        self.db.set_setting(f"butler_sid_{sw['id']}", clean_sid)
+                        self.db.set_setting(f"butler_cwd_{sw['id']}", butler_cwd)
+
                 try:
                     res = await self._execute_tracked_turn(
                         runner_key=f"butler:{sw['id']}",
@@ -1237,6 +1264,7 @@ class V5Orchestrator:
                         effective_perm="read",
                         danger_patterns=settings.get("danger_commands", []),
                         get_ext_session_id=lambda: str(self.db.get_settings().get(f"butler_sid_{sw['id']}", "") or ""),
+                        on_session_id=_on_butler_sid,
                         on_progress_meta=_persist_butler_meta,
                         on_delta_emit=_emit_butler_delta,
                         on_thought_emit=_emit_butler_thought,
@@ -1254,6 +1282,15 @@ class V5Orchestrator:
                         self.db.set_setting(f"butler_sid_{sw['id']}", res["ext_session_id"])
                         self.db.set_setting(f"butler_hash_{sw['id']}", new_b_hash)
                         self.db.set_setting(f"butler_cwd_{sw['id']}", butler_cwd)
+                        if pending_butler_handoff:
+                            self.db.set_setting(f"butler_handoff_{sw['id']}", "")
+                    if res.get("session_recreated") and res.get("session_recreate_reason"):
+                        self.db.log_diagnostic(
+                            "全局管家下游会话未能恢复，已新建干净会话",
+                            str(res["session_recreate_reason"]),
+                            level="warn",
+                            sw_id=sw["id"],
+                        )
                     self.db.add_software_usage(
                         sw["id"],
                         int(res.get("tokens", 40)),
@@ -1375,6 +1412,14 @@ class V5Orchestrator:
                         clean_text = (clean_text + f"\n\n（{wx_res.get('summary','已通过微信发送')}）").strip()
                     elif wx_res.get("mode") == "blocked":
                         clean_text = (clean_text + f"\n\n（微信发送未执行：{wx_res.get('error','')}）").strip()
+                elif atype == "handoff_fresh_session" and sw:
+                    h_note = str(act.get("handoffNote") or act.get("handoff_note") or act.get("summary") or "").strip()
+                    h_reason = str(act.get("reason") or "当前管家对话上下文已较长，切换干净新会话").strip()
+                    self.registry.close_runner(f"butler:{sw['id']}")
+                    self.db.set_setting(f"butler_sid_{sw['id']}", "")
+                    self.db.set_setting(f"butler_hash_{sw['id']}", "")
+                    self.db.set_setting(f"butler_handoff_{sw['id']}", h_note or f"上一轮全局管家主动切换新会话（原因：{h_reason}）。")
+                    clean_text = (clean_text + f"\n\n（已按你的当前上下文情况归档旧对话，下一轮将自动开启干净新对话：{h_reason}）").strip()
                 elif atype == "record_memory":
                     try:
                         rec_res = record_memory_note(
@@ -2769,6 +2814,12 @@ class V5Orchestrator:
                     model_adaptation=owner_ma,
                 )
                 seed_ctx = dict(seed_pkg["new_synced_context"])
+                # `opening_prompt` does not include the available skills catalog; do not falsely mark it synced yet
+                seed_slots = dict(seed_ctx.get("slots") or {})
+                seed_slots.pop("member_checklists", None)
+                seed_ctx["slots"] = seed_slots
+                seed_ctx["synced_skill_names"] = []
+                seed_ctx["synced_prio_ids"] = []
                 seed_ctx["_ext_sid"] = fresh_owner.get("ext_session_id", "")
                 self.db.update_member(owner["id"], {"state": "idle", "action_text": "空闲", "synced_context": seed_ctx, "last_seen_msg_no": intro_msg["msg_no"]})
             except Exception as exc:
@@ -4263,9 +4314,10 @@ class V5Orchestrator:
             # 1-shot inline repair if model wrote an explicit `unitable-action / unitable-ui` block with invalid JSON (`R09` Appendix A #6)
             if action_parse_errors and not actions and not was_interrupted and sw["kind"] in NATIVE_RUNNER_KINDS:
                 try:
-                    repair_prompt = (
-                        f"The `unitable-action` / `unitable-ui` block at the end of your previous reply failed JSON parsing ({action_parse_errors[0]}). "
-                        "Output only the corrected valid JSON block with no repeated prose."
+                    repair_prompt = render_prompt(
+                        "action_json_repair",
+                        {"parse_error": action_parse_errors[0]},
+                        db=self.db,
                     )
                     rep_res = await self._execute_member_llm_call(
                         group=grp,
@@ -4290,13 +4342,10 @@ class V5Orchestrator:
                 closing = check_followup_closing_action(actions, followup_id)
                 if not closing and sw["kind"] in NATIVE_RUNNER_KINDS:
                     try:
-                        close_prompt = (
-                            f"Your reply for follow-up `{followup_id}` omitted the mandatory `resolve_followup` action. "
-                            'Output only one valid `unitable-action` JSON block (no repeated prose), choosing `"defer"` (running normally with attempts left), '
-                            '`"complete"` (finished), or `"alert_user"` (error or final attempt reached without completion, stating the concrete cause in `summary`, written in plain daily Chinese):\n'
-                            "```unitable-action\n"
-                            f'{{"type":"resolve_followup","followupId":"{followup_id}","action":"defer","summary":"简明核查结论或具体报错原因"}}\n'
-                            "```"
+                        close_prompt = render_prompt(
+                            "followup_resolve_nudge",
+                            {"followup_id": followup_id},
+                            db=self.db,
                         )
                         cl_res = await self._execute_member_llm_call(
                             group=grp,
@@ -4534,15 +4583,9 @@ class V5Orchestrator:
                             )
                     grp = self.db.update_group(group_id, {"deliverables": dlvs}) or grp
 
-                # Check automatic session watermark relay (`R09-v2.3` Topic A)
-                s_dialogs = self.db.list_member_active_session_dialogs(member_id)
-                over_wm, _ = should_auto_relay_session(s_dialogs)
-                if over_wm and not auto_reset_dead_session:
-                    asyncio.create_task(
-                        self.trigger_member_session_handoff(
-                            group_id, member_id, reason="当前对话累积长度已达预警线，平台自动为你无损切换干净新会话"
-                        )
-                    )
+                # Platform no longer forces rollover by a fixed char threshold (`should_auto_relay_session`):
+                # each downstream model decides when to emit `handoff_fresh_session` based on its own window,
+                # or the user triggers a manual rollover from the member menu.
 
             self.emit("message_updated", {"group_id": group_id, "message": final_msg})
             if changed_rel_paths:
@@ -4557,6 +4600,7 @@ class V5Orchestrator:
                         "schedule_followup",
                         "resolve_followup",
                         "declare_deliverables",
+                        "handoff_fresh_session",
                         "wechat_send_message",
                         "create_snapshot",
                         "record_memory",
@@ -4801,6 +4845,7 @@ class V5Orchestrator:
         effective_perm: str,
         danger_patterns: list[str],
         get_ext_session_id: Callable[[], str],
+        on_session_id: Callable[[str], None] | None = None,
         on_progress_meta: Callable[[dict[str, Any], bool], None] | None = None,
         on_short_action: Callable[[str, bool], None] | None = None,
         on_delta_emit: Callable[[str], None] | None = None,
@@ -5099,6 +5144,7 @@ class V5Orchestrator:
                             on_activity=_on_activity,
                             external_activity_ts=lambda: disk_signal_at,
                             image_attachments=image_attachments,
+                            on_session_id=on_session_id,
                             on_session_recreated=on_session_recreated,
                             denied_subpaths=denied_subpaths,
                             timeout=timeout,
@@ -5322,6 +5368,14 @@ class V5Orchestrator:
             cur_mem = self.db.get_member(member["id"]) or member
             return str(cur_mem.get("ext_session_id") or "")
 
+        def _on_member_sid(new_sid: str) -> None:
+            clean_sid = str(new_sid or "").strip()
+            if not clean_sid:
+                return
+            cur_mem = self.db.get_member(member["id"]) or member
+            if str(cur_mem.get("ext_session_id") or "").strip() != clean_sid:
+                self.db.update_member(member["id"], {"ext_session_id": clean_sid})
+
         target_cwd = effective_cwd or group["folder_path"]
         self.db.log_privacy_access(target_cwd, sw["id"], sw["name"], "read")
         use_perm = effective_perm_override or member.get("perm", "read")
@@ -5345,13 +5399,7 @@ class V5Orchestrator:
                 member_id=str(member.get("id") or ""),
                 denied_subpaths=tuple(str(x) for x in (denied_subpaths or []) if str(x).strip()),
             )
-            member_api_system = (
-                "You are running over a direct inference API without local shell or direct file-edit access. "
-                "Ignore references to reading `.unitable/toolkit/` files or running `python3 .unitable/toolkit/bin/unitable-tool` in a terminal; "
-                "instead call the attached unified platform tools directly (`group_detail`, `group_messages`, `search_memory`, "
-                "`toolkit_list`, `toolkit_spec`, `toolkit_assets`, `toolkit_read_asset`, `toolkit_emit`, and workspace helpers when attached). "
-                "Use `toolkit_emit` to validate and submit any UI widget or platform action in-turn using the exact same JSON schema."
-            )
+            member_api_system = get_effective_prompt("api_member_tools_note", db=self.db)
             # Reconstruct recent multi-turn conversation history for stateless pure-API members
             past_dialogs = self.db.list_member_dialogs(member["id"])
             for dlg in past_dialogs[-8:]:
@@ -5372,6 +5420,7 @@ class V5Orchestrator:
             effective_perm=use_perm,
             danger_patterns=danger_patterns,
             get_ext_session_id=_get_member_sid,
+            on_session_id=_on_member_sid,
             on_progress_meta=_on_progress_meta if stream_msg_id else None,
             on_short_action=_on_short_action,
             on_delta_emit=_on_delta_emit,
@@ -5410,8 +5459,18 @@ class V5Orchestrator:
             res["loaded_skills"] = list(dict.fromkeys([*(res.get("loaded_skills") or []), *local_skill_reads]))
 
         if sw["kind"] in MANAGED_RUNNER_KINDS:
-            if res.get("ext_session_id") and res["ext_session_id"] != member.get("ext_session_id"):
+            cur_mem_after = self.db.get_member(member["id"]) or member
+            if res.get("ext_session_id") and res["ext_session_id"] != cur_mem_after.get("ext_session_id"):
                 self.db.update_member(member["id"], {"ext_session_id": res["ext_session_id"]})
+            if res.get("session_recreated") and res.get("session_recreate_reason"):
+                self.db.log_diagnostic(
+                    f"{member['name']} 下游原会话恢复失败，已新建会话",
+                    str(res["session_recreate_reason"]),
+                    level="warn",
+                    sw_id=sw["id"],
+                    group_id=group["id"],
+                    member_id=member["id"],
+                )
             if res.get("quota"):
                 self.db.update_software_config(sw["id"], {"quota": res["quota"]})
 
@@ -6450,16 +6509,33 @@ class V5Orchestrator:
                         self._append_and_emit_message(grp, t_notice)
                         self.recompute_group_status(group_id)
 
-            # 14. Trigger member self-written session handoff (`handoff_fresh_session` · Owner)
-            elif atype == "handoff_fresh_session" and owner.get("is_owner"):
-                t_name = str(act.get("targetMember") or "").lstrip("@").strip()
-                target_m = next((m for m in grp.get("members", []) if m["name"] == t_name), None)
+            # 14. Trigger clean session handoff (`handoff_fresh_session` · Any role for self; Owner for any member)
+            elif atype == "handoff_fresh_session":
+                raw_t = str(act.get("targetMember") or act.get("target_member") or "").lstrip("@").strip()
+                is_self_req = (not raw_t) or (raw_t.lower() in ("self", "me")) or (raw_t == owner.get("name"))
+                target_m: dict[str, Any] | None = None
+                if is_self_req:
+                    target_m = owner
+                elif owner.get("is_owner"):
+                    target_m = next((m for m in grp.get("members", []) if m["name"] == raw_t), None)
                 if target_m:
-                    asyncio.create_task(
-                        self.trigger_member_session_handoff(
-                            group_id, target_m["id"], reason=str(act.get("reason") or "进入新阶段，清理旧会话试错记录")
+                    prewritten_note = str(act.get("handoffNote") or act.get("handoff_note") or act.get("summary") or "").strip()
+                    reason_txt = str(act.get("reason") or "当前对话上下文已较长或阶段完成，准备切换干净新会话").strip()
+                    if prewritten_note:
+                        await self.trigger_member_session_handoff(
+                            group_id,
+                            target_m["id"],
+                            reason=reason_txt,
+                            prewritten_handoff=prewritten_note,
                         )
-                    )
+                    else:
+                        asyncio.create_task(
+                            self.trigger_member_session_handoff(
+                                group_id,
+                                target_m["id"],
+                                reason=reason_txt,
+                            )
+                        )
 
             # 15. Declare or update deliverables & 4-tier trust status (`declare_deliverables`)
             elif atype == "declare_deliverables":
@@ -6902,12 +6978,15 @@ class V5Orchestrator:
         # In `plan | decide | full`, wake dedicated Project Manager (`pm`) if present, else Group Owner (`D-35`, #07)!
         if grp.get("dispatch_mode") in ("plan", "decide", "full"):
             def _build_acceptance_wakeup(role_label: str, pm_board_clause: str) -> str:
-                return (
-                    f"Member `{worker['name']}` just finished turn #{worker_msg['msg_no']}. "
-                    f"As the {role_label}, audit #{worker_msg['msg_no']} against the active step's acceptance criteria before updating plan status:\n"
-                    '1. Verify fresh, concrete evidence exists (actual file paths/diffs, command outputs/exit codes, or independent verification findings)—do not accept unverified claims like "done" or "should work".\n'
-                    f'2. If criteria and evidence are satisfied: emit `update_plan` with `status: "done"` and `evidenceMsgNo: {worker_msg["msg_no"]}`{pm_board_clause}, and advance the next step if dispatch mode permits (or arrange independent read-only verification for high-risk changes).\n'
-                    f'3. If evidence is missing, partial, or shows errors: do not mark `done`; state the exact gap in plain daily Chinese and tell `{worker["name"]}` what proof or fix is required.'
+                return render_prompt(
+                    "acceptance_wakeup",
+                    {
+                        "worker_name": worker["name"],
+                        "msg_no": worker_msg["msg_no"],
+                        "role_label": role_label,
+                        "pm_board_clause": pm_board_clause,
+                    },
+                    db=self.db,
                 )
 
             pm_member = next((m for m in members if m.get("role_kind") == "pm" and not m.get("is_owner")), None)
@@ -6996,14 +7075,7 @@ class V5Orchestrator:
                     self._trigger_coordinator_followup(
                         group_id,
                         pm["id"],
-                        (
-                            "Perform a brief, factual progress and risk review using recent group messages, current plan steps, pending `isolated` copies, and active follow-ups.\n\n"
-                            "Clearly separate three items in plain daily Chinese:\n"
-                            "1. Verified completed work (with `#msgNo` evidence);\n"
-                            "2. Current blockers, unmerged copy conflicts, or unverified risks (write `无明显风险` only when genuinely clear);\n"
-                            "3. Items waiting on a user decision (write `当前无需你介入拍板` if none).\n\n"
-                            "Keep your chat note concise and append a `pm_board` `unitable-action` block (`goalProgress`, `stepSummary`, `risks`, `needsUser` in plain daily Chinese)."
-                        ),
+                        get_effective_prompt("pm_board_refresh", db=self.db),
                     )
                 )
         return {"ok": True, "pm_board": instant_board, "group": self._enrich_group_for_client(grp)}
@@ -7343,12 +7415,15 @@ class V5Orchestrator:
                     runner = self.registry.get_or_create_runner(f"dream:{sw['id']}", sw, dream_cwd)
                     res = await runner.run_turn(
                         prompt_text=prompt_txt,
-                        ext_session_id="",
+                        ext_session_id=self._get_aux_session_id("dream", sw["id"]),
                         model=use_model,
                         effort=use_effort,
                         effective_perm="read",
                         danger_patterns=settings.get("danger_commands", []),
+                        on_session_id=lambda sid: self._save_aux_session_id("dream", sw["id"], sid),
                     )
+                    if res.get("ext_session_id"):
+                        self._save_aux_session_id("dream", sw["id"], str(res["ext_session_id"]))
                     return str(res.get("text") or "")
                 if sw.get("kind") == "openai_api":
                     res_api = await self.registry.run_custom_software_turn(
@@ -7747,16 +7822,19 @@ class V5Orchestrator:
             draft_cwd = str(self.db.workspaces_dir / "_drafter")
             pathlib.Path(draft_cwd).mkdir(parents=True, exist_ok=True)
             if sw_owner["kind"] in NATIVE_RUNNER_KINDS:
-                runner = self.registry.get_or_create_runner(f"drafter:owner:{owner['id']}", sw_owner, draft_cwd)
+                runner = self.registry.get_or_create_runner(f"drafter:{sw_owner['id']}", sw_owner, draft_cwd)
                 res = await runner.run_turn(
                     prompt_text=prompt,
-                    ext_session_id="",
+                    ext_session_id=self._get_aux_session_id("drafter", sw_owner["id"]),
                     model=owner.get("model") or sw_owner["default_model"],
                     effort="low",
                     effective_perm="read",
                     danger_patterns=[],
+                    on_session_id=lambda sid: self._save_aux_session_id("drafter", sw_owner["id"], sid),
                     timeout=60.0,
                 )
+                if res.get("ext_session_id"):
+                    self._save_aux_session_id("drafter", sw_owner["id"], str(res["ext_session_id"]))
             else:
                 res = await self.registry.run_custom_software_turn(
                     sw=sw_owner,
@@ -7880,16 +7958,19 @@ class V5Orchestrator:
             draft_cwd = str(self.db.workspaces_dir / "_drafter")
             pathlib.Path(draft_cwd).mkdir(parents=True, exist_ok=True)
             if sw_drafter["kind"] in NATIVE_RUNNER_KINDS:
-                runner = self.registry.get_or_create_runner(f"drafter:step:{drafter['id']}", sw_drafter, draft_cwd)
+                runner = self.registry.get_or_create_runner(f"drafter:{sw_drafter['id']}", sw_drafter, draft_cwd)
                 res = await runner.run_turn(
                     prompt_text=prompt,
-                    ext_session_id="",
+                    ext_session_id=self._get_aux_session_id("drafter", sw_drafter["id"]),
                     model=drafter.get("model") or sw_drafter["default_model"],
                     effort="low",
                     effective_perm="read",
                     danger_patterns=[],
+                    on_session_id=lambda sid: self._save_aux_session_id("drafter", sw_drafter["id"], sid),
                     timeout=60.0,
                 )
+                if res.get("ext_session_id"):
+                    self._save_aux_session_id("drafter", sw_drafter["id"], str(res["ext_session_id"]))
             else:
                 res = await self.registry.run_custom_software_turn(
                     sw=sw_drafter,
@@ -8432,9 +8513,14 @@ class V5Orchestrator:
         ]
 
     async def trigger_member_session_handoff(
-        self, group_id: str, member_id: str, reason: str = ""
+        self,
+        group_id: str,
+        member_id: str,
+        reason: str = "",
+        *,
+        prewritten_handoff: str = "",
     ) -> dict[str, Any]:
-        """Ask the member to write its own free-form handoff in the old session, archive it, and roll over to a clean session."""
+        """Ask the member to write its own free-form handoff (or reuse its provided handoffNote), archive it, and roll over to a clean session."""
         grp = self.db.get_group(group_id)
         member = self.db.get_member(member_id)
         if not grp or not member:
@@ -8444,9 +8530,25 @@ class V5Orchestrator:
 
         sw = self.db.get_software(member["sw_id"])
         old_sid = str(member.get("ext_session_id") or "").strip()
-        handoff_text = ""
+        handoff_text = str(prewritten_handoff or "").strip()
 
-        if sw and sw.get("status") == "connected" and old_sid:
+        if handoff_text:
+            self.db.save_member_dialog(
+                {
+                    "group_id": group_id,
+                    "member_id": member_id,
+                    "msg_no": 0,
+                    "turn_type": "session_handoff",
+                    "prompt_payload": f"[成员主动触发切换新会话] {reason}",
+                    "response_text": handoff_text,
+                    "model_used": member.get("model", ""),
+                    "effort_used": member.get("effort", "low"),
+                    "tokens_est": 0,
+                    "cached_tokens": 0,
+                    "sync_manifest": [],
+                }
+            )
+        elif sw and sw.get("status") == "connected" and old_sid:
             try:
                 self.db.update_member(member_id, {"state": "running", "action_text": "编写转交说明…"})
                 self.recompute_group_status(group_id)
@@ -8647,17 +8749,10 @@ class V5Orchestrator:
             async def _orchestrate_blind_round() -> None:
                 tasks_map: dict[str, asyncio.Task[None]] = {}
                 for cm in cands:
-                    indiv_prompt = (
-                        "[Isolated Multi-Option Comparison — Drafts Isolated Until Round Completion]\n"
-                        f"Topic: {topic}\n\n"
-                        "You are proposing an independent solution under enforced `read`-only permission; other participants' drafts are isolated so each perspective stays independent.\n"
-                        "- Ground your proposal in reality: if your connection can read local files, inspect the relevant repository files first—do not propose abstract architectures disconnected from the current codebase.\n"
-                        "- Output your complete proposal directly in your chat reply (the platform comparison table collects your reply text; do not write files to disk or inspect other members' draft directories).\n"
-                        "- Write in plain daily Chinese using four uniform sections so options can be compared side-by-side:\n"
-                        "  1. Core Approach & Concrete Scope (exact files/modules or workflow steps);\n"
-                        "  2. Strengths & Required Assumptions;\n"
-                        "  3. Implementation Cost, Trade-offs & Most Likely Failure/Counterexample Scenarios;\n"
-                        "  4. Verifiable Completion Criteria."
+                    indiv_prompt = render_prompt(
+                        "quick_collab_blind_compare",
+                        {"topic": topic},
+                        db=self.db,
                     )
                     t_c = asyncio.create_task(
                         self._run_member_turn_pipeline(
@@ -8818,16 +8913,15 @@ class V5Orchestrator:
                     "If no `[P0]`/`[P1]` defect is found, state an explicit pass verdict in plain daily Chinese; "
                     "otherwise list proven findings for rework."
                 )
-            v_prompt = (
-                f'Conduct an independent read-only verification of {target_desc_en} (authored by {author_name or "the previous member"}) against the group goal: "{grp.get("goal", "")}".\n\n'
-                'You are locked to `read` permission and were not the author. Inspect the real files, diffs, or outputs directly—never trust verbal claims or rubber-stamp with "looks good" or "should work".\n\n'
-                "Rules:\n"
-                "1. Flag only discrete, provable defects (factual errors, broken logic, missing edge cases, unmet goal requirements, or rule violations).\n"
-                '2. Never speculate vaguely ("might affect other code"). Open the file and cite exact `path:line` ranges (5–10 lines) proving how it fails.\n'
-                "3. Ignore trivial formatting nits unless required by consensus or checklists.\n"
-                "4. Tag confirmed defects by severity (`[P0] 阻塞缺陷`, `[P1] 重要问题`, `[P2] 边界遗漏`) with `path:line` evidence and a concrete fix requirement.\n"
-                "5. If no genuine defect exists, output a clean pass without filler critiques.\n\n"
-                f"{verdict_tail}"
+            v_prompt = render_prompt(
+                "quick_collab_independent_verify",
+                {
+                    "target_desc": target_desc_en,
+                    "author_name": author_name or "the previous member",
+                    "group_goal": grp.get("goal", ""),
+                    "verdict_tail": verdict_tail,
+                },
+                db=self.db,
             )
             t_v = asyncio.create_task(
                 self._run_member_turn_pipeline(
@@ -8846,12 +8940,8 @@ class V5Orchestrator:
             return {"ok": True, "verifier": verifier["name"], "author": author_name}
 
         # `execute_direction`: `[按这个方向做出来]` (#04 & #05)
-        default_direction = (
-            "Proceed with the confirmed direction using the minimum edits needed for the goal. "
-            "Read target files and surrounding context before editing; avoid unrelated refactors or unapproved dependencies.\n\n"
-            'Before claiming completion, verify your work against real file diffs or fresh test/command outputs—never claim "should work" without checking. '
-            "Summarize your changes, exact modified file paths, and verification results in plain daily Chinese. "
-            'If declaring core deliverables (file or text), emit `declare_deliverables` with `trustStatus: "self_checked"` only (authors must never mark their own work `verified`).'
+        default_direction, ro_prefix_tpl = parse_execute_direction_prompt(
+            get_effective_prompt("quick_collab_execute_direction", db=self.db)
         )
         direction = (prompt_text or default_direction).strip()
         workers = [
@@ -8862,17 +8952,7 @@ class V5Orchestrator:
         target_exec = workers[0] if len(workers) == 1 else next((m for m in members if m.get("is_owner")), members[0] if members else None)
         if not target_exec:
             return {"ok": False, "error": "本组当前没有可用成员"}
-        ro_prefix = (
-            "[Pre-Edit Read-Only Risk Check Enabled]\n"
-            "Do not edit files or run mutating commands yet. Inspect the actual codebase in read-only mode and report four items in plain daily Chinese:\n"
-            "1. Exact file paths and functions/line ranges to change (plus adjacent files that must stay untouched);\n"
-            "2. Upstream/downstream call sites and compatibility risks (including existing database records, saved configs, or legacy state);\n"
-            "3. How existing tests or checks run in this workspace, and the exact command that will verify your edit;\n"
-            "4. Any blocking ambiguity or missing permission needing user confirmation.\n"
-            "Stop after this report and wait for explicit user approval before editing.\n\n"
-            if grp.get("pre_edit_readonly")
-            else ""
-        )
+        ro_prefix = ro_prefix_tpl if grp.get("pre_edit_readonly") else ""
         await self.send_user_message(
             group_id=group_id,
             text=f"@{target_exec['name']} {ro_prefix}{direction}",

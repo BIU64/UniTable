@@ -288,8 +288,15 @@ class UniTableDB:
             self._seed_defaults()
             self.recover_orphaned_runtime_state()
         _chmod_0600_quiet(self.db_path)
+        from .prompt_library import set_prompt_override_store
+
+        set_prompt_override_store(self)
 
     def close(self) -> None:
+        from .prompt_library import get_prompt_override_store, set_prompt_override_store
+
+        if get_prompt_override_store() is self:
+            set_prompt_override_store(None)
         with self._lock:
             try:
                 self._conn.close()
@@ -887,6 +894,14 @@ class UniTableDB:
                 finished_at TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_butler_ev_created ON butler_event_runs(created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS prompt_overrides (
+                prompt_id TEXT PRIMARY KEY,
+                custom_text TEXT NOT NULL,
+                base_hash TEXT NOT NULL DEFAULT '',
+                prev_text TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT ''
+            );
             """
         )
         self._conn.commit()
@@ -4133,3 +4148,93 @@ class UniTableDB:
                 }
                 for r in rows
             ]
+
+    # -------------------- Unified Prompt Overrides (`prompt_library`) --------------------
+
+    @staticmethod
+    def _row_to_prompt_override(r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "prompt_id": r["prompt_id"],
+            "custom_text": r["custom_text"] or "",
+            "base_hash": r["base_hash"] or "",
+            "prev_text": r["prev_text"] or "",
+            "updated_at": r["updated_at"] or "",
+        }
+
+    def list_prompt_overrides(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM prompt_overrides ORDER BY prompt_id ASC").fetchall()
+            return {r["prompt_id"]: self._row_to_prompt_override(r) for r in rows}
+
+    def get_prompt_override(self, prompt_id: str) -> dict[str, Any] | None:
+        key = str(prompt_id or "").strip()
+        if not key:
+            return None
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM prompt_overrides WHERE prompt_id=?", (key,)).fetchone()
+            return self._row_to_prompt_override(row) if row else None
+
+    def upsert_prompt_override(self, prompt_id: str, custom_text: str, base_hash: str) -> dict[str, Any]:
+        key = str(prompt_id or "").strip()
+        if not key:
+            raise ValueError("prompt_id 不能为空")
+        new_text = str(custom_text)
+        b_hash = str(base_hash or "").strip()
+        with self._lock:
+            cur_row = self._conn.execute("SELECT * FROM prompt_overrides WHERE prompt_id=?", (key,)).fetchone()
+            if cur_row:
+                old_text = cur_row["custom_text"] or ""
+                old_prev = cur_row["prev_text"] or ""
+                prev_text = old_text if new_text != old_text else old_prev
+            else:
+                prev_text = ""
+            now = now_iso()
+            self._conn.execute(
+                """
+                INSERT INTO prompt_overrides(prompt_id, custom_text, base_hash, prev_text, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(prompt_id) DO UPDATE SET
+                    custom_text=excluded.custom_text,
+                    base_hash=excluded.base_hash,
+                    prev_text=excluded.prev_text,
+                    updated_at=excluded.updated_at
+                """,
+                (key, new_text, b_hash, prev_text, now),
+            )
+            self._conn.commit()
+            return self.get_prompt_override(key) or {
+                "prompt_id": key,
+                "custom_text": new_text,
+                "base_hash": b_hash,
+                "prev_text": prev_text,
+                "updated_at": now,
+            }
+
+    def restore_prev_prompt_override(self, prompt_id: str) -> dict[str, Any] | None:
+        key = str(prompt_id or "").strip()
+        if not key:
+            return None
+        with self._lock:
+            cur_row = self._conn.execute("SELECT * FROM prompt_overrides WHERE prompt_id=?", (key,)).fetchone()
+            if not cur_row:
+                return None
+            prev_text = cur_row["prev_text"] or ""
+            if not prev_text:
+                return None
+            old_text = cur_row["custom_text"] or ""
+            now = now_iso()
+            self._conn.execute(
+                "UPDATE prompt_overrides SET custom_text=?, prev_text=?, updated_at=? WHERE prompt_id=?",
+                (prev_text, old_text, now, key),
+            )
+            self._conn.commit()
+            return self.get_prompt_override(key)
+
+    def delete_prompt_override(self, prompt_id: str) -> bool:
+        key = str(prompt_id or "").strip()
+        if not key:
+            return False
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM prompt_overrides WHERE prompt_id=?", (key,))
+            self._conn.commit()
+            return bool(cur.rowcount)

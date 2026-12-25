@@ -21,6 +21,7 @@ from typing import Any
 
 from .asset_registry import _PERSONA_FLUFF_PATTERNS, _PRIVATE_TOOL_REPLACEMENTS, _SECURITY_RISK_RULES
 from .policy import classify_software_connection_kind
+from .prompt_library import render_prompt
 
 PROFILE_SCHEMA_VERSION = "s15-v0.2"
 AUTO_FILE_MODE_WORD_THRESHOLD = 600
@@ -1976,26 +1977,13 @@ def build_butler_model_assessment_prompt(dossier: dict[str, Any]) -> str:
         )
         or "- (None)"
     )
-    return (
-        "<model_preference_assessment>\n"
-        "You are running a quiet periodic model-profile & model-preference assessment for the user.\n"
-        "Model preferences and per-model optimization prompts belong to the user's preference/memory category, "
-        "so only disturb the user when an update is genuinely warranted.\n\n"
-        f"New local models still inheriting generic family baseline:\n{unprof_txt}\n\n"
-        f"Significant local per-task user acceptance/preference shifts (total new subtle signals: {dossier.get('new_feedback_count', 0)}):\n{shifts_txt}\n\n"
-        "Decision rule:\n"
-        "1. If there are no meaningful changes, too few samples, or current profiles/preferences are already appropriate, "
-        "DO NOT ask the user for confirmation. Output ONLY one noop block:\n"
-        "```unitable-action\n"
-        '{"type":"model_assessment_noop","reason":"一句话平实说明当前无需改动"}\n'
-        "```\n"
-        "2. ONLY when a clear, durable update is warranted (new unprofiled model needing initial strengths/weaknesses/prompt rules, "
-        "or repeated feedback showing a stable task preference or recurring pitfall), write a concise plain-Chinese explanation "
-        "and append ONE `pref_confirm_card` block (all user-facing text in plain daily Chinese; write `Token`):\n"
-        "```unitable-action\n"
-        '{"type":"pref_confirm_card","card_scope":"model_preference","title":"模型偏好与优化提示词更新确认","summary_after":"","items":[{"topic":"模型偏好（模型名）","before":"原状态","after":"建议更新的偏好结论或纠偏要点","reason":"具体反馈或新模型依据","model_update":{"profile_key":"canonical-model-id","task_category":"coding","manual_level":"high","append_md":"## [butler-learned] Optional concise rule\\nConcrete guidance..."}}]}\n'
-        "```\n"
-        "</model_preference_assessment>"
+    return render_prompt(
+        "model_butler_assessment",
+        {
+            "unprofiled_models": unprof_txt,
+            "new_feedback_count": dossier.get("new_feedback_count", 0),
+            "significant_shifts": shifts_txt,
+        },
     )
 
 

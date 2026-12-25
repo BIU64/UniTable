@@ -49,6 +49,7 @@
     initializedTreeGroups: new Set(),
     fileListScrollByGroup: {}, // gid -> scrollTop
     uploadingPlaceholders: { group: 0, butler: 0 },
+    detectedLocalPathHints: { group: [], butler: [] },
     dirtyForms: { gsettings: false, prefs: false, swModels: false },
     archivedFoldOpen: false,
     swCollapsed: false,
@@ -1041,7 +1042,7 @@
     }
   }
 
-  function toast(msg, ms = 3400) {
+  function toast(msg, ms = 3400, opts = null) {
     const displayMsg =
       window.UniTableI18n && window.UniTableI18n.getLang() === "en" ? window.UniTableI18n.translate(String(msg ?? "")) : String(msg ?? "");
     const stack = $("#toast-stack");
@@ -1052,13 +1053,31 @@
     el.className = "toast-item";
     const span = document.createElement("span");
     span.textContent = displayMsg;
+    el.appendChild(span);
+    if (opts && opts.actionLabel && typeof opts.onAction === "function") {
+      const actBtn = document.createElement("button");
+      actBtn.type = "button";
+      actBtn.className = "toast-action-btn";
+      actBtn.textContent =
+        window.UniTableI18n && window.UniTableI18n.getLang() === "en"
+          ? window.UniTableI18n.translate(String(opts.actionLabel))
+          : String(opts.actionLabel);
+      actBtn.addEventListener("click", () => {
+        try {
+          opts.onAction();
+        } finally {
+          el.remove();
+        }
+      });
+      el.appendChild(actBtn);
+    }
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "toast-close-btn";
     closeBtn.setAttribute("aria-label", window.UniTableI18n ? window.UniTableI18n.t("关闭通知", "Dismiss notification") : "关闭通知");
     closeBtn.textContent = "✕";
     closeBtn.addEventListener("click", () => el.remove());
-    el.append(span, closeBtn);
+    el.appendChild(closeBtn);
     stack.appendChild(el);
 
     let timer = null;
@@ -1893,8 +1912,240 @@
     }
   }
 
+  function isSingleLocalFilePathToken(rawLine) {
+    let s = String(rawLine || "").trim();
+    if (!s) return false;
+    if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+      s = s.slice(1, -1).trim();
+    }
+    if (!s || /\r|\n/.test(s)) return false;
+    if (/^file:\/\/(?:localhost)?\/.+/i.test(s)) {
+      return !/\s/.test(s);
+    }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) {
+      return false;
+    }
+    // Windows drive path (e.g. C:\Users\demo\doc.md or C:/Users/demo/doc.md)
+    if (/^[A-Za-z]:[\\/][^<>:"|?*]+$/.test(s)) {
+      return s.length >= 4 && !/[\\/]$/.test(s);
+    }
+    // Home-relative path (~/Desktop/report.md)
+    if (/^~\/[^\0]+$/.test(s)) {
+      return !s.endsWith("/") && s.length >= 3;
+    }
+    // POSIX absolute path: require at least 2 segments (e.g. /Users/demo/doc.md) so short slash commands aren't matched
+    if (/^\/[^/\0]+\/[^\0]+$/.test(s)) {
+      return !s.endsWith("/");
+    }
+    return false;
+  }
+
+  function extractLocalFilePathsFromText(rawText, { isUriList = false } = {}) {
+    const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
+    if (!text) return { allPaths: false, paths: [] };
+    const lines = text
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l && !(isUriList && l.startsWith("#")));
+    if (lines.length > 0 && lines.every((l) => isSingleLocalFilePathToken(l))) {
+      const dedup = Array.from(new Set(lines));
+      return { allPaths: true, paths: dedup };
+    }
+    // Inline scan for mixed prose containing file:// URIs or common local OS absolute paths
+    const found = [];
+    const seen = new Set();
+    const pushPath = (cand) => {
+      const clean = String(cand || "").replace(/[.,;!?，。；！？、]+$/, "").trim();
+      if (!clean || seen.has(clean)) return;
+      if (isSingleLocalFilePathToken(clean)) {
+        seen.add(clean);
+        found.push(clean);
+      }
+    };
+    const uriRe = /file:\/\/(?:localhost)?\/[^\s"'<>)\]}】）]+/gi;
+    let m;
+    while ((m = uriRe.exec(text)) !== null) {
+      pushPath(m[0]);
+    }
+    const osPathRe =
+      /(?:^|[\s"'(\[【（])((?:~\/|\/(?:Users|Volumes|home|tmp|opt|mnt)\/|[A-Za-z]:[\\/])[^\s"'<>)\]}】）]+)/g;
+    while ((m = osPathRe.exec(text)) !== null) {
+      pushPath(m[1]);
+    }
+    return { allPaths: false, paths: found };
+  }
+
+  function formatLocalPathShortName(rawPath) {
+    let s = String(rawPath || "").trim();
+    if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+      s = s.slice(1, -1).trim();
+    }
+    if (/^file:\/\//i.test(s)) {
+      try {
+        s = decodeURIComponent(s.replace(/^file:\/\/(?:localhost)?/i, ""));
+      } catch (_err) {
+        s = s.replace(/^file:\/\/(?:localhost)?/i, "");
+      }
+    }
+    const parts = s.split(/[\\/]/).filter(Boolean);
+    return parts[parts.length - 1] || s;
+  }
+
+  function insertTextIntoTextarea(inputEl, text, selStart, selEnd) {
+    if (!inputEl) return;
+    const cur = String(inputEl.value || "");
+    const start = typeof selStart === "number" ? Math.max(0, Math.min(cur.length, selStart)) : cur.length;
+    const end = typeof selEnd === "number" ? Math.max(start, Math.min(cur.length, selEnd)) : start;
+    inputEl.value = cur.slice(0, start) + text + cur.slice(end);
+    const caret = start + text.length;
+    try {
+      inputEl.focus();
+      inputEl.setSelectionRange(caret, caret);
+    } catch (_err) {}
+    inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  async function importLocalFilePathsToTarget(rawPaths, target = "group", opts = {}) {
+    const paths = Array.from(new Set((rawPaths || []).map((x) => String(x || "").trim()).filter(Boolean)));
+    if (!paths.length) return { saved: [], skipped: [] };
+    const bucket = target === "butler" ? "butler" : "group";
+    const g = bucket === "group" ? currentGroup() : null;
+    if (bucket === "group" && !g) return { saved: [], skipped: [] };
+
+    STATE.uploadingPlaceholders[bucket] = (STATE.uploadingPlaceholders[bucket] || 0) + paths.length;
+    if (bucket === "butler") renderButlerPreviewBar();
+    else renderComposerPreviewBar();
+
+    let savedItems = [];
+    let skipped = [];
+    try {
+      const endpoint = bucket === "butler" ? "/api/butler/attachments" : `/api/groups/${g.id}/attachments`;
+      const up = await api(endpoint, { method: "POST", body: { local_paths: paths } });
+      const rawItems = up.saved_items || up.items || [];
+      skipped = Array.isArray(up.skipped) ? up.skipped : [];
+      const targetArr = bucket === "butler" ? STATE.butlerAttachedFiles : STATE.attachedFiles;
+      const addedEntries = [];
+      rawItems.forEach((it) => {
+        const norm = normalizeAttachmentEntry(it, bucket, g ? g.id : "");
+        if (it && it.reused_in_workspace) norm.reused_in_workspace = true;
+        if (!targetArr.some((ex) => ex.rel_path === norm.rel_path)) {
+          targetArr.push(norm);
+          addedEntries.push(norm);
+        }
+        savedItems.push(norm);
+      });
+      if (bucket === "group") updateInterruptButtonState();
+
+      if (savedItems.length > 0) {
+        const first = savedItems[0];
+        const allReused = savedItems.every((x) => x.reused_in_workspace);
+        let msg = "";
+        if (savedItems.length === 1) {
+          msg = allReused
+            ? `已关联工作区文件「${first.name}」为附件`
+            : bucket === "butler"
+            ? `已将「${first.name}」导入为附件`
+            : `已将「${first.name}」复制到当前工作区作为附件`;
+        } else {
+          msg =
+            bucket === "butler"
+              ? `已将 ${savedItems.length} 个本机文件导入为附件`
+              : `已将 ${savedItems.length} 个本机文件复制到当前工作区作为附件`;
+        }
+        if (skipped.length > 0) {
+          msg += `（另有 ${skipped.length} 项未导入：${skipped[0].reason || "已跳过"}）`;
+        }
+        if (opts.source === "paste" && opts.rawText && opts.inputEl) {
+          const addedRelSet = new Set(addedEntries.map((x) => x.rel_path));
+          toast(msg, 6500, {
+            actionLabel: "改为只贴路径文字",
+            onAction: () => {
+              const arr = bucket === "butler" ? STATE.butlerAttachedFiles : STATE.attachedFiles;
+              for (let i = arr.length - 1; i >= 0; i--) {
+                if (addedRelSet.has(arr[i].rel_path)) arr.splice(i, 1);
+              }
+              if (bucket === "butler") renderButlerPreviewBar();
+              else {
+                renderComposerPreviewBar();
+                updateInterruptButtonState();
+              }
+              insertTextIntoTextarea(opts.inputEl, opts.rawText, opts.selStart, opts.selEnd);
+            },
+          });
+        } else {
+          toast(msg, 3600);
+        }
+      } else if (skipped.length > 0) {
+        const onlyMissing = skipped.every((x) => x.code === "not_found" || x.code === "invalid_path");
+        if (onlyMissing && opts.source === "paste" && opts.rawText && opts.inputEl) {
+          insertTextIntoTextarea(opts.inputEl, opts.rawText, opts.selStart, opts.selEnd);
+        } else {
+          const reason = skipped[0].reason || "未能导入该路径";
+          if (opts.source === "paste" && opts.rawText && opts.inputEl) {
+            toast(reason, 5500, {
+              actionLabel: "改为只贴路径文字",
+              onAction: () => insertTextIntoTextarea(opts.inputEl, opts.rawText, opts.selStart, opts.selEnd),
+            });
+          } else {
+            toast(reason, 4800);
+          }
+        }
+      }
+      return { saved: savedItems, skipped };
+    } catch (err) {
+      if (opts.source === "paste" && opts.rawText && opts.inputEl) {
+        insertTextIntoTextarea(opts.inputEl, opts.rawText, opts.selStart, opts.selEnd);
+      } else {
+        toast(`导入本机文件失败：${err && err.message ? err.message : "请重试"}`, 4200);
+      }
+      return { saved: [], skipped: [] };
+    } finally {
+      STATE.uploadingPlaceholders[bucket] = Math.max(0, (STATE.uploadingPlaceholders[bucket] || 0) - paths.length);
+      if (bucket === "butler") renderButlerPreviewBar();
+      else renderComposerPreviewBar();
+    }
+  }
+
+  function renderLocalPathHintBar(target) {
+    const bucket = target === "butler" ? "butler" : "group";
+    const paths = STATE.detectedLocalPathHints[bucket] || [];
+    if (!paths.length) return null;
+    const names = paths.map((p) => formatLocalPathShortName(p));
+    const label =
+      names.length === 1
+        ? `检测到本机文件「${names[0]}」`
+        : `检测到 ${names.length} 个本机文件（${names[0]} 等）`;
+    const row = document.createElement("div");
+    row.className = "local-path-hint-row";
+    row.innerHTML = `<span class="local-path-hint-txt">${esc(label)}，可复制到工作区让 AI 直接读取</span>`;
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = "ghost-xs-btn local-path-import-btn";
+    importBtn.textContent = "一键导入为附件";
+    importBtn.addEventListener("click", () => {
+      const toImport = [...paths];
+      STATE.detectedLocalPathHints[bucket] = [];
+      if (bucket === "butler") renderButlerPreviewBar();
+      else renderComposerPreviewBar();
+      importLocalFilePathsToTarget(toImport, bucket, { source: "hint" });
+    });
+    const dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "ghost-xs-btn";
+    dismissBtn.textContent = "忽略";
+    dismissBtn.addEventListener("click", () => {
+      STATE.detectedLocalPathHints[bucket] = [];
+      if (bucket === "butler") renderButlerPreviewBar();
+      else renderComposerPreviewBar();
+    });
+    row.append(importBtn, dismissBtn);
+    return row;
+  }
+
   function bindComposerPasteAndDrop(formEl, inputEl, target = "group") {
     if (!formEl || !inputEl) return;
+    const bucket = target === "butler" ? "butler" : "group";
+
     inputEl.addEventListener("paste", (e) => {
       const cd = e.clipboardData;
       if (!cd) return;
@@ -1912,19 +2163,52 @@
       if (files.length > 0) {
         e.preventDefault();
         uploadFilesToTarget(files, target);
+        return;
+      }
+      const rawText = cd.getData ? cd.getData("text/plain") : "";
+      const parsed = extractLocalFilePathsFromText(rawText, { isUriList: false });
+      if (parsed.allPaths && parsed.paths.length > 0) {
+        e.preventDefault();
+        const selStart = inputEl.selectionStart;
+        const selEnd = inputEl.selectionEnd;
+        importLocalFilePathsToTarget(parsed.paths, target, {
+          source: "paste",
+          rawText,
+          inputEl,
+          selStart,
+          selEnd,
+        });
+      } else if (parsed.paths.length > 0) {
+        STATE.detectedLocalPathHints[bucket] = parsed.paths;
+        if (bucket === "butler") renderButlerPreviewBar();
+        else renderComposerPreviewBar();
       }
     });
 
     let dragDepth = 0;
+    let internalTextDrag = false;
+    formEl.addEventListener("dragstart", () => {
+      internalTextDrag = true;
+    });
+    formEl.addEventListener("dragend", () => {
+      internalTextDrag = false;
+    });
+
+    const isFileOrUriDrag = (dt) => {
+      if (!dt || internalTextDrag) return false;
+      const types = Array.from(dt.types || []);
+      return types.includes("Files") || types.includes("text/uri-list");
+    };
+
     formEl.addEventListener("dragenter", (e) => {
-      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
+      if (isFileOrUriDrag(e.dataTransfer)) {
         e.preventDefault();
         dragDepth++;
         formEl.classList.add("is-dragover");
       }
     });
     formEl.addEventListener("dragover", (e) => {
-      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
+      if (isFileOrUriDrag(e.dataTransfer)) {
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
         formEl.classList.add("is-dragover");
@@ -1938,9 +2222,25 @@
       dragDepth = 0;
       formEl.classList.remove("is-dragover");
       const dt = e.dataTransfer;
-      if (dt && dt.files && dt.files.length > 0) {
+      if (!dt) return;
+      if (dt.files && dt.files.length > 0) {
         e.preventDefault();
         uploadFilesToTarget(dt.files, target);
+        return;
+      }
+      if (internalTextDrag) return;
+      const uriRaw = dt.getData ? dt.getData("text/uri-list") : "";
+      const plainRaw = dt.getData ? dt.getData("text/plain") : "";
+      const uriParsed = extractLocalFilePathsFromText(uriRaw, { isUriList: true });
+      if (uriParsed.paths.length > 0) {
+        e.preventDefault();
+        importLocalFilePathsToTarget(uriParsed.paths, target, { source: "drop", rawText: uriRaw });
+        return;
+      }
+      const plainParsed = extractLocalFilePathsFromText(plainRaw, { isUriList: false });
+      if (plainParsed.allPaths && plainParsed.paths.length > 0) {
+        e.preventDefault();
+        importLocalFilePathsToTarget(plainParsed.paths, target, { source: "drop", rawText: plainRaw });
       }
     });
   }
@@ -1998,28 +2298,33 @@
     const bar = $("#butler-preview-bar");
     if (!bar) return;
     const pendingCnt = Number(STATE.uploadingPlaceholders.butler || 0);
-    if (!STATE.butlerAttachedFiles.length && pendingCnt === 0) {
+    const hasPathHints = (STATE.detectedLocalPathHints.butler || []).length > 0;
+    if (!STATE.butlerAttachedFiles.length && pendingCnt === 0 && !hasPathHints) {
       bar.hidden = true;
       bar.innerHTML = "";
       return;
     }
     bar.hidden = false;
     bar.innerHTML = "";
-    bar.appendChild(
-      renderAttachmentThumbStrip(
-        STATE.butlerAttachedFiles,
-        "butler",
-        "",
-        (idx) => {
-          STATE.butlerAttachedFiles.splice(idx, 1);
-          renderButlerPreviewBar();
-        },
-        () => {
-          STATE.butlerAttachedFiles = [];
-          renderButlerPreviewBar();
-        }
-      )
-    );
+    const hintRow = renderLocalPathHintBar("butler");
+    if (hintRow) bar.appendChild(hintRow);
+    if (STATE.butlerAttachedFiles.length || pendingCnt > 0) {
+      bar.appendChild(
+        renderAttachmentThumbStrip(
+          STATE.butlerAttachedFiles,
+          "butler",
+          "",
+          (idx) => {
+            STATE.butlerAttachedFiles.splice(idx, 1);
+            renderButlerPreviewBar();
+          },
+          () => {
+            STATE.butlerAttachedFiles = [];
+            renderButlerPreviewBar();
+          }
+        )
+      );
+    }
   }
 
   // Custom inline confirmation / input dialog (replaces native alert/confirm/prompt U-19)
@@ -2601,35 +2906,448 @@
     return scope === "butler" ? $("#butler-jump-latest-btn") : $("#group-jump-latest-btn");
   }
 
+  function getStageElForScope(scope) {
+    return scope === "butler" ? $("#butler-stage") : $("#group-stage");
+  }
+
+  function getComposerElForScope(scope) {
+    return scope === "butler" ? $("#butler-composer-form") : $("#group-composer-form");
+  }
+
   function scrollDistFromBottom(sc) {
     if (!sc) return 0;
     return Math.max(0, sc.scrollHeight - sc.scrollTop - sc.clientHeight);
   }
 
+  // Unified Chat Viewport & Auto-Follow Controller (global butler + all group chats)
+  const CHAT_SCROLL = (() => {
+    const DETACH_PX = 48;
+    const REATTACH_PX = 28;
+    const QUIET_PILL_PX = 140;
+
+    const makeScopeState = () => ({
+      following: true,
+      unseenReplies: 0,
+      hasUnseenStream: false,
+      lastScrollTop: 0,
+      programmaticUntil: 0,
+      userIntentUntil: 0,
+      rafId: 0,
+      settleRafId: 0,
+      settleTimerId: 0,
+      touchStartY: null,
+      bound: false,
+    });
+
+    const scopes = {
+      butler: makeScopeState(),
+      group: makeScopeState(),
+    };
+
+    const getState = (scope) => scopes[scope === "butler" ? "butler" : "group"];
+    const isVisible = (sc) => Boolean(sc && sc.offsetParent !== null && sc.clientHeight > 0);
+    const nowMs = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+
+    function cancelPending(st) {
+      if (st.rafId) {
+        cancelAnimationFrame(st.rafId);
+        st.rafId = 0;
+      }
+      if (st.settleRafId) {
+        cancelAnimationFrame(st.settleRafId);
+        st.settleRafId = 0;
+      }
+      if (st.settleTimerId) {
+        clearTimeout(st.settleTimerId);
+        st.settleTimerId = 0;
+      }
+    }
+
+    function markProgrammatic(st, ms = 180) {
+      st.programmaticUntil = Math.max(st.programmaticUntil, nowMs() + ms);
+    }
+
+    function markUserUpwardIntent(scope, ms = 480) {
+      const st = getState(scope);
+      cancelPending(st);
+      st.programmaticUntil = 0;
+      st.userIntentUntil = Math.max(st.userIntentUntil, nowMs() + ms);
+    }
+
+    function syncPillOffset(scope) {
+      const stage = getStageElForScope(scope);
+      const composer = getComposerElForScope(scope);
+      if (!stage || !composer) return;
+      const h = composer.offsetHeight || 0;
+      if (h > 0) {
+        const bottomPx = Math.max(88, Math.round(h + 24));
+        stage.style.setProperty("--jump-pill-bottom", `${bottomPx}px`);
+      }
+    }
+
+    function hidePillNode(sc, btn) {
+      if (!btn || btn.hidden) return;
+      if (document.activeElement === btn && sc && typeof sc.focus === "function") {
+        try {
+          sc.focus({ preventScroll: true });
+        } catch (_err) {}
+      }
+      btn.hidden = true;
+      btn.classList.remove("is-quiet");
+    }
+
+    function syncPill(scope) {
+      const st = getState(scope);
+      const sc = getScrollElForScope(scope);
+      const btn = getJumpBtnForScope(scope);
+      if (!sc || !btn) return;
+      if (!isVisible(sc)) {
+        hidePillNode(sc, btn);
+        return;
+      }
+      const dist = scrollDistFromBottom(sc);
+      if (st.following || dist <= REATTACH_PX) {
+        st.unseenReplies = 0;
+        st.hasUnseenStream = false;
+        STATE.streamJumpCounts[scope] = 0;
+        hidePillNode(sc, btn);
+        return;
+      }
+      const cnt = st.unseenReplies || 0;
+      const shouldShow = cnt > 0 || st.hasUnseenStream || dist >= QUIET_PILL_PX;
+      if (!shouldShow) {
+        hidePillNode(sc, btn);
+        return;
+      }
+      syncPillOffset(scope);
+      const tr = window.UniTableI18n ? window.UniTableI18n.t : (zh) => zh;
+      if (cnt > 0) {
+        btn.textContent = tr(`↓ ${cnt} 条新回复 · 回到底部`, `↓ ${cnt} new replies · Jump to bottom`);
+        btn.classList.remove("is-quiet");
+      } else if (st.hasUnseenStream) {
+        btn.textContent = tr("↓ 有新生成内容 · 回到底部", "↓ New streaming content · Jump to bottom");
+        btn.classList.remove("is-quiet");
+      } else {
+        btn.textContent = tr("↓ 回到底部", "↓ Jump to bottom");
+        btn.classList.add("is-quiet");
+      }
+      btn.hidden = false;
+    }
+
+    function pinBottomNow(scope, { smooth = false } = {}) {
+      const st = getState(scope);
+      const sc = getScrollElForScope(scope);
+      if (!isVisible(sc)) return;
+      markProgrammatic(st, smooth ? 520 : 180);
+      if (smooth && typeof sc.scrollTo === "function") {
+        sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
+      } else {
+        sc.scrollTop = sc.scrollHeight;
+      }
+      st.lastScrollTop = sc.scrollTop;
+    }
+
+    function schedulePinBottom(scope, { immediate = false, smooth = false } = {}) {
+      const st = getState(scope);
+      if (!st.following) return;
+      cancelPending(st);
+      if (smooth) {
+        pinBottomNow(scope, { smooth: true });
+        st.settleTimerId = setTimeout(() => {
+          st.settleTimerId = 0;
+          const sc = getScrollElForScope(scope);
+          if (st.following && isVisible(sc) && scrollDistFromBottom(sc) > 4) {
+            pinBottomNow(scope, { smooth: false });
+          }
+          syncPill(scope);
+        }, 420);
+        return;
+      }
+      if (immediate) {
+        pinBottomNow(scope, { smooth: false });
+      }
+      st.rafId = requestAnimationFrame(() => {
+        st.rafId = 0;
+        if (!st.following) return;
+        pinBottomNow(scope, { smooth: false });
+        st.settleRafId = requestAnimationFrame(() => {
+          st.settleRafId = 0;
+          if (!st.following) return;
+          pinBottomNow(scope, { smooth: false });
+          syncPill(scope);
+        });
+      });
+    }
+
+    function engage(scope, { smooth = false } = {}) {
+      const st = getState(scope);
+      st.following = true;
+      st.unseenReplies = 0;
+      st.hasUnseenStream = false;
+      STATE.streamJumpCounts[scope] = 0;
+      const sc = getScrollElForScope(scope);
+      hidePillNode(sc, getJumpBtnForScope(scope));
+      schedulePinBottom(scope, { immediate: true, smooth });
+    }
+
+    function pause(scope) {
+      const st = getState(scope);
+      cancelPending(st);
+      st.following = false;
+      st.programmaticUntil = 0;
+      const sc = getScrollElForScope(scope);
+      if (isVisible(sc)) {
+        st.lastScrollTop = sc.scrollTop;
+      }
+      syncPill(scope);
+    }
+
+    function clearPill(scope) {
+      const st = getState(scope);
+      st.unseenReplies = 0;
+      st.hasUnseenStream = false;
+      STATE.streamJumpCounts[scope] = 0;
+      hidePillNode(getScrollElForScope(scope), getJumpBtnForScope(scope));
+    }
+
+    function beforeRebuild(scope) {
+      const st = getState(scope);
+      const sc = getScrollElForScope(scope);
+      const visible = isVisible(sc);
+      const snap = {
+        scrollTop: sc ? sc.scrollTop : 0,
+        wasFollowing: st.following,
+        wasVisible: visible,
+      };
+      markProgrammatic(st, 220);
+      return snap;
+    }
+
+    function afterRebuild(scope, snap, { forceBottom = false, isFullReply = false, isStream = false, preserveScroll = true } = {}) {
+      const st = getState(scope);
+      const sc = getScrollElForScope(scope);
+      if (forceBottom || (snap && snap.wasFollowing)) {
+        st.following = true;
+        st.unseenReplies = 0;
+        st.hasUnseenStream = false;
+        STATE.streamJumpCounts[scope] = 0;
+        hidePillNode(sc, getJumpBtnForScope(scope));
+        schedulePinBottom(scope, { immediate: true, smooth: false });
+        return;
+      }
+      if (sc && snap && preserveScroll) {
+        markProgrammatic(st, 180);
+        sc.scrollTop = snap.scrollTop;
+        st.lastScrollTop = sc.scrollTop;
+      }
+      if (isFullReply) {
+        st.unseenReplies = (st.unseenReplies || 0) + 1;
+        STATE.streamJumpCounts[scope] = st.unseenReplies;
+      } else if (isStream) {
+        st.hasUnseenStream = true;
+      }
+      syncPill(scope);
+    }
+
+    function sync(scope, { forceBottom = false, isFullReply = false, isStream = false, smooth = false, immediate = false } = {}) {
+      if (forceBottom) {
+        engage(scope, { smooth });
+        return;
+      }
+      const st = getState(scope);
+      const sc = getScrollElForScope(scope);
+      if (st.following) {
+        schedulePinBottom(scope, { immediate, smooth: false });
+        syncPill(scope);
+        return;
+      }
+      if (isVisible(sc) && scrollDistFromBottom(sc) <= REATTACH_PX) {
+        engage(scope, { smooth: false });
+        return;
+      }
+      if (isFullReply) {
+        st.unseenReplies = (st.unseenReplies || 0) + 1;
+        STATE.streamJumpCounts[scope] = st.unseenReplies;
+      } else if (isStream) {
+        st.hasUnseenStream = true;
+      }
+      syncPill(scope);
+    }
+
+    function restorePosition(scope, { scrollTop = 0, wasFollowing = true } = {}) {
+      if (wasFollowing) {
+        engage(scope, { smooth: false });
+        return;
+      }
+      const st = getState(scope);
+      const sc = getScrollElForScope(scope);
+      cancelPending(st);
+      st.following = false;
+      if (sc) {
+        markProgrammatic(st, 180);
+        sc.scrollTop = scrollTop || 0;
+        st.lastScrollTop = sc.scrollTop;
+      }
+      syncPill(scope);
+    }
+
+    function bind() {
+      ["butler", "group"].forEach((scope) => {
+        const st = getState(scope);
+        if (st.bound) return;
+        const scEl = getScrollElForScope(scope);
+        const jBtn = getJumpBtnForScope(scope);
+        const composerEl = getComposerElForScope(scope);
+        if (!scEl) return;
+        st.bound = true;
+
+        if (!scEl.hasAttribute("tabindex")) {
+          scEl.setAttribute("tabindex", "-1");
+        }
+
+        scEl.addEventListener(
+          "wheel",
+          (e) => {
+            if (e.deltaY < -3) {
+              markUserUpwardIntent(scope, 480);
+            }
+          },
+          { passive: true }
+        );
+
+        scEl.addEventListener(
+          "touchstart",
+          (e) => {
+            if (e.touches && e.touches.length > 0) {
+              st.touchStartY = e.touches[0].clientY;
+            }
+          },
+          { passive: true }
+        );
+
+        scEl.addEventListener(
+          "touchmove",
+          (e) => {
+            if (st.touchStartY !== null && e.touches && e.touches.length > 0) {
+              const dy = e.touches[0].clientY - st.touchStartY;
+              if (dy > 8) {
+                markUserUpwardIntent(scope, 520);
+              }
+            }
+          },
+          { passive: true }
+        );
+
+        scEl.addEventListener(
+          "touchend",
+          () => {
+            st.touchStartY = null;
+          },
+          { passive: true }
+        );
+
+        scEl.addEventListener(
+          "pointerdown",
+          (e) => {
+            const rect = scEl.getBoundingClientRect();
+            const nearScrollbar = e.clientX >= rect.right - 20;
+            if (nearScrollbar) {
+              markUserUpwardIntent(scope, 700);
+            }
+          },
+          { passive: true }
+        );
+
+        scEl.addEventListener("keydown", (e) => {
+          if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "Home") {
+            markUserUpwardIntent(scope, 520);
+          }
+        });
+
+        scEl.addEventListener(
+          "scroll",
+          () => {
+            if (!isVisible(scEl)) return;
+            const now = nowMs();
+            const dist = scrollDistFromBottom(scEl);
+            if (now < st.programmaticUntil) {
+              st.lastScrollTop = scEl.scrollTop;
+              return;
+            }
+            const movedUp = scEl.scrollTop < st.lastScrollTop - 4;
+            if (dist <= REATTACH_PX) {
+              st.following = true;
+              st.unseenReplies = 0;
+              st.hasUnseenStream = false;
+              STATE.streamJumpCounts[scope] = 0;
+              hidePillNode(scEl, jBtn);
+            } else if ((movedUp || now < st.userIntentUntil) && dist > DETACH_PX) {
+              st.following = false;
+              syncPill(scope);
+            } else if (!st.following) {
+              syncPill(scope);
+            }
+            st.lastScrollTop = scEl.scrollTop;
+          },
+          { passive: true }
+        );
+
+        // Keep bottom pinned when async media (images) finishes loading inside the chat stream
+        scEl.addEventListener(
+          "load",
+          (e) => {
+            if (e.target && e.target.tagName === "IMG" && st.following && isVisible(scEl)) {
+              schedulePinBottom(scope, { immediate: false });
+            }
+          },
+          true
+        );
+
+        if (jBtn) {
+          jBtn.addEventListener("click", () => {
+            engage(scope, { smooth: true });
+          });
+        }
+
+        if (typeof ResizeObserver !== "undefined") {
+          const ro = new ResizeObserver(() => {
+            syncPillOffset(scope);
+            if (!isVisible(scEl)) return;
+            if (st.following) {
+              schedulePinBottom(scope, { immediate: true });
+            } else {
+              syncPill(scope);
+            }
+          });
+          ro.observe(scEl);
+          if (composerEl) ro.observe(composerEl);
+        }
+
+        syncPillOffset(scope);
+      });
+    }
+
+    return {
+      isFollowing: (scope) => getState(scope).following,
+      engage,
+      pause,
+      clearPill,
+      beforeRebuild,
+      afterRebuild,
+      sync,
+      syncPill,
+      syncPillOffset,
+      restorePosition,
+      bind,
+    };
+  })();
+
   function hideStreamJumpPill(scope) {
-    STATE.streamJumpCounts[scope] = 0;
-    const btn = getJumpBtnForScope(scope);
-    if (btn) btn.hidden = true;
+    CHAT_SCROLL.clearPill(scope);
   }
 
   function notifyNewContentBelow(scope, isFullReply = false) {
-    const sc = getScrollElForScope(scope);
-    const btn = getJumpBtnForScope(scope);
-    if (!sc || !btn) return;
-    if (scrollDistFromBottom(sc) <= 36) {
-      hideStreamJumpPill(scope);
-      return;
-    }
-    if (isFullReply) {
-      STATE.streamJumpCounts[scope] = (STATE.streamJumpCounts[scope] || 0) + 1;
-    }
-    const cnt = STATE.streamJumpCounts[scope] || 0;
-    const tr = window.UniTableI18n ? window.UniTableI18n.t : (zh) => zh;
-    btn.textContent =
-      cnt > 0
-        ? tr(`↓ ${cnt} 条新回复 · 跳到底部`, `↓ ${cnt} new replies · Jump to bottom`)
-        : tr("↓ 有新生成内容 · 查看最新", "↓ New streaming content · Jump to latest");
-    btn.hidden = false;
+    CHAT_SCROLL.sync(scope, { isFullReply, isStream: !isFullReply });
   }
 
   function scheduleStreamBubbleRender(el, mdText, scope) {
@@ -2642,7 +3360,7 @@
       if (prevH > 0) el.style.minHeight = `${prevH}px`;
       el.innerHTML = fmtMd(el.__pendingStreamMd || "");
       el.style.minHeight = "";
-      notifyNewContentBelow(scope, false);
+      CHAT_SCROLL.sync(scope, { isStream: true, immediate: true });
     });
   }
 
@@ -2652,19 +3370,35 @@
         const list = STATE.butlerMessages;
         const idx = list.findIndex((m) => m.id === ev.message.id);
         const isUserSent = ev.message && ev.message.sender === "user";
+        const isRunning = Boolean(
+          !isUserSent &&
+            ev.message &&
+            ((ev.message.exec_meta && ev.message.exec_meta.active) || ev.message.text === "正在思考…")
+        );
         if (idx >= 0) list[idx] = ev.message;
         else list.push(ev.message);
-        renderButlerChat(isUserSent);
-        if (!isUserSent && STATE.view === "butler") notifyNewContentBelow("butler", true);
+        renderButlerChat(isUserSent, {
+          isFullReply: !isUserSent && !isRunning && STATE.view === "butler",
+          isStream: !isUserSent && isRunning && STATE.view === "butler",
+        });
         renderButlerRightPane();
         renderLeftSidebar();
         break;
       }
       case "butler_message_updated": {
         const idx = STATE.butlerMessages.findIndex((m) => m.id === ev.message.id);
+        const prevMsg = idx >= 0 ? STATE.butlerMessages[idx] : null;
         if (idx >= 0) STATE.butlerMessages[idx] = ev.message;
         else STATE.butlerMessages.push(ev.message);
-        renderButlerChat(false);
+        const wasRunning = Boolean(
+          prevMsg && ((prevMsg.exec_meta && prevMsg.exec_meta.active) || prevMsg.text === "正在思考…")
+        );
+        const nowDone = Boolean(
+          ev.message && ev.message.sender !== "user" && !(ev.message.exec_meta && ev.message.exec_meta.active)
+        );
+        renderButlerChat(false, {
+          isFullReply: STATE.view === "butler" && wasRunning && nowDone,
+        });
         renderButlerRightPane();
         renderLeftSidebar();
         break;
@@ -2685,6 +3419,7 @@
           m.thought_text = (m.thought_text || "") + (ev.delta || "");
           if (STATE.view === "butler") {
             patchThoughtFoldInDom(m, "data-bmsg-text");
+            CHAT_SCROLL.sync("butler", { isStream: true });
           }
         }
         break;
@@ -2695,6 +3430,7 @@
           m.exec_meta = ev.exec_meta || {};
           if (STATE.view === "butler") {
             patchLiveExecBoxInDom(m, () => renderButlerChat(false));
+            CHAT_SCROLL.sync("butler", { isStream: true });
           }
         }
         break;
@@ -2773,6 +3509,11 @@
         }
         if (STATE.view === "group" && STATE.activeGroupId === gid) {
           const isMine = ev.message && ev.message.sender_id === "user";
+          const isRunning = Boolean(
+            !isMine &&
+              ev.message &&
+              ((ev.message.exec_meta && ev.message.exec_meta.active) || ev.message.text === "正在思考…")
+          );
           if (isMine) {
             renderGroupChat(true);
             hideStreamJumpPill("group");
@@ -2782,10 +3523,10 @@
             if (!isExisted && gCur && box && STATE.filterMode === "all" && box.dataset.renderedGroupId === String(gid)) {
               box.appendChild(buildGroupMessageRow(gCur, ev.message));
               window.UniTableWorkbench?.renderPinnedNeedsMeBar();
+              CHAT_SCROLL.sync("group", { isFullReply: !isRunning, isStream: isRunning, immediate: true });
             } else {
-              renderGroupChat(false);
+              renderGroupChat(false, { isFullReply: !isRunning, isStream: isRunning });
             }
-            notifyNewContentBelow("group", true);
           }
         } else {
           const g = STATE.groups.find((x) => x.id === gid);
@@ -2799,16 +3540,24 @@
         if (!STATE.groupMessages[gid]) STATE.groupMessages[gid] = [];
         const arr = STATE.groupMessages[gid];
         const idx = arr.findIndex((m) => m.id === ev.message.id);
+        const prevMsg = idx >= 0 ? arr[idx] : null;
         if (idx >= 0) arr[idx] = ev.message;
         else arr.push(ev.message);
+        const wasRunning = Boolean(
+          prevMsg && ((prevMsg.exec_meta && prevMsg.exec_meta.active) || prevMsg.text === "正在思考…")
+        );
+        const nowDone = Boolean(
+          ev.message && ev.message.sender_id !== "user" && !(ev.message.exec_meta && ev.message.exec_meta.active)
+        );
         if (STATE.view === "group" && STATE.activeGroupId === gid) {
           const gCur = currentGroup();
           const existingNode = gCur ? $(`#group-chat-scroll [data-msg-id="${ev.message.id}"]`) || $(`#msg-no-${ev.message.msg_no}`) : null;
           if (gCur && existingNode && STATE.filterMode === "all") {
             existingNode.replaceWith(buildGroupMessageRow(gCur, ev.message));
             window.UniTableWorkbench?.renderPinnedNeedsMeBar();
+            CHAT_SCROLL.sync("group", { isFullReply: wasRunning && nowDone, immediate: true });
           } else {
-            renderGroupChat(false);
+            renderGroupChat(false, { isFullReply: wasRunning && nowDone });
           }
         }
         break;
@@ -2832,6 +3581,7 @@
           m.thought_text = (m.thought_text || "") + (ev.delta || "");
           if (STATE.view === "group" && STATE.activeGroupId === ev.group_id) {
             patchThoughtFoldInDom(m, "data-msg-text");
+            CHAT_SCROLL.sync("group", { isStream: true });
           }
         }
         break;
@@ -2843,6 +3593,7 @@
           m.exec_meta = ev.exec_meta || {};
           if (STATE.view === "group" && STATE.activeGroupId === ev.group_id) {
             patchLiveExecBoxInDom(m);
+            CHAT_SCROLL.sync("group", { isStream: true });
           }
         }
         break;
@@ -3029,11 +3780,13 @@
 
   async function openSettingsCenter(section = "models", opts = {}) {
     if (STATE.view !== "settings") {
-      const curSc = STATE.view === "butler" ? $("#butler-chat-scroll") : $("#group-chat-scroll");
+      const curScope = STATE.view === "butler" ? "butler" : "group";
+      const curSc = getScrollElForScope(curScope);
       STATE.prevMainView = {
         view: STATE.view || "butler",
         groupId: STATE.activeGroupId || "",
         scrollTop: curSc ? curSc.scrollTop : 0,
+        wasFollowing: CHAT_SCROLL.isFollowing(curScope),
       };
     }
     STATE.view = "settings";
@@ -3096,12 +3849,7 @@
   function openButlerFromWorkflow() {
     STATE.view = "butler";
     renderAll();
-    const sc = $("#butler-chat-scroll");
-    if (sc) {
-      requestAnimationFrame(() => {
-        sc.scrollTop = sc.scrollHeight;
-      });
-    }
+    CHAT_SCROLL.engage("butler");
   }
 
   function syncRightSidebarButtons() {
@@ -3131,18 +3879,22 @@
       });
       if (!ok) return;
     }
-    const prev = STATE.prevMainView || { view: "butler", groupId: "", scrollTop: 0 };
+    const prev = STATE.prevMainView || { view: "butler", groupId: "", scrollTop: 0, wasFollowing: true };
     if (prev.view === "group" && prev.groupId && STATE.groups.some((g) => g.id === prev.groupId)) {
       STATE.view = "group";
       STATE.activeGroupId = prev.groupId;
       renderAll();
-      const sc = $("#group-chat-scroll");
-      if (sc) sc.scrollTop = prev.scrollTop || 0;
+      CHAT_SCROLL.restorePosition("group", {
+        scrollTop: prev.scrollTop || 0,
+        wasFollowing: prev.wasFollowing !== false,
+      });
     } else {
       STATE.view = "butler";
       renderAll();
-      const sc = $("#butler-chat-scroll");
-      if (sc) sc.scrollTop = prev.scrollTop || 0;
+      CHAT_SCROLL.restorePosition("butler", {
+        scrollTop: prev.scrollTop || 0,
+        wasFollowing: prev.wasFollowing !== false,
+      });
     }
   }
 
@@ -3196,8 +3948,7 @@
     STATE.view = "butler";
     STATE.pinnedWhileViewingId = "";
     renderAll();
-    const sc = $("#butler-chat-scroll");
-    if (sc) sc.scrollTop = sc.scrollHeight;
+    CHAT_SCROLL.engage("butler");
   }
 
   async function switchToGroup(gid) {
@@ -3218,6 +3969,7 @@
     STATE.multiSelectMode = false;
     STATE.selectedForwardMsgNos.clear();
     STATE.quoteDraft = null;
+    STATE.detectedLocalPathHints.group = [];
     STATE.editingQueueId = "";
     const g = STATE.groups.find((x) => x.id === gid);
     if (g && (g.dot_state === "need_me" || g.dot_state === "just_done")) {
@@ -3236,8 +3988,7 @@
     STATE.groupMessages[gid] = data.messages || [];
     STATE.groupFiles[gid] = data.files || { folder_path: "", tree: [], group_files: [], lock: {} };
     renderAll();
-    const sc = $("#group-chat-scroll");
-    if (sc) sc.scrollTop = sc.scrollHeight;
+    CHAT_SCROLL.engage("group");
   }
 
   function currentGroup() {
@@ -3624,8 +4375,9 @@
     });
   }
 
-  function renderButlerChat(scrollBottom) {
+  function renderButlerChat(scrollBottom, scrollOpts = {}) {
     const box = $("#butler-chat-scroll");
+    const scrollSnap = CHAT_SCROLL.beforeRebuild("butler");
     box.innerHTML = "";
     const lastButlerMsg = [...STATE.butlerMessages].reverse().find((x) => x.sender === "butler");
     STATE.butlerMessages.forEach((m) => {
@@ -3765,10 +4517,14 @@
       }
       box.appendChild(row);
     });
-    if (scrollBottom) box.scrollTop = box.scrollHeight;
     renderButlerQueueDock();
     updateButlerComposerButtons();
     window.UniTableWorkbench?.renderButlerNeedsMeAndChoice?.();
+    CHAT_SCROLL.afterRebuild("butler", scrollSnap, {
+      forceBottom: Boolean(scrollBottom),
+      isFullReply: Boolean(scrollOpts && scrollOpts.isFullReply),
+      isStream: Boolean(scrollOpts && scrollOpts.isStream),
+    });
   }
 
   function buildCollapsedCardBar(cardUid, summaryText, statusKind, extraBtnDef, onRerender) {
@@ -6484,6 +7240,7 @@
         jumpBtn.className = "butler-pending-jump";
         jumpBtn.textContent = `待确认卡片：${m.card.title || m.card.group_name || "偏好体验打分"}`;
         jumpBtn.addEventListener("click", () => {
+          CHAT_SCROLL.pause("butler");
           const row = document.getElementById(`butler-msg-${m.id}`);
           row?.scrollIntoView({ behavior: "smooth", block: "center" });
         });
@@ -6754,7 +7511,7 @@
   }
 
   // -------------------- Low-Noise Group Chat Stream, Cards & Fold (U-03 ~ U-08, U-12) --------------------
-  function renderGroupChat(scrollBottom) {
+  function renderGroupChat(scrollBottom, scrollOpts = {}) {
     const g = currentGroup();
     if (!g) return;
     const allMsgs = STATE.groupMessages[g.id] || [];
@@ -6787,7 +7544,7 @@
 
     const box = $("#group-chat-scroll");
     const sameGroup = box.dataset.renderedGroupId === String(g.id);
-    const prevScrollTop = sameGroup ? box.scrollTop : 0;
+    const scrollSnap = CHAT_SCROLL.beforeRebuild("group");
     box.dataset.renderedGroupId = String(g.id);
     box.innerHTML = "";
 
@@ -6795,12 +7552,13 @@
       box.appendChild(buildGroupMessageRow(g, m));
     });
 
-    if (scrollBottom) {
-      box.scrollTop = box.scrollHeight;
-    } else if (sameGroup) {
-      box.scrollTop = prevScrollTop;
-    }
     window.UniTableWorkbench?.renderPinnedNeedsMeBar();
+    CHAT_SCROLL.afterRebuild("group", scrollSnap, {
+      forceBottom: Boolean(scrollBottom || !sameGroup),
+      preserveScroll: sameGroup,
+      isFullReply: Boolean(scrollOpts && scrollOpts.isFullReply),
+      isStream: Boolean(scrollOpts && scrollOpts.isStream),
+    });
   }
 
   function resolveMessageSenderMeta(g, m) {
@@ -7235,6 +7993,7 @@
         else STATE.expandedMsgIds.add(m.id);
         renderGroupChat(false);
         if (topWasAbove) {
+          CHAT_SCROLL.pause("group");
           const nextRow = document.getElementById(`msg-no-${m.msg_no}`);
           nextRow?.scrollIntoView({ behavior: "smooth", block: "start" });
         }
@@ -8276,6 +9035,7 @@
       if (parent.hidden) parent.hidden = false;
       parent = parent.parentElement;
     }
+    CHAT_SCROLL.pause("group");
     el.scrollIntoView({ behavior: "smooth", block: "center" });
     el.classList.add("highlight-flash");
     setTimeout(() => el.classList.remove("highlight-flash"), 1800);
@@ -10727,13 +11487,17 @@
     const hasMulti = STATE.multiSelectMode;
     const pendingUploads = Number(STATE.uploadingPlaceholders.group || 0);
     const hasFiles = STATE.attachedFiles.length > 0 || pendingUploads > 0;
-    if (!hasQuote && !hasMulti && !hasFiles) {
+    const hasPathHints = (STATE.detectedLocalPathHints.group || []).length > 0;
+    if (!hasQuote && !hasMulti && !hasFiles && !hasPathHints) {
       bar.hidden = true;
       bar.innerHTML = "";
       return;
     }
     bar.hidden = false;
     bar.innerHTML = "";
+
+    const hintRow = renderLocalPathHintBar("group");
+    if (hintRow) bar.appendChild(hintRow);
 
     if (hasQuote) {
       const q = STATE.quoteDraft;
@@ -11376,6 +12140,7 @@
     if (!txt && bFiles.length === 0) return;
     if (butlerInput) butlerInput.value = "";
     STATE.butlerAttachedFiles = [];
+    STATE.detectedLocalPathHints.butler = [];
     renderButlerPreviewBar();
     if (sendBtn) sendBtn.disabled = true;
     if (intBtn) intBtn.disabled = true;
@@ -11633,6 +12398,7 @@
     inp.value = "";
     STATE.quoteDraft = null;
     STATE.attachedFiles = [];
+    STATE.detectedLocalPathHints.group = [];
     STATE.pendingAnnotationsByGroup[g.id] = [];
     if (STATE.multiSelectMode) {
       STATE.multiSelectMode = false;
@@ -16571,26 +17337,8 @@
       b.addEventListener("click", () => switchSettingsSection(b.dataset.setsec));
     });
 
-    // Bottom-right stream jump-to-latest pill & scroll bottom auto-dismiss (`S12-v0.2` Ch 3)
-    ["butler", "group"].forEach((scope) => {
-      const scEl = getScrollElForScope(scope);
-      const jBtn = getJumpBtnForScope(scope);
-      if (scEl) {
-        scEl.addEventListener(
-          "scroll",
-          () => {
-            if (scrollDistFromBottom(scEl) <= 24) hideStreamJumpPill(scope);
-          },
-          { passive: true }
-        );
-      }
-      if (jBtn && scEl) {
-        jBtn.addEventListener("click", () => {
-          scEl.scrollTo({ top: scEl.scrollHeight, behavior: "smooth" });
-          hideStreamJumpPill(scope);
-        });
-      }
-    });
+    // Unified Chat Viewport & Auto-Follow Controller (global butler + all group chats)
+    CHAT_SCROLL.bind();
 
     const openGlobalSearch = () => {
       $("#inp-global-search").value = "";
@@ -18148,6 +18896,7 @@
     renderAll,
     renderButlerChat,
     renderGroupChat,
+    chatScroll: CHAT_SCROLL,
     renderGroupHeader,
     renderGroupPlanTab,
     renderTemplatesModal,

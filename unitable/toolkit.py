@@ -11,6 +11,7 @@ import stat
 from typing import Any
 
 from .asset_registry import BUILTIN_CHECKLISTS, render_checklist_markdown
+from .prompt_library import get_effective_prompt, has_prompt_override
 
 TOOLKIT_VERSION = "v3.0"
 
@@ -461,24 +462,26 @@ COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
         "capability_en": "Trigger clean session handoffs, attach reusable Skills, spawn read-only temp roles, declare deliverable trust status, or propose saving reusable Skills.",
         "applicability_zh": "适用性参考（非强制）：跨阶段清空试错干扰、给成员补充专项检查步骤、需要冷门领域临时视角、或向用户清晰呈现交付物核验状态时按需使用。",
         "applicability_en": "Advisory (not mandatory): Use across phase boundaries, when attaching specialized Skills, for niche read-only roles, or to surface clear deliverable verification states.",
-        "hard_constraints_zh": "建临时成员/挂 Skills/换会话/提议入库仅群主可用；临时成员底层锁死只读；成果声明中原作者最高只能标 `self_checked`，`verified` 仅限非作者独立核对后标记。",
-        "hard_constraints_en": "Owner only for handoff/attach/temp/save; temp roles are Layer-1 read-only locked; original authors cap at `self_checked` (`verified` requires an independent non-author verifier).",
+        "hard_constraints_zh": "建临时成员/挂 Skills/提议入库仅群主可用；`handoff_fresh_session` 允许所有成员按自身上下文长度主动为自己切换新会话（指定其他成员仅群主可用）；临时成员底层锁死只读；成果声明中原作者最高只能标 `self_checked`，`verified` 仅限非作者独立核对后标记。",
+        "hard_constraints_en": "Owner only for attach/temp/save and rolling over other members; ANY role may emit `handoff_fresh_session` for itself when context nears its model window; temp roles are Layer-1 read-only locked; original authors cap at `self_checked` (`verified` requires an independent non-author verifier).",
         "roles": ["owner", "pm", "worker"],
         "doc": """# Platform Tool: Session Handoff, Skills, Temp Roles & Deliverables
 
 - **Category**: Platform Collaboration & Knowledge Tool (per-action role gates).
 - **Capability**: Cleanly hand off long sessions to fresh context, attach reusable Skills, create group-scoped read-only temp roles, declare deliverables with trust status, or propose saving proven Skills.
-- **Applicability (advisory, not a hard restriction)**: Use whenever refreshing cluttered context across phases, augmenting a member with a Skill, bringing in a niche temporary reviewer, or tracking deliverables clearly for the user.
+- **Applicability (advisory, not a hard restriction)**: Use whenever your own conversation context is getting close to your model's limit or cluttered across phases, or when augmenting a member with a Skill, bringing in a niche temporary reviewer, or tracking deliverables clearly for the user.
 - **Hard boundaries**:
-  - `handoff_fresh_session`, `attach_checklists`, `create_temp_member`, and `propose_save_asset` are Owner only (`declare_deliverables` is open to all roles).
+  - `handoff_fresh_session` is open to **all roles for self-rollover** (omit `targetMember` or set it to your own name, and preferably include `handoffNote` so the platform switches immediately without an extra turn); rolling over *another* member requires Group Owner.
+  - `attach_checklists`, `create_temp_member`, and `propose_save_asset` are Owner only (`declare_deliverables` is open to all roles).
   - `api_only` members can only attach `text_only` Skills; `create_temp_member` cannot use `unrestricted_cli` and is Layer-1 locked to `read` permission.
   - `declare_deliverables`: authors cap at `"self_checked"`—only an independent non-author reviewer may mark `"verified"` after checking real outputs.
   - Write all user-facing values in plain everyday Chinese with zero pompous titles.
 
-## 1. Trigger Self-Written Handoff (`handoff_fresh_session` · Owner)
+## 1. Trigger Clean Session Handoff (`handoff_fresh_session` · Self for All Roles / Any Member for Owner)
 ```unitable-action
-{"type":"handoff_fresh_session","targetMember":"codex-1","reason":"调研阶段已完成，清空中间试错记录进入下一阶段"}
+{"type":"handoff_fresh_session","reason":"当前对话上下文已较长且本阶段已完成，准备切换干净新对话","handoffNote":"1. 核心目标与最新要求：... 2. 已完成并核验：... 3. 关键文件位置：... 4. 已排除方案：... 5. 下一步先做：..."}
 ```
+(Group Owner may also pass `"targetMember":"成员名"` to roll over another member.)
 
 ## 2. Attach Skills to a Member (`attach_checklists` · Owner)
 ```unitable-action
@@ -1008,6 +1011,22 @@ ALL_UI_WIDGET_SPECS: list[dict[str, Any]] = UI_WIDGET_SPECS + PHASE2_UI_WIDGET_S
 ALL_PLATFORM_TOOL_SPECS: list[dict[str, Any]] = COLLAB_TOOL_SPECS + PHASE2_PLATFORM_TOOL_SPECS + S17_PLATFORM_TOOL_SPECS
 
 
+def get_effective_cards_index(db: Any = None) -> list[dict[str, Any]]:
+    """Return `CARDS_INDEX_DOC` or a valid customized JSON list override from `prompt_library`."""
+    if not has_prompt_override("toolkit_cards_index", db=db):
+        return CARDS_INDEX_DOC
+    try:
+        raw = get_effective_prompt("toolkit_cards_index", db=db)
+        parsed = json.loads(raw)
+        if isinstance(parsed, list) and all(
+            isinstance(it, dict) and it.get("id") and it.get("title") and it.get("summary") for it in parsed
+        ):
+            return parsed
+    except Exception:
+        pass
+    return CARDS_INDEX_DOC
+
+
 def build_tools_catalog_payload(
     *,
     disabled_ui_tools: list[str] | None = None,
@@ -1030,7 +1049,7 @@ def build_tools_catalog_payload(
     }
 
     frontend_items = []
-    for ci in CARDS_INDEX_DOC:
+    for ci in get_effective_cards_index():
         tid = ci["id"]
         frontend_items.append(
             {
@@ -1447,7 +1466,7 @@ WIDGET_REQUIRED = {
     "run_isolated_comparison": ["promptBrief"],
     "schedule_followup": ["title", "intervalSec", "maxAttempts", "expectedAction"],
     "resolve_followup": ["action", "summary"],
-    "handoff_fresh_session": ["targetMember"],
+    "handoff_fresh_session": [],
     "attach_checklists": ["targetMember", "checklistIds"],
     "create_temp_member": ["swId", "roleTitle", "rolePrompt"],
     "declare_deliverables": ["items"],
@@ -2710,7 +2729,7 @@ ACTION_REQUIRED_FIELDS: dict[str, list[str]] = {
     "run_isolated_comparison": ["promptBrief"],
     "schedule_followup": ["title", "intervalSec", "maxAttempts", "expectedAction"],
     "resolve_followup": ["action", "summary"],
-    "handoff_fresh_session": ["targetMember"],
+    "handoff_fresh_session": [],
     "attach_checklists": ["targetMember", "checklistIds"],
     "create_temp_member": ["swId", "roleTitle", "rolePrompt"],
     "declare_deliverables": ["items"],

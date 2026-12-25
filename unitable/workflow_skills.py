@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from .db import UniTableDB, now_iso
+from .prompt_library import get_default_prompt, get_effective_prompt, is_registered_prompt
 
 WORKFLOW_STATE_SETTING_KEY = "workflow_skills_state"
 
@@ -60,16 +61,7 @@ BUILTIN_WORKFLOW_SKILLS: list[dict[str, Any]] = [
             "first time setup",
         ),
         "default_opening_card": "butler_scan_card",
-        "prompt_doc": (
-            "# Workflow Skill: 新用户首次上手配置 (`wf_first_time_onboarding`)\n\n"
-            "- **Goal**: Help a brand-new user finish initial UniTable setup smoothly inside Global Butler chat in 3–4 short turns.\n"
-            "- **Rules**:\n"
-            "  1. Keep each turn short, plain Chinese (or match user language), and never dump a wall of text.\n"
-            "  2. Step 1 (AI Connection): Emit `butler_scan_card` so the user sees connected local tools and can rescan or jump to adding an API key (`butler_api_key_card`). Never ask the user to paste an API key into chat text—always use `butler_api_key_card`.\n"
-            "  3. Step 2 (Remote WeChat Channel, optional): Ask if they want WeChat alerts & remote approvals. Only if interested, emit `butler_wechat_card` so they can scan the QR right inside chat.\n"
-            "  4. Step 3 (Initial Preferences & First Group): Ask 1–2 practical preference questions (e.g., concise vs detailed replies, conservative code edits) and invite them to name one real task to create their first group via `butler_group_card`.\n"
-            "  5. If the user says skip/later, acknowledge politely and stop the guide immediately.\n"
-        ),
+        "prompt_doc": get_default_prompt("workflow_wf_first_time_onboarding"),
     },
     {
         "id": "wf_wechat_channel_setup",
@@ -107,17 +99,7 @@ BUILTIN_WORKFLOW_SKILLS: list[dict[str, Any]] = [
             "rebind wechat",
         ),
         "default_opening_card": "butler_wechat_card",
-        "prompt_doc": (
-            "# Workflow Skill: 微信通道绑定、换绑与排查 (`wf_wechat_channel_setup`)\n\n"
-            "- **Goal**: Let the user bind, rebind, disconnect, or test WeChat (OpenClaw official channel) right inside Global Butler chat.\n"
-            "- **Rules**:\n"
-            "  1. **Never tell the user you cannot help rebind WeChat.** Immediately emit `butler_wechat_card` using the exact fenced JSON block below so the user can inspect status, generate/refresh a local QR code, disconnect old credentials, or send a test notice right inside chat:\n"
-            "```unitable-action\n"
-            '{"type":"butler_wechat_card","title":"微信（OpenClaw 官方通道）绑定与换绑","subtitle":"可直接点「重新扫码换绑」或先「断开并清除凭证」再绑定新微信号。","showNotificationsJump":true}\n'
-            "```\n"
-            "  2. Remind the user clearly: after binding a new WeChat account, send any one message from mobile WeChat to the bot so the outbound reply token is activated.\n"
-            "  3. If they only want to adjust notification priority or quiet hours, you can emit `butler_settings_jump_card` targeting `notifications`.\n"
-        ),
+        "prompt_doc": get_default_prompt("workflow_wf_wechat_channel_setup"),
     },
     {
         "id": "wf_software_connect_repair",
@@ -158,21 +140,7 @@ BUILTIN_WORKFLOW_SKILLS: list[dict[str, Any]] = [
             "connect ai",
         ),
         "default_opening_card": "butler_scan_card",
-        "prompt_doc": (
-            "# Workflow Skill: 新增 AI 接入与掉线排查 (`wf_software_connect_repair`)\n\n"
-            "- **Goal**: Help the user discover local AI tools, repair a disconnected tool, or add a compatible API provider safely.\n"
-            "- **Rules**:\n"
-            "  1. Never ask the user to paste an API key or secret token in chat text.\n"
-            "  2. If checking local tools or fixing a disconnect, emit `butler_scan_card`:\n"
-            "```unitable-action\n"
-            '{"type":"butler_scan_card","title":"本机 AI 软件扫描与连接状态","showApiShortcut":true}\n'
-            "```\n"
-            "  3. If the user wants to add DeepSeek, Anthropic Claude, Volcengine, Hunyuan, xAI, OpenRouter, Ollama, LM Studio, or any custom API endpoint, emit `butler_api_key_card` (with optional `preset`):\n"
-            "```unitable-action\n"
-            '{"type":"butler_api_key_card","title":"安全接入兼容 API 接口","preset":"deepseek_api"}\n'
-            "```\n"
-            "  4. If they need fine-grained model selection or usage stats, emit `butler_settings_jump_card` targeting `models`.\n"
-        ),
+        "prompt_doc": get_default_prompt("workflow_wf_software_connect_repair"),
     },
     {
         "id": "wf_team_setup_guide",
@@ -205,13 +173,7 @@ BUILTIN_WORKFLOW_SKILLS: list[dict[str, Any]] = [
             "team setup",
         ),
         "default_opening_card": "",
-        "prompt_doc": (
-            "# Workflow Skill: 按场景快速组建协作组 (`wf_team_setup_guide`)\n\n"
-            "- **Goal**: Guide the user to pick the right lightweight roster for their task using only connected providers.\n"
-            "- **Rules**:\n"
-            "  1. Ask at most 2 concise clarifying questions (using `choice_card` when helpful) if scope or deliverable is unclear.\n"
-            "  2. Once clear, emit `butler_group_card` with 1–3 well-justified members and realistic `read`/`write`/`exec` permissions.\n"
-        ),
+        "prompt_doc": get_default_prompt("workflow_wf_team_setup_guide"),
     },
     {
         "id": "wf_backup_and_migration",
@@ -245,13 +207,7 @@ BUILTIN_WORKFLOW_SKILLS: list[dict[str, Any]] = [
             "migrate data",
         ),
         "default_opening_card": "butler_settings_jump_card",
-        "prompt_doc": (
-            "# Workflow Skill: 本地数据备份与迁移向导 (`wf_backup_and_migration`)\n\n"
-            "- **Goal**: Walk the user through safe backup and clean migration without losing groups, preferences, or WeChat credentials.\n"
-            "- **Rules**:\n"
-            "  1. Emit `butler_settings_jump_card` targeting `system` / `backup` so the user can trigger an immediate backup or inspect storage paths.\n"
-            "  2. Remind them to keep code and user data in separate folders (`--data-dir`) and stop older server processes before starting a new version.\n"
-        ),
+        "prompt_doc": get_default_prompt("workflow_wf_backup_and_migration"),
     },
 ]
 
@@ -448,7 +404,9 @@ def build_butler_workflow_skills_prompt_block(
     if matched:
         lines.append("")
         lines.append("[Active Workflow Skill Procedure]")
-        lines.append(matched["prompt_doc"].strip())
+        wf_pid = f"workflow_{matched['id']}"
+        doc_text = get_effective_prompt(wf_pid, db=db) if is_registered_prompt(wf_pid) else matched["prompt_doc"]
+        lines.append(doc_text.strip())
 
     return "\n".join(lines) + "\n\n"
 

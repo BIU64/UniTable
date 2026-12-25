@@ -4,6 +4,18 @@ All notable changes to **UniTable** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-25
+
+### Added
+- **Agent-driven clean session handoff**: Opened `handoff_fresh_session` (with optional `handoffNote` for zero-extra-turn rollover) to all group roles and Global Butler so each downstream model decides when to roll over based on its own context window, instead of cutting sessions on a fixed character threshold.
+- **Unified Prompt Library (`unitable/prompt_library.py`)**: Centralized built-in system prompts with inspection, live override, placeholder validation, diff comparison, rollback, and reset APIs.
+- **Smart Chat Scroll Controller**: Added a dedicated `CHAT_SCROLL` state machine for Global Butler and collaboration group streams that pauses auto-follow when scrolling up and positions the jump-to-bottom pill cleanly.
+- **Local file path & `file://` attachment import**: Added safe import of local paths and percent-encoded `file://` URIs into group/butler attachments with workspace reuse and privacy audit logging.
+
+### Changed
+- **Immediate downstream session ID persistence & ACP `session/load` fallback**: Persisted newly created session IDs immediately via `on_session_id` across Codex, ACP, Claude Code, and delegated web runners so retries/reconnects reuse the active session instead of spawning duplicate conversations; added standard ACP `session/load` fallback when `session/resume` is unavailable.
+- **Delta-only skills catalog sync & reusable auxiliary sessions**: Switched `<available_skills>` updates inside an active session to compact deltas (eliminating repeated full-catalog re-sends on permission/checklist tweaks) and unified background helper calls (`butler_bg`, `dream`, `drafter`) to reuse persistent auxiliary sessions.
+
 ## [1.2.0] - 2026-12-12
 
 ### Added

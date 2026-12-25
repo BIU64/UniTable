@@ -9,6 +9,7 @@ import time
 from typing import Any
 
 from .policy import classify_software_connection_kind
+from .prompt_library import render_prompt
 
 _PY_CMD = "python" if sys.platform == "win32" else "python3"
 DEFAULT_WATERMARK_CHARS = 48000
@@ -69,7 +70,12 @@ def should_auto_relay_session(
     *,
     watermark_chars: int = DEFAULT_WATERMARK_CHARS,
 ) -> tuple[bool, int]:
-    """Return `(exceeded, total_chars)` for the member's current active session."""
+    """
+    Estimate accumulated char count for the member's current active session.
+    NOTE: Platform-side fixed-length auto-rollover is intentionally disabled because each model
+    has a different context window; downstream agents decide when to emit `handoff_fresh_session`
+    (or the user triggers a manual rollover). This helper remains available for diagnostics/legacy callers.
+    """
     total_chars = sum(
         len(d.get("prompt_payload") or "") + len(d.get("response_text") or "")
         for d in session_dialogs
@@ -80,17 +86,12 @@ def should_auto_relay_session(
 def build_self_handoff_prompt(member_name: str, group_goal: str, reason: str = "") -> str:
     """Prompt sent as the final step in the old session so the member writes its own free-form handoff (#10)."""
     why = reason.strip() or "This conversation has accumulated substantial history; preparing to switch to a fresh clean session."
-    return (
-        f"[Session Relay Preparation] {why}\n"
-        f"Group main goal: {group_goal or 'Continue the active group task'}\n\n"
-        "Before closing this session, write a self-handoff note for yourself in the next clean session. "
-        "Write in plain daily Chinese, keep it under 600 Chinese characters, and output the note directly with no preamble or sign-off. "
-        "Cover five essentials:\n"
-        "1. Core Goal & Latest Updated Constraints: the main objective plus every mid-session requirement change, scope cut, or user override so the fresh session never reverts to superseded rules;\n"
-        "2. Completed & Verified Work: what is genuinely done (with verification evidence) and needs no redo;\n"
-        "3. Key Files & Locations: exact relative paths, functions, and line numbers created, edited, or inspected;\n"
-        "4. Ruled-Out Dead Ends & Open Blockers: failed approaches and exact error causes so you do not repeat them;\n"
-        "5. Immediate Next Action: the exact first file and step to resume upon waking."
+    return render_prompt(
+        "session_self_handoff",
+        {
+            "reason": why,
+            "group_goal": group_goal or "Continue the active group task",
+        },
     )
 
 
@@ -135,28 +136,31 @@ def build_fresh_session_handoff_block(
         return ""
     conn_kind = classify_software_connection_kind(sw)
     h_text = str((handoff_record or {}).get("handoff_text") or "").strip()
-    lines = [
-        "### Prior Session Handoff (Fresh Clean Session)",
-        "You have been switched to a clean session. Treat the handoff note below—especially updated user constraints and ruled-out dead ends—as active ground truth, and resume directly from its next step without redoing completed work.",
-    ]
-    if h_text:
-        lines.append("")
-        lines.append(h_text)
+    handoff_section = f"\n\n{h_text}" if h_text else ""
 
+    tail_lines: list[str] = []
     if conn_kind == "native_app":
         p_list = list(past_sessions or [])
         if p_list:
-            lines.append("\n#### Past Session Archives (On-Demand Lookup Only)")
-            lines.append("Open these only if a specific detail is missing above:")
+            tail_lines.append("\n\n#### Past Session Archives (On-Demand Lookup Only)")
+            tail_lines.append("Open these only if a specific detail is missing above:")
             for item in p_list[-6:]:
                 sid = item.get("session_id") or "local"
                 arc = item.get("archive_rel_path") or ""
                 ended = item.get("ended_at") or ""
                 if arc:
-                    lines.append(f"- Session `{sid}` ({ended}) -> `{arc}`")
+                    tail_lines.append(f"- Session `{sid}` ({ended}) -> `{arc}`")
                 else:
-                    lines.append(f"- Session `{sid}` ({ended})")
-            lines.append(f"- Or search by keyword: `{_PY_CMD} .unitable/toolkit/bin/unitable-tool search-history <keyword>`")
+                    tail_lines.append(f"- Session `{sid}` ({ended})")
+            tail_lines.append(f"- Or search by keyword: `{_PY_CMD} .unitable/toolkit/bin/unitable-tool search-history <keyword>`")
     elif conn_kind == "api_only":
-        lines.append("\n*(API-only session without local file tools; rely on this handoff note and excerpts supplied in this turn.)*")
-    return "\n".join(lines)
+        tail_lines.append("\n\n*(API-only session without local file tools; rely on this handoff note and excerpts supplied in this turn.)*")
+
+    archive_or_mode_section = "\n".join(tail_lines)
+    return render_prompt(
+        "session_fresh_handoff_block",
+        {
+            "handoff_section": handoff_section,
+            "archive_or_mode_section": archive_or_mode_section,
+        },
+    )

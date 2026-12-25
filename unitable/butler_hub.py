@@ -11,6 +11,7 @@ import uuid
 from typing import Any
 
 from .db import UniTableDB, now_hm, now_iso
+from .prompt_library import get_default_prompt, get_effective_prompt, is_registered_prompt
 
 MAX_CROSS_GROUP_TURNS = 2
 
@@ -33,59 +34,45 @@ INTENT_LABELS_ZH = {
 BUTLER_EVENT_BRIEFS: dict[str, dict[str, str]] = {
     "owner_contact_escalation": {
         "title": "协作群主联系请求把关",
-        "brief": (
-            "有一条协作群主发起的「联系用户」请求，因用户关闭了群主直联权限被系统转交给你把关。\n"
-            "请根据下面提供的客观信息（用户所在时区与当前时间、是否处于免打扰时段、近 1 小时已发送通知数、用户个人偏好摘要，以及该群发来的具体内容），"
-            "判断是否需要现在联系用户，还是先收入下一次汇总简报。\n"
-            "判断原则：\n"
-            "1. 若事项会卡住重要推进、且未在免打扰时段或明显值得用户及时拍板，选 `notify_now` 并把发给用户的中文摘要整理成不超过 3 句的平实话。\n"
-            "2. 若只是常规进展、非紧急确认、处于用户休息/免打扰时段或近期提醒已较多，选 `defer_to_digest`。\n"
-            "只输出一个 JSON 对象，不要输出多余铺垫："
-        ),
+        "brief": get_default_prompt("butler_event_owner_contact_escalation"),
         "output_schema": '{"decision":"notify_now"|"defer_to_digest","summary_text":"给用户看的简短平实中文摘要","reason":"一句话判断依据"}',
     },
     "scheduled_progress_digest": {
         "title": "定时跨群进展简报",
-        "brief": (
-            "请根据各协作组自上次简报以来的里程碑进展与免打扰期间暂存的事项，整理一份一屏能看完的平实中文简报。"
-            "按协作组分条写清：当前进度、已产出的核心成果、以及是否有需要用户拍板的事项（附全局短编号）。"
-            "如果没有任何新进展或积压事项，返回 `{\"decision\":\"skip\"}`。"
-        ),
+        "brief": get_default_prompt("butler_event_scheduled_progress_digest"),
         "output_schema": '{"decision":"send_digest"|"skip","title":"简报标题","summary_text":"简报正文","reason":"依据"}',
     },
     "memory_dream_consolidation": {
         "title": "定期空闲整理全局记忆与项目百科（S14 预留）",
-        "brief": (
-            "请检查待整理收件箱中的新观察记录与现有全局用户画像，仅保留跨项目长期有效的习惯与边界，跳过一次性任务细节。"
-            "若有需要写入全局画像的条目，生成统一确认卡建议；无新内容则静默结束。"
-        ),
+        "brief": get_default_prompt("butler_event_memory_dream_consolidation"),
         "output_schema": '{"decision":"propose_confirm"|"skip","items":[],"reason":"依据"}',
     },
     "model_profile_eval_review": {
         "title": "模型评测档案与分任务偏好定时评估（S15 预留）",
-        "brief": (
-            "请结合近期各模型在真实任务中的细微反馈与外部评测变动，评估是否需要建议用户调整常用模型偏好或专属优化提示词。"
-            "仅在信号明确时提出统一记忆类确认请求；无明显变化则静默跳过。"
-        ),
+        "brief": get_default_prompt("butler_event_model_profile_eval_review"),
         "output_schema": '{"decision":"propose_confirm"|"skip","summary_text":"","reason":"依据"}',
     },
     "cross_group_write_conflict": {
         "title": "跨群同目录写入冲突协调",
-        "brief": (
-            "系统检测到两个及以上活跃协作组指向同一个项目文件夹且存在并行改写风险。"
-            "请用两句平实中文说明涉及哪几个协作组、可能冲突的文件或目录，以及建议暂停哪一组等待合并。"
-        ),
+        "brief": get_default_prompt("butler_event_cross_group_write_conflict"),
         "output_schema": '{"decision":"notify_now","summary_text":"冲突说明与建议","reason":"跨群同目录写入冲突"}',
     },
     "permission_blocked_escalation": {
         "title": "协作组成员权限受阻上报",
-        "brief": (
-            "某协作组成员在执行任务时因权限不足被平台底层拦截。系统已准备权限调整确认卡交由用户决定是否临时放开或长期生效。"
-            "请用两句平实中文说明哪一组哪位成员、缺什么权限、为什么要调整。"
-        ),
+        "brief": get_default_prompt("butler_event_permission_blocked_escalation"),
         "output_schema": '{"decision":"notify_now","summary_text":"简明权限申请说明","reason":"权限不足被平台拦截"}',
     },
 }
+
+
+def get_effective_butler_event_brief(event_type: str, db: Any = None) -> str:
+    """Return the effective brief text for a Scheme C background event (honoring prompt overrides)."""
+    key = str(event_type or "").strip()
+    pid = f"butler_event_{key}"
+    if is_registered_prompt(pid):
+        return get_effective_prompt(pid, db=db)
+    spec = BUTLER_EVENT_BRIEFS.get(key)
+    return str(spec.get("brief") or "") if spec else ""
 
 
 def register_butler_event_brief(event_type: str, *, title: str, brief: str, output_schema: str) -> None:
@@ -716,9 +703,10 @@ class ButlerHub:
         prefs = self.db.get_current_preferences()
         pref_sum = str(prefs.get("summary_text") or "").strip()[:800]
 
+        effective_brief = get_effective_butler_event_brief(event_type, db=self.db) or spec["brief"]
         prompt = (
             f"[后台独立事件 · {spec['title']}]\n"
-            f"{spec['brief']}\n"
+            f"{effective_brief}\n"
             f"输出格式要求：{spec['output_schema']}\n\n"
             f"[用户个人偏好摘要]\n{pref_sum or '（暂无）'}\n\n"
             f"[客观运行快照]\n{json.dumps(snapshot, ensure_ascii=False, indent=2)}"

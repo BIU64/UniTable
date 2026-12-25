@@ -227,6 +227,7 @@
     if (!h || !msg) return;
     const { STATE, scrollToMessageNo, renderGroupChat } = h;
     if (scope === "butler") {
+      h.chatScroll?.pause("butler");
       const bUid = `butler:${msg.id}`;
       const wasFolded = !STATE.expandedCardIds.has(bUid);
       STATE.expandedCardIds.add(bUid);
@@ -239,6 +240,7 @@
       }
       return;
     }
+    h.chatScroll?.pause("group");
     const uid = `grp:${msg.id}`;
     const wasCollapsed = !STATE.expandedCardIds.has(uid);
     STATE.expandedCardIds.add(uid);
@@ -754,6 +756,10 @@
       renderButlerNeedsMeAndChoice();
     });
     renderChoiceDockForScope(dockEl, "butler", choiceDescs);
+    h.chatScroll?.syncPillOffset?.("butler");
+    if (h.chatScroll?.isFollowing?.("butler")) {
+      h.chatScroll.sync("butler", { immediate: false });
+    }
   }
 
   function renderPinnedNeedsMeBar() {
@@ -851,6 +857,10 @@
       renderPinnedNeedsMeBar();
     });
     renderChoiceDockForScope(dockEl, scopeKey, choiceDescs);
+    h.chatScroll?.syncPillOffset?.("group");
+    if (h.chatScroll?.isFollowing?.("group")) {
+      h.chatScroll.sync("group", { immediate: false });
+    }
   }
 
   // -------------------- 2. Group Header & Quick Collaboration Bar --------------------

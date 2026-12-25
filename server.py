@@ -68,6 +68,16 @@ from unitable.platform_tools_p2 import (
     summarize_table_column,
 )
 from unitable.policy import redact_software_for_client, validate_checklist_compatibility
+from unitable.prompt_library import (
+    PromptValidationError,
+    get_prompt_detail,
+    list_prompts_summary,
+    render_prompt,
+    reset_prompt_override,
+    restore_prev_prompt_override,
+    save_prompt_override,
+)
+from unitable.toolkit import get_effective_cards_index
 from unitable.runtime_paths import (
     get_default_data_dir,
     get_install_root,
@@ -723,8 +733,12 @@ class V5AppServer:
                 "assets": assets_payload,
                 "api_presets": COMPATIBLE_API_PRESETS,
                 "web_tool_presets": WEB_TOOL_PRESETS,
-                "group_rules_text": MEMBER_GROUP_RULES_TEXT,
-                "cards_index": CARDS_INDEX_DOC,
+                "group_rules_text": render_prompt(
+                    "role_member_rules",
+                    {"py_cmd": "python" if sys.platform == "win32" else "python3"},
+                    db=self.db,
+                ),
+                "cards_index": get_effective_cards_index(self.db),
                 "tools_catalog": self._build_tools_catalog(),
                 "wechat_openclaw": self.external_tools.get_wechat_status(),
                 "user_comm": self.user_comm.get_full_state(notif_limit=50),
@@ -1222,6 +1236,78 @@ class V5AppServer:
                 )
                 return 200, {"ok": True, "profile": updated_prof, "profiles": catalog}
 
+        # Unified Prompt Library REST API
+        if method == "GET" and path == "/api/prompts":
+            return 200, {"ok": True, "prompts": list_prompts_summary(db=self.db)}
+
+        if method == "GET" and path == "/api/prompts/preview-targets":
+            targets: list[dict[str, Any]] = []
+            for grp in self.db.list_groups(include_archived=False):
+                gid = str(grp.get("id") or "")
+                gname = str(grp.get("name") or gid)
+                for m in grp.get("members") or []:
+                    role = "owner" if m.get("is_owner") else str(m.get("role_kind") or "worker")
+                    targets.append(
+                        {
+                            "group_id": gid,
+                            "group_name": gname,
+                            "member_id": str(m.get("id") or ""),
+                            "member_name": str(m.get("name") or m.get("id") or ""),
+                            "role": role,
+                        }
+                    )
+            return 200, {"ok": True, "targets": targets}
+
+        if len(segs) >= 3 and segs[1] == "prompts":
+            prompt_id = urllib.parse.unquote(segs[2]).strip()
+            if len(segs) == 3 and method == "GET":
+                detail = get_prompt_detail(prompt_id, db=self.db)
+                if not detail:
+                    return 404, {"ok": False, "error": f"未找到提示词：{prompt_id}"}
+                return 200, {"ok": True, "prompt": detail, **detail}
+
+            if len(segs) == 3 and method == "PUT":
+                if not get_prompt_detail(prompt_id, db=self.db):
+                    return 404, {"ok": False, "error": f"未找到提示词：{prompt_id}"}
+                raw_custom = body.get("custom_text")
+                if not isinstance(raw_custom, str) or not raw_custom.strip():
+                    return 400, {"ok": False, "error": "缺少或为空的自定义提示词内容（custom_text）"}
+                try:
+                    detail = save_prompt_override(prompt_id, raw_custom, db=self.db)
+                except PromptValidationError as pve:
+                    return 400, {
+                        "ok": False,
+                        "error": str(pve),
+                        "missing_placeholders": list(pve.missing_placeholders),
+                    }
+                except KeyError as ke:
+                    return 404, {"ok": False, "error": str(ke)}
+                except ValueError as ve:
+                    return 400, {"ok": False, "error": str(ve)}
+                return 200, {"ok": True, "prompt": detail, **detail}
+
+            if len(segs) == 4 and segs[3] == "reset" and method == "POST":
+                if not get_prompt_detail(prompt_id, db=self.db):
+                    return 404, {"ok": False, "error": f"未找到提示词：{prompt_id}"}
+                try:
+                    detail = reset_prompt_override(prompt_id, db=self.db)
+                except KeyError as ke:
+                    return 404, {"ok": False, "error": str(ke)}
+                except ValueError as ve:
+                    return 400, {"ok": False, "error": str(ve)}
+                return 200, {"ok": True, "prompt": detail, **detail}
+
+            if len(segs) == 4 and segs[3] == "restore-prev" and method == "POST":
+                if not get_prompt_detail(prompt_id, db=self.db):
+                    return 404, {"ok": False, "error": f"未找到提示词：{prompt_id}"}
+                try:
+                    detail = restore_prev_prompt_override(prompt_id, db=self.db)
+                except KeyError as ke:
+                    return 404, {"ok": False, "error": str(ke)}
+                except ValueError as ve:
+                    return 400, {"ok": False, "error": str(ve)}
+                return 200, {"ok": True, "prompt": detail, **detail}
+
         if method == "GET" and path == "/api/local-projects":
             return 200, {"ok": True, "local_projects": self.db.discover_local_project_folders()}
 
@@ -1470,7 +1556,18 @@ class V5AppServer:
         # Global Butler
         if method == "POST" and path == "/api/butler/attachments":
             saved_items = self.workspace.save_butler_attachments(body.get("files") or [])
-            return 200, {"ok": True, "saved_items": saved_items, "saved_paths": [x["rel_path"] for x in saved_items]}
+            skipped_local: list[dict[str, str]] = []
+            raw_local_paths = body.get("local_paths") or []
+            if isinstance(raw_local_paths, list) and raw_local_paths:
+                imp = self.workspace.import_local_file_paths(raw_local_paths, group_id=None)
+                saved_items.extend(imp.get("saved_items") or [])
+                skipped_local = imp.get("skipped") or []
+            return 200, {
+                "ok": True,
+                "saved_items": saved_items,
+                "saved_paths": [x["rel_path"] for x in saved_items],
+                "skipped": skipped_local,
+            }
 
         if method == "POST" and path == "/api/butler/messages":
             text = (body.get("text") or "").strip()
@@ -1715,9 +1812,21 @@ class V5AppServer:
                 if grp.get("archived"):
                     return 400, {"ok": False, "error": "已归档协作组当前为只读状态"}
                 saved_items = self.workspace.save_uploaded_attachments_with_meta(gid, body.get("files") or [])
+                skipped_local: list[dict[str, str]] = []
+                raw_local_paths = body.get("local_paths") or []
+                if isinstance(raw_local_paths, list) and raw_local_paths:
+                    imp = self.workspace.import_local_file_paths(raw_local_paths, group_id=gid)
+                    saved_items.extend(imp.get("saved_items") or [])
+                    skipped_local = imp.get("skipped") or []
                 saved_rels = [x["rel_path"] for x in saved_items]
-                self.orch.emit("files_updated", {"group_id": gid, "files": self.workspace.list_workspace_files_and_tree(gid)})
-                return 200, {"ok": True, "saved_paths": saved_rels, "saved_items": saved_items}
+                if saved_items:
+                    self.orch.emit("files_updated", {"group_id": gid, "files": self.workspace.list_workspace_files_and_tree(gid)})
+                return 200, {
+                    "ok": True,
+                    "saved_paths": saved_rels,
+                    "saved_items": saved_items,
+                    "skipped": skipped_local,
+                }
 
             # Group Messages & Queue Controls
             if len(segs) == 4 and segs[3] == "messages" and method == "POST":

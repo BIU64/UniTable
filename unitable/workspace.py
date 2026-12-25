@@ -1162,6 +1162,264 @@ class WorkspaceManager:
         return saved_items
 
     @staticmethod
+    def normalize_local_file_path(raw: str) -> pathlib.Path | None:
+        """Decode a `file://` URI or local OS path (with optional quotes / shell escapes) into a Path."""
+        s = str(raw or "").strip()
+        if not s:
+            return None
+        if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
+            s = s[1:-1].strip()
+        if not s:
+            return None
+        low = s.lower()
+        if low.startswith("file://"):
+            parsed = urllib.parse.urlparse(s)
+            if parsed.scheme.lower() != "file":
+                return None
+            if parsed.netloc and parsed.netloc.lower() not in ("", "localhost"):
+                return None
+            decoded = urllib.parse.unquote(parsed.path or "")
+            # Windows file:///C:/path -> C:/path
+            if re.match(r"^/[A-Za-z]:[\\/]", decoded):
+                decoded = decoded[1:]
+            if not decoded:
+                return None
+            s = decoded
+        else:
+            # Unescape macOS/Linux terminal backslash-escaped spaces/specials if path doesn't exist raw
+            if "\\" in s and not re.match(r"^[A-Za-z]:\\", s):
+                unesc = re.sub(r"\\([ ()'\"&;,$\[\]])", r"\1", s)
+                if unesc != s:
+                    cand_raw = pathlib.Path(s).expanduser()
+                    cand_unesc = pathlib.Path(unesc).expanduser()
+                    if not cand_raw.exists() and cand_unesc.exists():
+                        s = unesc
+        is_abs_like = s.startswith("/") or s.startswith("~/") or bool(re.match(r"^[A-Za-z]:[\\/]", s))
+        if not is_abs_like:
+            return None
+        try:
+            return pathlib.Path(s).expanduser().resolve()
+        except Exception:
+            return None
+
+    @staticmethod
+    def is_sensitive_import_path(resolved: pathlib.Path) -> bool:
+        """Block importing private keys, credentials, or system secrets via drag-drop/paste path import."""
+        home = pathlib.Path.home().resolve()
+        sensitive_dirs = (
+            home / ".ssh",
+            home / ".gnupg",
+            home / ".aws",
+            home / ".kube",
+            home / ".docker",
+            home / ".config" / "gh",
+            home / "Library" / "Keychains",
+            pathlib.Path("/etc"),
+            pathlib.Path("/private/etc"),
+            pathlib.Path("/var/db"),
+            pathlib.Path("/System"),
+        )
+        for sdir in sensitive_dirs:
+            try:
+                sdir_res = sdir.resolve()
+            except Exception:
+                sdir_res = sdir
+            if resolved == sdir_res or resolved.is_relative_to(sdir_res):
+                return True
+        name_low = resolved.name.lower()
+        if name_low in {
+            ".env",
+            ".env.local",
+            ".env.production",
+            ".env.development",
+            ".npmrc",
+            ".netrc",
+            ".pypirc",
+            "id_rsa",
+            "id_ed25519",
+            "id_ecdsa",
+            "credentials.json",
+            "external_secrets.json",
+            "shadow",
+            "passwd",
+        }:
+            return True
+        if resolved.suffix.lower() in {".pem", ".key", ".p12", ".pfx", ".jks"}:
+            return True
+        return False
+
+    def import_local_file_paths(
+        self,
+        raw_paths: list[str],
+        *,
+        group_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Safely copy user-dropped/pasted local files into the active workspace or butler attachment folder."""
+        import mimetypes
+
+        max_bytes = 20 * 1024 * 1024
+        saved_items: list[dict[str, Any]] = []
+        skipped: list[dict[str, str]] = []
+        seen_resolved: set[pathlib.Path] = set()
+
+        group = self.db.get_group(group_id) if group_id else None
+        if group_id and not group:
+            return {"saved_items": [], "skipped": [{"path": "", "code": "group_not_found", "reason": "协作组不存在"}]}
+
+        main_root = pathlib.Path(group["folder_path"]).expanduser().resolve() if group else None
+        att_dir = (
+            (main_root / "attachments").resolve()
+            if main_root is not None
+            else (self.db.data_dir / "butler_attachments").resolve()
+        )
+        att_dir.mkdir(parents=True, exist_ok=True)
+
+        for raw in (raw_paths or [])[:20]:
+            raw_str = str(raw or "").strip()
+            if not raw_str:
+                continue
+            resolved = self.normalize_local_file_path(raw_str)
+            if resolved is None:
+                skipped.append({"path": raw_str, "code": "invalid_path", "reason": "不是有效的本机文件路径"})
+                continue
+            if resolved in seen_resolved:
+                continue
+            seen_resolved.add(resolved)
+            if not resolved.exists():
+                skipped.append({"path": raw_str, "code": "not_found", "reason": "文件不存在或已移动"})
+                continue
+            if resolved.is_dir():
+                skipped.append(
+                    {
+                        "path": str(resolved),
+                        "code": "is_directory",
+                        "reason": "暂不支持直接导入整个文件夹，请拖入具体文件或将协作组工作区直接绑定到该目录",
+                    }
+                )
+                continue
+            if not resolved.is_file():
+                skipped.append({"path": str(resolved), "code": "not_file", "reason": "该路径不是普通文件"})
+                continue
+            if self.is_sensitive_import_path(resolved):
+                skipped.append(
+                    {
+                        "path": str(resolved),
+                        "code": "sensitive_blocked",
+                        "reason": "涉及本机密钥或系统敏感配置，已按安全策略拦截",
+                    }
+                )
+                continue
+            try:
+                size_bytes = resolved.stat().st_size
+            except OSError:
+                skipped.append({"path": str(resolved), "code": "unreadable", "reason": "无法读取该文件状态"})
+                continue
+            if size_bytes > max_bytes:
+                skipped.append(
+                    {
+                        "path": str(resolved),
+                        "code": "too_large",
+                        "reason": "文件超过 20 MB 限制，建议直接复制到工作区目录",
+                    }
+                )
+                continue
+            try:
+                raw_bytes = resolved.read_bytes()
+            except OSError:
+                skipped.append({"path": str(resolved), "code": "unreadable", "reason": "无权读取该文件"})
+                continue
+
+            # If the file is already inside the group's own workspace, reference it directly without duplicating!
+            if main_root is not None and resolved.is_relative_to(main_root):
+                rel_path = resolved.relative_to(main_root).as_posix()
+                for m in group.get("members", []):
+                    if m.get("workspace_mode") == "isolated":
+                        c_dir, _ = self._copy_paths(str(main_root), m["id"], m["name"])
+                        if c_dir.exists():
+                            c_dst = c_dir / rel_path
+                            c_dst.parent.mkdir(parents=True, exist_ok=True)
+                            if not c_dst.exists() or c_dst.read_bytes() != raw_bytes:
+                                c_dst.write_bytes(raw_bytes)
+                guessed_mime, _ = mimetypes.guess_type(resolved.name)
+                mime_str = str(guessed_mime or "application/octet-stream")
+                is_img = mime_str.startswith("image/") or resolved.suffix.lower() in {
+                    ".png",
+                    ".jpg",
+                    ".jpeg",
+                    ".gif",
+                    ".webp",
+                    ".svg",
+                }
+                saved_items.append(
+                    {
+                        "rel_path": rel_path,
+                        "name": resolved.name,
+                        "size_bytes": len(raw_bytes),
+                        "mime_type": mime_str,
+                        "is_image": is_img,
+                        "source_path": str(resolved),
+                        "reused_in_workspace": True,
+                    }
+                )
+                continue
+
+            safe_name = re.sub(r'[\\/:*?"<>|]+', "_", resolved.name).strip(". ") or "attachment.bin"
+            if safe_name in (".", ".."):
+                safe_name = "attachment.bin"
+            target = (att_dir / safe_name).resolve()
+            if not target.is_relative_to(att_dir):
+                skipped.append({"path": str(resolved), "code": "invalid_name", "reason": "文件名不合法"})
+                continue
+            if target.exists() and target.read_bytes() != raw_bytes:
+                stem, suf = target.stem, target.suffix
+                idx = 2
+                while (att_dir / f"{stem}-{idx}{suf}").exists():
+                    idx += 1
+                target = att_dir / f"{stem}-{idx}{suf}"
+            target.write_bytes(raw_bytes)
+
+            if main_root is not None and group is not None:
+                rel_path = target.relative_to(main_root).as_posix()
+                for m in group.get("members", []):
+                    if m.get("workspace_mode") == "isolated":
+                        c_dir, _ = self._copy_paths(str(main_root), m["id"], m["name"])
+                        if c_dir.exists():
+                            c_dst = c_dir / rel_path
+                            c_dst.parent.mkdir(parents=True, exist_ok=True)
+                            c_dst.write_bytes(raw_bytes)
+            else:
+                rel_path = f"butler_attachments/{target.name}"
+
+            try:
+                self.db.log_privacy_access(str(resolved.parent), "local-import", "用户拖入/粘贴导入", "read")
+            except Exception:
+                pass
+
+            guessed_mime, _ = mimetypes.guess_type(target.name)
+            mime_str = str(guessed_mime or "application/octet-stream")
+            is_img = mime_str.startswith("image/") or target.suffix.lower() in {
+                ".png",
+                ".jpg",
+                ".jpeg",
+                ".gif",
+                ".webp",
+                ".svg",
+            }
+            item_meta: dict[str, Any] = {
+                "rel_path": rel_path,
+                "name": target.name,
+                "size_bytes": len(raw_bytes),
+                "mime_type": mime_str,
+                "is_image": is_img,
+                "source_path": str(resolved),
+            }
+            if main_root is None:
+                item_meta["abs_path"] = str(target)
+            saved_items.append(item_meta)
+
+        return {"saved_items": saved_items, "skipped": skipped}
+
+    @staticmethod
     def is_protected_system_path(folder_path: str) -> bool:
         """Guard top-level OS / user home / credential / UniTable source directories against accidental whole-directory deletion."""
         if not folder_path:

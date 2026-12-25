@@ -11,6 +11,8 @@ import subprocess
 import time
 from typing import Any
 
+from .prompt_library import render_prompt
+
 MIN_FOLLOWUP_INTERVAL_SEC = 30
 MAX_FOLLOWUP_ATTEMPTS_CAP = 48
 
@@ -294,20 +296,17 @@ def build_followup_wakeup_prompt(
         if fallback_to_owner
         else ""
     )
-    return (
-        f"## [Scheduled Follow-Up Wakeup · ID `{fid}` · Attempt {att}/{max_a}]\n"
-        f"{owner_note}"
-        f"- Target: {followup.get('title', '')}\n"
-        f"- Agreed Handling Rule: {followup.get('expected_action', '')}\n"
-        f"- Local Probe Result: {probe_result.get('summary', '')}\n\n"
-        "Verify current status and choose one closing action:\n"
-        f"1. Still running normally with no error and attempts remain (`{att} < {max_a}`): write 1–2 concise lines in plain Chinese (do not spam logs) and emit `action: \"defer\"`.\n"
-        "2. Target completed as expected: confirm concisely in plain Chinese and emit `action: \"complete\"`.\n"
-        f"3. Error detected, service down, or this is the final attempt (`{att} >= {max_a}`) without completion: do not choose `defer` (deferring on the final attempt wrongly closes the task); explain the concrete root cause in plain Chinese and emit `action: \"alert_user\"`.\n\n"
-        "Append one valid `unitable-action` block at the end (`summary` in plain daily Chinese):\n"
-        "```unitable-action\n"
-        f'{{"type":"resolve_followup","followupId":"{fid}","action":"complete","summary":"一句话写明核查结论或需用户处理的具体报错根因"}}\n'
-        "```"
+    return render_prompt(
+        "followup_wakeup",
+        {
+            "followup_id": fid,
+            "attempt": att,
+            "max_attempts": max_a,
+            "owner_note": owner_note,
+            "title": followup.get("title", ""),
+            "expected_action": followup.get("expected_action", ""),
+            "probe_summary": probe_result.get("summary", ""),
+        },
     )
 
 

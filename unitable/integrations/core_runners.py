@@ -669,6 +669,7 @@ class CodexSessionRunner:
         external_activity_ts: Callable[[], float] | None = None,
         on_approval: Callable[[dict[str, Any]], asyncio.Future] | None = None,
         image_attachments: list[dict[str, str]] | None = None,
+        on_session_id: Callable[[str], None] | None = None,
         on_session_recreated: Callable[[], str] | None = None,
         extra_read_roots: list[str] | None = None,
         denied_subpaths: list[str] | None = None,
@@ -679,6 +680,7 @@ class CodexSessionRunner:
 
         had_prev_sid = bool((ext_session_id or "").strip())
         session_recreated = False
+        session_recreate_reason = ""
         thread_id = (ext_session_id or "").strip()
         if thread_id and thread_id not in self._loaded_threads:
             try:
@@ -690,10 +692,12 @@ class CodexSessionRunner:
                     if "already" in err_low or "active" in err_low or "loaded" in err_low:
                         self._loaded_threads.add(thread_id)
                     else:
+                        session_recreate_reason = f"Codex thread/resume 失败: {str(r_res.get('error'))[:180]}"
                         thread_id = ""
                 else:
                     self._loaded_threads.add(thread_id)
-            except Exception:
+            except Exception as resume_exc:
+                session_recreate_reason = f"Codex thread/resume 异常: {str(resume_exc)[:180]}"
                 thread_id = ""
 
         if not thread_id:
@@ -722,6 +726,12 @@ class CodexSessionRunner:
                     rebuilt = on_session_recreated()
                     if rebuilt:
                         prompt_text = rebuilt
+
+        if thread_id and on_session_id:
+            try:
+                on_session_id(thread_id)
+            except Exception:
+                pass
 
         if effective_perm == "read":
             sandbox_policy = {"type": "readOnly", "networkAccess": False}
@@ -908,6 +918,7 @@ class CodexSessionRunner:
         return {
             "ext_session_id": thread_id,
             "session_recreated": session_recreated,
+            "session_recreate_reason": session_recreate_reason,
             "text": text_out,
             "thought": "".join(thoughts).strip(),
             "tokens": fresh_tokens,
@@ -1103,6 +1114,7 @@ class AcpSessionRunner:
         self._last_ctx_used: dict[str, int] = {}
         self._recent_stderr: list[str] = []
         self._supports_image_prompt: bool = True
+        self._supports_load_session: bool = False
         self._turn_lock = asyncio.Lock()
         self._initialized = False
         self._closed_by_caller = False
@@ -1160,9 +1172,12 @@ class AcpSessionRunner:
             },
         )
         init_resp = self._wait_resp(rid, timeout=18.0)
-        p_caps = ((init_resp.get("result") or {}).get("agentCapabilities") or {}).get("promptCapabilities") or {}
-        if isinstance(p_caps, dict) and "image" in p_caps:
-            self._supports_image_prompt = bool(p_caps.get("image"))
+        agent_caps = (init_resp.get("result") or {}).get("agentCapabilities") or {}
+        if isinstance(agent_caps, dict):
+            self._supports_load_session = bool(agent_caps.get("loadSession") or agent_caps.get("load_session"))
+            p_caps = agent_caps.get("promptCapabilities") or {}
+            if isinstance(p_caps, dict) and "image" in p_caps:
+                self._supports_image_prompt = bool(p_caps.get("image"))
         self._initialized = True
 
     def _reader_loop(self) -> None:
@@ -1374,6 +1389,7 @@ class AcpSessionRunner:
         external_activity_ts: Callable[[], float] | None = None,
         on_approval: Callable[[dict[str, Any]], asyncio.Future] | None = None,
         image_attachments: list[dict[str, str]] | None = None,
+        on_session_id: Callable[[str], None] | None = None,
         on_session_recreated: Callable[[], str] | None = None,
         extra_read_roots: list[str] | None = None,
         denied_subpaths: list[str] | None = None,
@@ -1381,12 +1397,17 @@ class AcpSessionRunner:
         _retried: bool = False,
     ) -> dict[str, Any]:
         loop = asyncio.get_running_loop()
+        sid = (ext_session_id or "").strip()
+        had_side_effect = False
         try:
             await loop.run_in_executor(None, self.ensure_started)
-            had_prev_sid = bool((ext_session_id or "").strip())
+            had_prev_sid = bool(sid)
             session_recreated = False
-            sid = (ext_session_id or "").strip()
+            session_recreate_reason = ""
             if sid and sid not in self._loaded_sessions:
+                resume_errors: list[str] = []
+                resumed_ok = False
+                # 1. Try `session/resume` first (used by Antigravity / DeepSeek Harness)
                 try:
                     r_res = await loop.run_in_executor(
                         None,
@@ -1396,15 +1417,51 @@ class AcpSessionRunner:
                         ),
                     )
                     if "error" in r_res:
-                        err_text = str(r_res.get("error") or "").lower()
-                        if "already active" in err_text or "already loaded" in err_text:
+                        err_text = str(r_res.get("error") or "")
+                        err_low = err_text.lower()
+                        if "already active" in err_low or "already loaded" in err_low:
                             self._loaded_sessions.add(sid)
+                            resumed_ok = True
                         else:
-                            sid = ""
+                            resume_errors.append(f"session/resume: {err_text[:140]}")
                     else:
                         self._loaded_sessions.add(sid)
                         self._config_options = r_res.get("result", {}).get("configOptions") or self._config_options
-                except Exception:
+                        resumed_ok = True
+                except Exception as exc_res:
+                    resume_errors.append(f"session/resume: {str(exc_res)[:140]}")
+
+                # 2. Fallback to standard ACP v1 `session/load` when supported (or when `session/resume` is unimplemented)
+                if not resumed_ok:
+                    should_try_load = self._supports_load_session or any(
+                        tok in " ".join(resume_errors).lower()
+                        for tok in ("method not found", "not implemented", "unknown method", "-32601")
+                    )
+                    if should_try_load:
+                        try:
+                            l_res = await loop.run_in_executor(
+                                None,
+                                lambda: self._wait_resp(
+                                    self._send_req("session/load", {"sessionId": sid, "cwd": self.cwd, "mcpServers": []}),
+                                    15.0,
+                                ),
+                            )
+                            if "error" in l_res:
+                                err_l = str(l_res.get("error") or "")
+                                if "already active" in err_l.lower() or "already loaded" in err_l.lower():
+                                    self._loaded_sessions.add(sid)
+                                    resumed_ok = True
+                                else:
+                                    resume_errors.append(f"session/load: {err_l[:140]}")
+                            else:
+                                self._loaded_sessions.add(sid)
+                                self._config_options = l_res.get("result", {}).get("configOptions") or self._config_options
+                                resumed_ok = True
+                        except Exception as exc_load:
+                            resume_errors.append(f"session/load: {str(exc_load)[:140]}")
+
+                if not resumed_ok:
+                    session_recreate_reason = " | ".join(resume_errors)[:260]
                     sid = ""
 
             if not sid:
@@ -1426,6 +1483,12 @@ class AcpSessionRunner:
                         rebuilt = on_session_recreated()
                         if rebuilt:
                             prompt_text = rebuilt
+
+            if sid and on_session_id:
+                try:
+                    on_session_id(sid)
+                except Exception:
+                    pass
 
             await loop.run_in_executor(
                 None, lambda: self._apply_session_configs(sid, model, effort, effective_perm)
@@ -1754,6 +1817,7 @@ class AcpSessionRunner:
                     on_activity=on_activity,
                     external_activity_ts=external_activity_ts,
                     on_approval=on_approval,
+                    on_session_id=on_session_id,
                     on_session_recreated=on_session_recreated,
                     extra_read_roots=extra_read_roots,
                     denied_subpaths=denied_subpaths,
@@ -1768,6 +1832,8 @@ class AcpSessionRunner:
                 tokens_used = max(20, (len(prompt_text) + len(text_out)) // 2)
             return {
                 "ext_session_id": sid,
+                "session_recreated": session_recreated,
+                "session_recreate_reason": session_recreate_reason,
                 "text": text_out,
                 "thought": "".join(thoughts).strip(),
                 "tokens": tokens_used,
@@ -1797,7 +1863,7 @@ class AcpSessionRunner:
             if not _retried and "权限" not in str(exc):
                 return await self.run_turn(
                     prompt_text=prompt_text,
-                    ext_session_id=ext_session_id,
+                    ext_session_id=sid or ext_session_id,
                     model=model,
                     effort=effort,
                     effective_perm=effective_perm,
@@ -1807,6 +1873,7 @@ class AcpSessionRunner:
                     on_read_file=on_read_file,
                     on_approval=on_approval,
                     on_activity=on_activity,
+                    on_session_id=on_session_id,
                     on_session_recreated=on_session_recreated,
                     extra_read_roots=extra_read_roots,
                     denied_subpaths=denied_subpaths,
@@ -1896,6 +1963,7 @@ class ClaudeCodeRunner:
         external_activity_ts: Callable[[], float] | None = None,
         on_approval: Callable[[dict[str, Any]], asyncio.Future] | None = None,
         image_attachments: list[dict[str, str]] | None = None,
+        on_session_id: Callable[[str], None] | None = None,
         on_session_recreated: Callable[[], str] | None = None,
         extra_read_roots: list[str] | None = None,
         denied_subpaths: list[str] | None = None,
@@ -1918,6 +1986,7 @@ class ClaudeCodeRunner:
                 external_activity_ts=external_activity_ts,
                 on_approval=on_approval,
                 image_attachments=image_attachments,
+                on_session_id=on_session_id,
                 on_session_recreated=on_session_recreated,
                 extra_read_roots=list(extra_read_roots or []),
                 denied_subpaths=list(denied_subpaths or []),
@@ -1951,6 +2020,7 @@ class ClaudeCodeRunner:
         external_activity_ts: Callable[[], float] | None,
         on_approval: Callable[[dict[str, Any]], asyncio.Future] | None,
         image_attachments: list[dict[str, str]] | None,
+        on_session_id: Callable[[str], None] | None,
         on_session_recreated: Callable[[], str] | None,
         extra_read_roots: list[str],
         denied_subpaths: list[str],
@@ -2041,6 +2111,11 @@ class ClaudeCodeRunner:
         use_resume = bool(session_id)
         if not session_id:
             session_id = str(uuid.uuid4())
+            if on_session_id:
+                try:
+                    on_session_id(session_id)
+                except Exception:
+                    pass
 
         final_prompt = prompt_text
         if denied_subpaths:
@@ -2139,6 +2214,11 @@ class ClaudeCodeRunner:
                     etype = ev.get("type")
                     if ev.get("session_id"):
                         out_sid = str(ev["session_id"])
+                        if on_session_id:
+                            try:
+                                on_session_id(out_sid)
+                            except Exception:
+                                pass
                     if etype == "stream_event":
                         inner = ev.get("event") or {}
                         itype = inner.get("type")
@@ -2234,11 +2314,19 @@ class ClaudeCodeRunner:
             return await _exec_once(session_id, use_resume, final_prompt)
         except PermissionError:
             raise
-        except Exception:
+        except Exception as resume_exc:
             if use_resume:
                 fresh_sid = str(uuid.uuid4())
+                if on_session_id:
+                    try:
+                        on_session_id(fresh_sid)
+                    except Exception:
+                        pass
                 rebuilt_prompt = on_session_recreated() if on_session_recreated else final_prompt
-                return await _exec_once(fresh_sid, False, rebuilt_prompt)
+                rebuilt_res = await _exec_once(fresh_sid, False, rebuilt_prompt)
+                rebuilt_res["session_recreated"] = True
+                rebuilt_res["session_recreate_reason"] = f"Claude Code --resume 失败: {str(resume_exc)[:180]}"
+                return rebuilt_res
             raise
 
 
