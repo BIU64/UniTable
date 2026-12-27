@@ -12394,6 +12394,191 @@
     });
   }
 
+  const GROUP_SLASH_COMMANDS = [
+    {
+      cmd: "/持续完成",
+      aliases: ["/auto", "/continue", "/无人值守"],
+      desc: "开启或调整无人值守自动续跑（含保底预留余量滑块与成员勾选）",
+      needsArg: false,
+    },
+    {
+      cmd: "/停止持续完成",
+      aliases: ["/stop", "/停止续跑"],
+      desc: "立刻暂停本组无人值守续跑并停掉额度恢复唤醒定时器",
+      needsArg: false,
+    },
+    {
+      cmd: "/记入需求池",
+      aliases: ["/backlog", "/需求池"],
+      desc: "后面写上想法，零额度直接记入本组「待分配需求池」",
+      needsArg: true,
+    },
+    {
+      cmd: "/刷新额度",
+      aliases: ["/quota", "/额度"],
+      desc: "立即拉取所有已连接账号的最新官方额度与恢复倒计时",
+      needsArg: false,
+    },
+    {
+      cmd: "/查看计划",
+      aliases: ["/plan", "/计划"],
+      desc: "展开宽屏项目任务计划、依赖波次图与待分配需求池",
+      needsArg: false,
+    },
+  ];
+  let slashCandidates = [];
+  let slashActiveIdx = 0;
+
+  function updateSlashDropdown() {
+    const inp = $("#chat-input");
+    const drop = $("#slash-dropdown");
+    const g = currentGroup();
+    if (!g || !inp || !drop) {
+      if (drop) drop.hidden = true;
+      slashCandidates = [];
+      return;
+    }
+    const raw = inp.value || "";
+    const pos = inp.selectionStart || 0;
+    const before = raw.slice(0, pos);
+    const match = before.match(/^\/([^\s]*)$/);
+    if (!match) {
+      drop.hidden = true;
+      slashCandidates = [];
+      return;
+    }
+    const kw = (match[1] || "").toLowerCase();
+    const filtered = GROUP_SLASH_COMMANDS.filter((c) => {
+      if (!kw) return true;
+      const hay = [c.cmd, ...(c.aliases || []), c.desc].join(" ").toLowerCase();
+      return hay.includes(kw);
+    });
+    if (!filtered.length) {
+      drop.hidden = true;
+      slashCandidates = [];
+      return;
+    }
+    slashCandidates = filtered;
+    if (slashActiveIdx >= filtered.length) slashActiveIdx = 0;
+    drop.hidden = false;
+    drop.innerHTML = "";
+    filtered.forEach((opt, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `mention-opt${i === slashActiveIdx ? " active" : ""}`;
+      b.innerHTML = `<span class="slash-opt-cmd">${esc(opt.cmd)}</span><span class="slash-opt-desc">${esc(opt.desc)}</span>`;
+      b.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        applySlashCandidate(opt);
+      });
+      drop.appendChild(b);
+    });
+  }
+
+  function applySlashCandidate(opt) {
+    const inp = $("#chat-input");
+    const drop = $("#slash-dropdown");
+    if (!inp || !opt) return;
+    if (drop) drop.hidden = true;
+    slashCandidates = [];
+    if (opt.needsArg) {
+      inp.value = `${opt.cmd} `;
+      inp.focus();
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+    } else {
+      inp.value = opt.cmd;
+      handleGroupSlashCommand(opt.cmd);
+    }
+  }
+
+  async function handleGroupSlashCommand(rawText) {
+    const g = currentGroup();
+    const txt = String(rawText || "").trim();
+    if (!g || !txt.startsWith("/")) return false;
+    const parts = txt.split(/\s+/);
+    const head = (parts[0] || "").toLowerCase();
+    const rest = txt.slice(parts[0].length).trim();
+    const inp = $("#chat-input");
+    const clearInput = () => {
+      if (inp) {
+        inp.value = "";
+        inp.style.height = "auto";
+      }
+      if ($("#slash-dropdown")) $("#slash-dropdown").hidden = true;
+      slashCandidates = [];
+    };
+
+    if (["/持续完成", "/auto", "/continue", "/无人值守"].includes(head)) {
+      clearInput();
+      try {
+        const res = await api(`/api/groups/${g.id}/auto-continue/propose`, {
+          method: "POST",
+          body: { reason: rest || "你发起了 /持续完成，请确认保底预留余量与参与自动唤醒的成员。" },
+        });
+        if (res && res.ok) toast("已发出无人值守续跑确认卡，确认后立即生效");
+      } catch (err) {
+        toast((err && err.message) || "发起无人值守确认卡失败");
+      }
+      return true;
+    }
+
+    if (["/停止持续完成", "/stop", "/停止续跑"].includes(head)) {
+      clearInput();
+      try {
+        const res = await api(`/api/groups/${g.id}/auto-continue/stop`, { method: "POST", body: {} });
+        if (res && res.ok) toast("已停止本组无人值守自动续跑");
+      } catch (err) {
+        toast((err && err.message) || "停止无人值守续跑失败");
+      }
+      return true;
+    }
+
+    if (["/记入需求池", "/backlog", "/需求池"].includes(head)) {
+      if (!rest) {
+        toast("请在 /记入需求池 后面写上想法，例如：/记入需求池 增加关卡成就系统");
+        if (inp) {
+          inp.value = "/记入需求池 ";
+          inp.focus();
+        }
+        return true;
+      }
+      clearInput();
+      try {
+        await api(`/api/groups/${g.id}/plan/items`, {
+          method: "POST",
+          body: { bucket: "backlog", title: rest, importance: "normal" },
+        });
+        toast(`已零消耗记入待分配需求池：「${rest.slice(0, 28)}」`);
+      } catch (err) {
+        toast((err && err.message) || "记入需求池失败");
+      }
+      return true;
+    }
+
+    if (["/刷新额度", "/quota", "/额度"].includes(head)) {
+      clearInput();
+      toast("正在拉取各已连接账号的最新官方额度…");
+      try {
+        const res = await api("/api/softwares/quota/refresh", { method: "POST", body: {} });
+        if (res && res.softwares) STATE.softwares = res.softwares;
+        renderGroupHeader();
+        if (STATE.view === "settings") renderSoftwareManager();
+        toast("已刷新所有已连接账号的最新官方额度");
+      } catch (err) {
+        toast((err && err.message) || "刷新额度失败");
+      }
+      return true;
+    }
+
+    if (["/查看计划", "/plan", "/计划"].includes(head)) {
+      clearInput();
+      openWidePlanModal({ view: "tree" });
+      return true;
+    }
+
+    return false;
+  }
+
   function applyMentionCandidate(token) {
     const inp = $("#chat-input");
     const pos = inp.selectionStart || 0;
@@ -20533,9 +20718,34 @@
     const chatInput = $("#chat-input");
     chatInput.addEventListener("input", () => {
       updateMentionDropdown();
+      updateSlashDropdown();
       updateInterruptButtonState();
     });
     chatInput.addEventListener("keydown", (event) => {
+      const slashDrop = $("#slash-dropdown");
+      if (slashDrop && !slashDrop.hidden && slashCandidates.length > 0) {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          slashActiveIdx = (slashActiveIdx + 1) % slashCandidates.length;
+          updateSlashDropdown();
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          slashActiveIdx = (slashActiveIdx - 1 + slashCandidates.length) % slashCandidates.length;
+          updateSlashDropdown();
+          return;
+        }
+        if ((event.key === "Enter" || event.key === "Tab") && !event.isComposing && event.keyCode !== 229) {
+          event.preventDefault();
+          applySlashCandidate(slashCandidates[slashActiveIdx]);
+          return;
+        }
+        if (event.key === "Escape") {
+          slashDrop.hidden = true;
+          return;
+        }
+      }
       const drop = $("#mention-dropdown");
       if (!drop.hidden && STATE.mentionCandidates.length > 0) {
         if (event.key === "ArrowDown") {
@@ -20568,8 +20778,11 @@
         gForm.requestSubmit();
       }
     });
-    gForm.addEventListener("submit", (e) => {
+    gForm.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (await handleGroupSlashCommand(chatInput.value)) {
+        return;
+      }
       const { defaultEnterQueues } = resolveComposerTargets();
       if (defaultEnterQueues) {
         submitGroupMessage({ interrupt: false, queueMode: true });
@@ -20585,6 +20798,13 @@
       chatInput.value += (chatInput.value && !chatInput.value.endsWith(" ") ? " @" : "@");
       chatInput.focus();
       updateMentionDropdown();
+    });
+    $("#btn-insert-slash")?.addEventListener("click", () => {
+      chatInput.value = "/";
+      chatInput.focus();
+      chatInput.setSelectionRange(1, 1);
+      slashActiveIdx = 0;
+      updateSlashDropdown();
     });
     bindComposerPasteAndDrop(gForm, chatInput, "group");
     $("#inp-attach-file").addEventListener("change", async (e) => {

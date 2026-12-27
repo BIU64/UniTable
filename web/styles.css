@@ -3769,6 +3769,52 @@ body.show-card-badges .debug-card-tag {
   gap: 10px;
 }
 
+.slash-dropdown .slash-opt-cmd {
+  font-weight: 600;
+  color: var(--text-main);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.slash-dropdown .slash-opt-desc {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auto-continue-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-stroke);
+  background: var(--accent-soft);
+  font-size: 0.75rem;
+}
+
+.auto-continue-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fup-kind-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  background: var(--pill-active-bg);
+  color: var(--pill-active-fg);
+  border: 1px solid var(--accent-stroke);
+}
+
 .pf-sticky-save-bar {
   position: sticky;
   bottom: 0;

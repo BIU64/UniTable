@@ -394,6 +394,41 @@ def build_plan_tree(items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def pick_next_ready_plan_items(
+    items: list[dict[str, Any]],
+    *,
+    allowed_member_names: set[str] | None = None,
+    include_waiting_quota: bool = True,
+) -> list[dict[str, Any]]:
+    """Return unfinished deliverable plan tasks whose prerequisites are all done, ordered by wave & priority."""
+    tree = build_plan_tree(items)
+    runnable_states = {"todo", "doing", "review"}
+    if include_waiting_quota:
+        runnable_states.add("waiting_quota")
+    candidates: list[dict[str, Any]] = []
+    for th in tree.get("themes") or []:
+        l2_list = th.get("children") or [th]
+        for task in l2_list:
+            st = normalize_status(task.get("status"))
+            if st not in runnable_states:
+                continue
+            if not task.get("is_ready", True):
+                continue
+            ass = str(task.get("assignee_name") or "").strip()
+            if allowed_member_names is not None and ass and ass not in allowed_member_names:
+                continue
+            candidates.append(task)
+    candidates.sort(
+        key=lambda x: (
+            int(x.get("dep_wave") or 0),
+            0 if normalize_status(x.get("status")) in ("doing", "waiting_quota") else 1,
+            IMPORTANCE_RANK.get(normalize_importance(x.get("importance")), 2),
+            int(x.get("sort_order") or 0),
+        )
+    )
+    return candidates
+
+
 def project_flat_plan(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Project formal plan items into legacy flat `groups.plan_json` steps for seamless backwards compatibility."""
     tree = build_plan_tree(items)

@@ -312,7 +312,10 @@ class UniTableDB:
             self._conn.execute("UPDATE groups SET pending_approval_json='null', pending_approvals_json='[]' WHERE pending_approval_json != 'null' OR pending_approvals_json != '[]'")
             try:
                 self._conn.execute(
-                    "UPDATE followups SET status='paused', last_probe_summary='服务重启后自动暂停，点恢复即可继续跟进' WHERE status='active'"
+                    "UPDATE followups SET status='paused', last_probe_summary='服务重启后自动暂停，点恢复即可继续跟进' WHERE status='active' AND COALESCE(persist_across_restart, 0)=0"
+                )
+                self._conn.execute(
+                    "UPDATE followups SET status='active', last_probe_summary='服务重启后已恢复等待额度刷新' WHERE status='waking' AND COALESCE(persist_across_restart, 0)=1"
                 )
             except Exception:
                 pass
@@ -994,6 +997,12 @@ class UniTableDB:
         _add_col("groups", "plan_revision", "INTEGER NOT NULL DEFAULT 1")
         _add_col("groups", "pre_edit_readonly", "INTEGER NOT NULL DEFAULT 0")
         _add_col("groups", "owner_direct_contact_override", "TEXT NOT NULL DEFAULT 'inherit'")
+        _add_col("groups", "auto_continue_json", "TEXT NOT NULL DEFAULT '{}'")
+        _add_col("followups", "trigger_kind", "TEXT NOT NULL DEFAULT 'probe_followup'")
+        _add_col("followups", "target_sw_id", "TEXT NOT NULL DEFAULT ''")
+        _add_col("followups", "target_plan_item_id", "TEXT NOT NULL DEFAULT ''")
+        _add_col("followups", "persist_across_restart", "INTEGER NOT NULL DEFAULT 0")
+        _add_col("followups", "meta_json", "TEXT NOT NULL DEFAULT '{}'")
         _add_col("members", "role_kind", "TEXT NOT NULL DEFAULT 'worker'")
         _add_col("members", "workspace_mode", "TEXT NOT NULL DEFAULT 'shared'")
         _add_col("members", "isolated_path", "TEXT NOT NULL DEFAULT ''")
@@ -1856,6 +1865,7 @@ class UniTableDB:
                     "owner_direct_contact_override",
                     lambda x: str(x) if str(x) in ("inherit", "allow", "butler") else "inherit",
                 ),
+                "auto_continue": ("auto_continue_json", jdump),
                 "unread_count": ("unread_count", int),
                 "last_active_at": ("last_active_at", float),
             }
@@ -1914,6 +1924,7 @@ class UniTableDB:
                 if "owner_direct_contact_override" in r.keys()
                 else "inherit"
             ),
+            "auto_continue": jload(r["auto_continue_json"], {}) if "auto_continue_json" in r.keys() else {},
             "unread_count": r["unread_count"],
             "last_active_at": r["last_active_at"],
             "created_at": r["created_at"],
@@ -3575,6 +3586,7 @@ class UniTableDB:
             return [self._row_to_plan_revision(r) for r in rows]
 
     def _row_to_followup(self, r: sqlite3.Row) -> dict[str, Any]:
+        keys = r.keys()
         return {
             "id": r["id"],
             "group_id": r["group_id"],
@@ -3589,6 +3601,11 @@ class UniTableDB:
             "status": r["status"],
             "last_probe_summary": r["last_probe_summary"],
             "next_run_at": float(r["next_run_at"] or 0),
+            "trigger_kind": str(r["trigger_kind"] or "probe_followup") if "trigger_kind" in keys else "probe_followup",
+            "target_sw_id": str(r["target_sw_id"] or "") if "target_sw_id" in keys else "",
+            "target_plan_item_id": str(r["target_plan_item_id"] or "") if "target_plan_item_id" in keys else "",
+            "persist_across_restart": bool(r["persist_across_restart"]) if "persist_across_restart" in keys else False,
+            "meta": jload(r["meta_json"], {}) if "meta_json" in keys else {},
             "created_at": r["created_at"],
         }
 
@@ -3597,12 +3614,17 @@ class UniTableDB:
             fid = f.get("id") or f"fup-{uuid.uuid4().hex[:8]}"
             interval = max(30, int(f.get("interval_sec") or 60))
             next_at = float(f.get("next_run_at") or (time.time() + interval))
+            trigger_kind = str(f.get("trigger_kind") or "probe_followup").strip() or "probe_followup"
+            if trigger_kind not in ("probe_followup", "quota_resume", "scheduled_plan"):
+                trigger_kind = "probe_followup"
+            persist = 1 if f.get("persist_across_restart") else 0
             self._conn.execute(
                 """
                 INSERT INTO followups(
                     id, group_id, member_id, member_name, title, interval_sec, max_attempts,
-                    attempts_used, expected_action, probe_json, status, last_probe_summary, next_run_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'active', ?, ?, ?)
+                    attempts_used, expected_action, probe_json, status, last_probe_summary, next_run_at,
+                    trigger_kind, target_sw_id, target_plan_item_id, persist_across_restart, meta_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fid,
@@ -3616,11 +3638,50 @@ class UniTableDB:
                     jdump(f.get("probe_spec") or {}),
                     f.get("last_probe_summary", "已登记，等待首次回查"),
                     next_at,
+                    trigger_kind,
+                    str(f.get("target_sw_id") or ""),
+                    str(f.get("target_plan_item_id") or ""),
+                    persist,
+                    jdump(f.get("meta") if isinstance(f.get("meta"), dict) else {}),
                     now_iso(),
                 ),
             )
             self._conn.commit()
             return self.get_followup(fid)  # type: ignore
+
+    def upsert_persistent_wakeup(self, f: dict[str, Any]) -> dict[str, Any]:
+        """Create or update a deduplicated persistent wakeup timer for `(group_id, trigger_kind, target_sw_id)`."""
+        gid = str(f["group_id"])
+        tkind = str(f.get("trigger_kind") or "quota_resume")
+        tsw = str(f.get("target_sw_id") or "")
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT id FROM followups
+                WHERE group_id=? AND trigger_kind=? AND target_sw_id=? AND status IN ('active', 'paused', 'waking')
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (gid, tkind, tsw),
+            ).fetchone()
+        if row:
+            return self.update_followup(
+                row["id"],
+                {
+                    "member_id": f.get("member_id", ""),
+                    "member_name": f.get("member_name", ""),
+                    "title": f.get("title", "额度恢复自动唤醒"),
+                    "interval_sec": max(30, int(f.get("interval_sec") or 300)),
+                    "max_attempts": max(1, int(f.get("max_attempts") or 12)),
+                    "expected_action": f.get("expected_action", ""),
+                    "status": "active",
+                    "last_probe_summary": f.get("last_probe_summary", "等待额度恢复自动唤醒"),
+                    "next_run_at": float(f.get("next_run_at") or (time.time() + 300)),
+                    "target_plan_item_id": str(f.get("target_plan_item_id") or ""),
+                    "persist_across_restart": True,
+                    "meta": f.get("meta") if isinstance(f.get("meta"), dict) else {},
+                },
+            )  # type: ignore
+        return self.create_followup({**f, "trigger_kind": tkind, "target_sw_id": tsw, "persist_across_restart": True})
 
     def get_followup(self, fid: str) -> dict[str, Any] | None:
         with self._lock:
@@ -3664,6 +3725,8 @@ class UniTableDB:
             fields = []
             vals: list[Any] = []
             mapping = {
+                "member_id": ("member_id", str),
+                "member_name": ("member_name", str),
                 "title": ("title", str),
                 "interval_sec": ("interval_sec", int),
                 "max_attempts": ("max_attempts", int),
@@ -3673,6 +3736,11 @@ class UniTableDB:
                 "status": ("status", str),
                 "last_probe_summary": ("last_probe_summary", str),
                 "next_run_at": ("next_run_at", float),
+                "trigger_kind": ("trigger_kind", str),
+                "target_sw_id": ("target_sw_id", str),
+                "target_plan_item_id": ("target_plan_item_id", str),
+                "persist_across_restart": ("persist_across_restart", lambda x: 1 if x else 0),
+                "meta": ("meta_json", jdump),
             }
             for k, (col, conv) in mapping.items():
                 if k in patch:

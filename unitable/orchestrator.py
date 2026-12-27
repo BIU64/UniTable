@@ -27,6 +27,7 @@ from .db import (
 )
 from .followup_engine import (
     build_followup_wakeup_prompt,
+    build_quota_resume_wakeup_prompt,
     check_followup_closing_action,
     run_followup_probe,
     validate_followup_spec,
@@ -247,7 +248,14 @@ class V5Orchestrator:
         merged = merge_quota_preserving_config(cur_sw.get("quota"), new_quota)
         self.db.update_software_config(sw_id, {"quota": merged})
 
-    def _record_software_quota_error(self, sw_id: str, err_text: str) -> None:
+    def _record_software_quota_error(
+        self,
+        sw_id: str,
+        err_text: str,
+        *,
+        group_id: str = "",
+        member_id: str = "",
+    ) -> None:
         if not sw_id or not err_text:
             return
         from .quota_tracker import parse_rate_limit_error
@@ -259,6 +267,8 @@ class V5Orchestrator:
         if parsed:
             self.db.update_software_config(sw_id, {"quota": parsed})
             self._emit_software_with_members(sw_id)
+            if group_id:
+                self._defer_group_for_quota_recovery(group_id, member_id, sw_id, parsed)
 
     def set_broadcaster(self, fn: Callable[[dict[str, Any]], None]) -> None:
         self._ws_broadcast = fn
@@ -4714,7 +4724,7 @@ class V5Orchestrator:
                     self.emit("message_updated", {"group_id": group_id, "message": upd_c})
         except Exception as exc:
             err_str = str(exc)
-            self._record_software_quota_error(member["sw_id"], err_str)
+            self._record_software_quota_error(member["sw_id"], err_str, group_id=group_id, member_id=member_id)
             self.db.log_diagnostic(f"{member['name']} 调用出错", err_str, level="error", sw_id=member["sw_id"], group_id=group_id, member_id=member_id)
             await self._handle_member_turn_error(group_id, member, err_str, self._active_msg_by_member.get(member_id))
         finally:
@@ -5793,6 +5803,14 @@ class V5Orchestrator:
                         }
                     )
                     self._append_and_emit_message(grp, stop_notice)
+
+            elif atype == "propose_auto_continue":
+                self.propose_auto_continue_card(
+                    group_id,
+                    initiated_by_name=owner["name"],
+                    reason=str(act.get("reason") or "当前还有待推进任务，建议开启无人值守自动续跑，额度恢复后自动唤醒继续。"),
+                    default_reserve_pct=act.get("reserve_floor_pct", 15),
+                )
 
             # 3. Disagreement comparison card (`S02-v0.6` Ch 4.4, `S03` Ch 8)
             elif atype == "disagree_card":
@@ -8757,6 +8775,20 @@ class V5Orchestrator:
                     "resumed": bool(perm_res.get("resumed")),
                 }
 
+        if isinstance(card.get("auto_continue_meta"), dict):
+            ac_res = await self._activate_auto_continue_from_card(group_id, card, payload)
+            if not ac_res.get("ok"):
+                return {"ok": False, "error": ac_res.get("error") or "开启无人值守续跑失败"}
+            card["status"] = "confirmed"
+            card["submission"] = payload
+            card["user_summary"] = ac_res.get("summary") or "已开启无人值守自动续跑"
+            upd = self.db.update_message(msg_id, {"card": card, "needs_me": False})
+            self.emit("message_updated", {"group_id": group_id, "message": upd})
+            if self.user_comm:
+                self.user_comm.mark_handled(ref_id=msg_id, handled_via="desktop")
+            self.recompute_group_status(group_id)
+            return {"ok": True, "message": upd, "auto_continue": ac_res.get("auto_continue")}
+
         summary_txt = self._summarize_widget_submission(card, payload)
         card["status"] = "confirmed"
         card["submission"] = payload
@@ -10005,6 +10037,453 @@ class V5Orchestrator:
         self.recompute_group_status(group_id)
         return {"ok": True, "item": updated, **self.get_group_plan_payload(group_id)}
 
+    # ==================== Phase 3: Quota-Aware Unattended Auto-Continue & Persistent Wakeups ====================
+    def propose_auto_continue_card(
+        self,
+        group_id: str,
+        *,
+        initiated_by_name: str = "系统",
+        reason: str = "",
+        default_reserve_pct: Any = 15,
+    ) -> dict[str, Any]:
+        """Emit a unified `form_card` (with native reserve-floor range slider) so the user explicitly opts in."""
+        from .quota_tracker import clamp_reserve_floor_pct, evaluate_auto_resume_readiness
+
+        grp = self.db.get_group(group_id)
+        if not grp:
+            return {"ok": False, "error": "未找到协作组"}
+        if grp.get("archived"):
+            return {"ok": False, "error": "已归档协作组无法开启无人值守续跑"}
+
+        cur_ac = grp.get("auto_continue") if isinstance(grp.get("auto_continue"), dict) else {}
+        init_floor = clamp_reserve_floor_pct(
+            cur_ac.get("reserve_floor_pct") if cur_ac.get("reserve_floor_pct") is not None else default_reserve_pct
+        )
+        init_steps = int(cur_ac.get("max_steps_per_wake") or 3)
+        step_opt_map = {1: "1 步（最稳妥）", 3: "3 步（推荐默认）", 5: "5 步（连续多步）"}
+        default_step_lbl = step_opt_map.get(init_steps, "3 步（推荐默认）")
+
+        members = grp.get("members") or []
+        prev_selected = set(str(x) for x in (cur_ac.get("member_ids") or []))
+        fields: list[dict[str, Any]] = [
+            {
+                "key": "reserve_floor_pct",
+                "label": "保底预留余量（剩余额度触及该比例即自动暂停，等待官方刷新后再继续）",
+                "kind": "range",
+                "value": init_floor,
+                "min": 0,
+                "max": 50,
+                "step": 1,
+                "unit": "%",
+            },
+            {
+                "key": "max_steps_per_wake",
+                "label": "每次自动唤醒最多推进步数（防无限循环）",
+                "kind": "select",
+                "value": default_step_lbl,
+                "options": ["1 步（最稳妥）", "3 步（推荐默认）", "5 步（连续多步）"],
+            },
+        ]
+        member_map: dict[str, dict[str, str]] = {}
+        for m in members:
+            sw = self.db.get_software(m.get("sw_id") or "")
+            is_conn = bool(sw and sw.get("status") == "connected")
+            rd = evaluate_auto_resume_readiness(
+                sw.get("quota") if sw else None,
+                model_name=str(m.get("model") or ""),
+                reserve_floor_pct=init_floor,
+            )
+            if not is_conn:
+                q_tag = "未连接"
+            elif not rd.get("supported"):
+                q_tag = "暂不支持额度监测"
+            elif rd.get("remaining_pct") is not None:
+                q_tag = f"当前余 {rd['remaining_pct']}%"
+            else:
+                q_tag = "可用"
+            fkey = f"mem_{m['id']}"
+            member_map[fkey] = {"member_id": m["id"], "name": m["name"], "sw_id": m.get("sw_id") or ""}
+            checked_def = (m["id"] in prev_selected) if prev_selected else (is_conn and m.get("state") != "paused")
+            role_tag = "群主" if m.get("is_owner") else (m.get("role_title") or "成员")
+            fields.append(
+                {
+                    "key": fkey,
+                    "label": f"允许自动唤醒 @{m['name']}（{role_tag} · {(sw.get('name') if sw else m.get('sw_id'))} · {q_tag}）",
+                    "kind": "checkbox",
+                    "value": bool(checked_def),
+                }
+            )
+
+        owner = next((m for m in members if m.get("is_owner")), None)
+        card_obj = {
+            "card_kind": "form_card",
+            "status": "pending",
+            "title": "开启无人值守自动续跑确认",
+            "summary": (
+                (reason.strip() + " ") if reason.strip() else ""
+            )
+            + "确认后，当账号额度触及保底线或暂时限流时，系统会自动记录等待并在官方额度恢复后定时唤醒继续推进；危险命令和重大改计划仍会停下等你亲自确认。",
+            "fields": fields,
+            "confirm_label": "确认开启无人值守续跑",
+            "auto_continue_meta": {
+                "kind": "auto_continue_setup",
+                "group_id": group_id,
+                "member_map": member_map,
+            },
+        }
+        msg = self.db.add_message(
+            {
+                "group_id": group_id,
+                "sender_id": owner["id"] if owner else "system",
+                "sender_name": owner["name"] if owner else initiated_by_name,
+                "sender_role": "群主" if owner else "系统",
+                "kind": "agent",
+                "text": "请确认是否在本协作组开启「无人值守自动续跑」，可拖动滑块调整保底预留余量并勾选参与自动唤醒的成员：",
+                "card": card_obj,
+                "needs_me": True,
+            }
+        )
+        self._append_and_emit_message(grp, msg)
+        self.recompute_group_status(group_id)
+        return {"ok": True, "message": msg}
+
+    def stop_auto_continue(self, group_id: str, *, reason: str = "已由你手动停止无人值守续跑") -> dict[str, Any]:
+        """Immediately disable unattended continuation and pause its persistent quota/plan wakeups."""
+        grp = self.db.get_group(group_id)
+        if not grp:
+            return {"ok": False, "error": "未找到协作组"}
+        cur_ac = dict(grp.get("auto_continue") or {})
+        cur_ac["enabled"] = False
+        cur_ac["stopped_at"] = now_iso()
+        cur_ac["status_text"] = reason
+        self.db.update_group(group_id, {"auto_continue": cur_ac})
+        for f in self.db.list_followups(group_id, active_only=False):
+            if f.get("trigger_kind") in ("quota_resume", "scheduled_plan") and f.get("status") in ("active", "waking"):
+                self.db.update_followup(f["id"], {"status": "paused", "last_probe_summary": reason})
+        notice = self.db.add_message(
+            {
+                "group_id": group_id,
+                "sender_id": "system",
+                "sender_name": "无人值守控制",
+                "kind": "notice",
+                "text": reason,
+                "card": {"card_kind": "notice", "level": "info", "summary": reason, "detail": "可随时在群聊输入 /持续完成 重新开启。"},
+            }
+        )
+        self._append_and_emit_message(grp, notice)
+        updated = self.recompute_group_status(group_id) or self.db.get_group(group_id)
+        return {"ok": True, "auto_continue": cur_ac, "group": self._enrich_group_for_client(updated) if updated else None}
+
+    async def _activate_auto_continue_from_card(
+        self,
+        group_id: str,
+        card: dict[str, Any],
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        from .quota_tracker import clamp_reserve_floor_pct
+
+        grp = self.db.get_group(group_id)
+        if not grp:
+            return {"ok": False, "error": "未找到协作组"}
+        vals = payload.get("values") if isinstance(payload.get("values"), dict) else {}
+        reserve_pct = clamp_reserve_floor_pct(vals.get("reserve_floor_pct", 15))
+        raw_steps = str(vals.get("max_steps_per_wake") or "3")
+        m_num = re.search(r"\d+", raw_steps)
+        max_steps = max(1, min(10, int(m_num.group(0)) if m_num else 3))
+
+        meta = card.get("auto_continue_meta") or {}
+        member_map = meta.get("member_map") if isinstance(meta.get("member_map"), dict) else {}
+        selected_ids: list[str] = []
+        selected_sw_ids: set[str] = set()
+        for fkey, minfo in member_map.items():
+            if vals.get(fkey, True):
+                mid = str(minfo.get("member_id") or "")
+                if mid:
+                    selected_ids.append(mid)
+                sid = str(minfo.get("sw_id") or "")
+                if sid:
+                    selected_sw_ids.add(sid)
+        if not selected_ids:
+            return {"ok": False, "error": "请至少勾选一位允许自动唤醒的成员"}
+
+        # Keep selected softwares' reserve_floor_pct aligned with user's slider choice
+        for sid in selected_sw_ids:
+            sw = self.db.get_software(sid)
+            if sw:
+                q_obj = dict(sw.get("quota") or {})
+                q_obj["reserve_floor_pct"] = reserve_pct
+                self.db.update_software_config(sid, {"quota": q_obj})
+                self._emit_software_with_members(sid)
+
+        ac_cfg = {
+            "enabled": True,
+            "reserve_floor_pct": reserve_pct,
+            "max_steps_per_wake": max_steps,
+            "member_ids": selected_ids,
+            "enabled_at": now_iso(),
+            "status_text": f"已开启（保底预留 {reserve_pct}% · 单次最多 {max_steps} 步）",
+        }
+        self.db.update_group(group_id, {"auto_continue": ac_cfg})
+        sched = await self._schedule_or_run_unattended_step(
+            group_id,
+            trigger_reason="用户已确认开启无人值守自动续跑",
+            refresh_quota=False,
+        )
+        summary = sched.get("summary") or f"已开启无人值守续跑（保底预留 {reserve_pct}% · 单次最多 {max_steps} 步）"
+        return {"ok": True, "summary": summary, "auto_continue": self.db.get_group(group_id).get("auto_continue") if self.db.get_group(group_id) else ac_cfg}
+
+    def _defer_group_for_quota_recovery(
+        self,
+        group_id: str,
+        member_id: str,
+        sw_id: str,
+        parsed_quota: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Automatically mark active task waiting_quota and schedule a persistent quota_resume timer when unattended mode hits a rate limit."""
+        from .quota_tracker import QUOTA_WAKE_BUFFER_SEC, format_reset_clock_short, parse_timestamp
+
+        grp = self.db.get_group(group_id)
+        if not grp or grp.get("archived") or grp.get("all_paused"):
+            return None
+        ac = grp.get("auto_continue") if isinstance(grp.get("auto_continue"), dict) else {}
+        if not ac.get("enabled"):
+            return None
+        now = time.time()
+        rst = parse_timestamp(parsed_quota.get("next_reset_at"), now_ts=now)
+        wake_at = round((rst + QUOTA_WAKE_BUFFER_SEC) if (rst and rst > now) else (now + 900.0), 2)
+        member = self.db.get_member(member_id) if member_id else None
+        owner = next((m for m in (grp.get("members") or []) if m.get("is_owner")), None)
+        wake_member = member or owner
+        if not wake_member:
+            return None
+
+        # Mark member's active formal task as `waiting_quota`
+        target_task_id = ""
+        for it in self.db.list_plan_items(group_id):
+            if it.get("bucket") == "plan" and it.get("status") in ("doing", "todo"):
+                if not member or it.get("assignee_name") == member.get("name"):
+                    target_task_id = it["id"]
+                    self.update_plan_item_api(
+                        group_id,
+                        it["id"],
+                        {
+                            "status": "waiting_quota",
+                            "blocker_reason": f"等待账号额度恢复（预计 {format_reset_clock_short(rst or wake_at, now_ts=now)}）",
+                            "reason": "账号触发限流，已挂起等待额度恢复",
+                        },
+                        actor_name="系统",
+                    )
+                    break
+
+        clk_str = format_reset_clock_short(rst or wake_at, now_ts=now)
+        fup = self.db.upsert_persistent_wakeup(
+            {
+                "group_id": group_id,
+                "member_id": wake_member["id"],
+                "member_name": wake_member["name"],
+                "title": f"额度恢复自动唤醒（@{wake_member['name']}）",
+                "interval_sec": max(60, int(wake_at - now)),
+                "max_attempts": 16,
+                "expected_action": "账号官方额度恢复后自动核对并继续推进计划任务",
+                "last_probe_summary": f"已触发限流，预计 {clk_str} 后自动唤醒继续",
+                "next_run_at": wake_at,
+                "trigger_kind": "quota_resume",
+                "target_sw_id": sw_id,
+                "target_plan_item_id": target_task_id,
+                "meta": {
+                    "reserve_floor_pct": int(ac.get("reserve_floor_pct") or 15),
+                    "max_steps_per_wake": int(ac.get("max_steps_per_wake") or 3),
+                },
+            }
+        )
+        ac_next = dict(ac)
+        ac_next["next_wake_at"] = wake_at
+        ac_next["status_text"] = f"等待额度恢复，预计 {clk_str} 自动唤醒"
+        self.db.update_group(group_id, {"auto_continue": ac_next})
+        notice = self.db.add_message(
+            {
+                "group_id": group_id,
+                "sender_id": "system",
+                "sender_name": "额度恢复定时唤醒",
+                "kind": "notice",
+                "text": f"@{wake_member['name']} 当前账号已触及额度限制，已自动登记持久化定时唤醒（预计 {clk_str} 恢复后继续推进）。",
+                "card": {
+                    "card_kind": "notice",
+                    "level": "info",
+                    "summary": f"已暂挂等待额度恢复 · 预计 {clk_str} 自动唤醒",
+                    "detail": "重启本地服务或电脑休眠醒来后定时器依然有效，恢复后自动按前置依赖继续。",
+                },
+            }
+        )
+        self._append_and_emit_message(grp, notice)
+        self.recompute_group_status(group_id)
+        return fup
+
+    async def _schedule_or_run_unattended_step(
+        self,
+        group_id: str,
+        *,
+        trigger_reason: str = "",
+        refresh_quota: bool = False,
+        trigger_dispatch: bool = True,
+    ) -> dict[str, Any]:
+        """Evaluate ready tasks + quota reserve floor for an unattended group; either wake now or schedule quota_resume."""
+        from .plan_engine import pick_next_ready_plan_items
+        from .quota_tracker import evaluate_auto_resume_readiness, format_reset_clock_short
+
+        grp = self.db.get_group(group_id)
+        if not grp or grp.get("archived") or grp.get("all_paused"):
+            return {"ok": False, "state": "inactive", "summary": "协作组已归档或已暂停"}
+        ac = grp.get("auto_continue") if isinstance(grp.get("auto_continue"), dict) else {}
+        if not ac.get("enabled"):
+            return {"ok": False, "state": "disabled", "summary": "未开启无人值守续跑"}
+
+        now = time.time()
+        reserve_pct = int(ac.get("reserve_floor_pct") if ac.get("reserve_floor_pct") is not None else 15)
+        max_steps = int(ac.get("max_steps_per_wake") or 3)
+        allowed_ids = set(str(x) for x in (ac.get("member_ids") or []))
+        members = grp.get("members") or []
+        owner = next((m for m in members if m.get("is_owner")), None)
+        allowed_members = [m for m in members if (not allowed_ids) or m["id"] in allowed_ids]
+        allowed_names = {m["name"] for m in allowed_members}
+
+        plan_items = self.db.list_plan_items(group_id)
+        ready_tasks = pick_next_ready_plan_items(plan_items, allowed_member_names=None, include_waiting_quota=True)
+        if not ready_tasks:
+            # Check if all formal tasks are completed!
+            formal_leaf = [
+                x for x in plan_items if x.get("bucket") == "plan" and x.get("status") not in ("done", "deferred")
+            ]
+            if plan_items and not formal_leaf:
+                self.stop_auto_continue(group_id, reason="全部正式计划任务均已完成，已自动结束无人值守续跑")
+                return {"ok": True, "state": "completed", "summary": "全部任务已完成，无人值守续跑已自动结束"}
+            # No formal plan yet -> wake owner if owner has quota
+            target_member = owner or (allowed_members[0] if allowed_members else None)
+            target_task = None
+        else:
+            target_task = ready_tasks[0]
+            ass_name = str(target_task.get("assignee_name") or "").strip()
+            target_member = next((m for m in allowed_members if m["name"] == ass_name), None) or owner or (allowed_members[0] if allowed_members else None)
+
+        if not target_member:
+            return {"ok": False, "state": "no_member", "summary": "暂无可唤醒成员"}
+
+        sw_id = str(target_member.get("sw_id") or "")
+        if refresh_quota and sw_id and self.registry:
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, lambda: self.registry.refresh_quotas(sw_id=sw_id))
+        sw = self.db.get_software(sw_id) if sw_id else None
+        rd = evaluate_auto_resume_readiness(
+            sw.get("quota") if sw else None,
+            model_name=str(target_member.get("model") or ""),
+            reserve_floor_pct=reserve_pct,
+            now_ts=now,
+        )
+
+        if not rd.get("can_run"):
+            if not rd.get("recoverable") or rd.get("next_wake_at") is None:
+                msg_stop = f"已暂停无人值守续跑：{rd.get('reason') or '账号额度不可自动恢复'}"
+                self.stop_auto_continue(group_id, reason=msg_stop)
+                return {"ok": True, "state": "stopped_unrecoverable", "summary": msg_stop}
+            wake_at = float(rd["next_wake_at"])
+            clk_str = format_reset_clock_short(rd.get("reset_at") or wake_at, now_ts=now)
+            if target_task:
+                self.update_plan_item_api(
+                    group_id,
+                    target_task["id"],
+                    {
+                        "status": "waiting_quota",
+                        "blocker_reason": rd.get("reason") or f"等待额度恢复（{clk_str}）",
+                        "reason": "触及保底预留余量，暂挂等待官方额度恢复",
+                    },
+                    actor_name="系统",
+                )
+            fup = self.db.upsert_persistent_wakeup(
+                {
+                    "group_id": group_id,
+                    "member_id": target_member["id"],
+                    "member_name": target_member["name"],
+                    "title": f"额度恢复自动唤醒（@{target_member['name']}）",
+                    "interval_sec": max(60, int(wake_at - now)),
+                    "max_attempts": 16,
+                    "expected_action": "官方额度刷新高于保底线后自动唤醒继续推进任务",
+                    "last_probe_summary": f"{rd.get('reason')} · 预计 {clk_str} 自动唤醒",
+                    "next_run_at": wake_at,
+                    "trigger_kind": "quota_resume",
+                    "target_sw_id": sw_id,
+                    "target_plan_item_id": target_task["id"] if target_task else "",
+                    "meta": {"reserve_floor_pct": reserve_pct, "max_steps_per_wake": max_steps},
+                }
+            )
+            ac_next = dict(ac)
+            ac_next["next_wake_at"] = wake_at
+            ac_next["status_text"] = f"保底守护中（余 {rd.get('remaining_pct', '--')}% ≤ {reserve_pct}%），预计 {clk_str} 自动唤醒"
+            self.db.update_group(group_id, {"auto_continue": ac_next})
+            self.recompute_group_status(group_id)
+            return {"ok": True, "state": "waiting_quota", "followup": fup, "summary": ac_next["status_text"]}
+
+        # Quota is above reserve floor! Register/refresh persistent safety monitor & wake owner/target!
+        if target_task and target_task.get("status") == "waiting_quota":
+            self.update_plan_item_api(
+                group_id,
+                target_task["id"],
+                {"status": "todo", "blocker_reason": "", "reason": "账号额度已恢复，重新就绪"},
+                actor_name="系统",
+            )
+        fup = self.db.upsert_persistent_wakeup(
+            {
+                "group_id": group_id,
+                "member_id": (owner or target_member)["id"],
+                "member_name": (owner or target_member)["name"],
+                "title": "无人值守持续推进巡检",
+                "interval_sec": 300,
+                "max_attempts": 24,
+                "expected_action": "检查前置就绪任务与剩余额度，未达保底线则继续推进",
+                "last_probe_summary": f"额度充足（{rd.get('reason')}），持续推进中",
+                "next_run_at": now + 300.0,
+                "trigger_kind": "scheduled_plan",
+                "target_sw_id": sw_id,
+                "target_plan_item_id": target_task["id"] if target_task else "",
+                "meta": {
+                    "reserve_floor_pct": reserve_pct,
+                    "max_steps_per_wake": max_steps,
+                    "last_fired_at": now,
+                },
+            }
+        )
+        ac_next = dict(ac)
+        ac_next["next_wake_at"] = now + 300.0
+        ac_next["last_wake_at"] = now
+        ac_next["status_text"] = f"运行中（保底 {reserve_pct}% · 单次最多 {max_steps} 步）"
+        self.db.update_group(group_id, {"auto_continue": ac_next})
+        self.recompute_group_status(group_id)
+
+        if trigger_dispatch:
+            wake_target = owner or target_member
+            if wake_target and wake_target.get("state") not in ("running", "waiting_write", "waiting_approval"):
+                wake_prompt = build_quota_resume_wakeup_prompt(
+                    fup,
+                    ready_tasks=ready_tasks,
+                    quota_note=rd.get("reason") or trigger_reason,
+                    max_steps_per_wake=max_steps,
+                    reserve_floor_pct=reserve_pct,
+                )
+                t_w = asyncio.create_task(
+                    self._run_member_turn_pipeline(
+                        group_id=group_id,
+                        member_id=wake_target["id"],
+                        user_msg_ids=[],
+                        direct_texts=[wake_prompt],
+                        quote_obj=None,
+                        forwarded_msg_nos=[],
+                        brief=None,
+                        direct_from_user=False,
+                        followup_id=fup["id"],
+                    )
+                )
+                self._member_tasks[wake_target["id"]] = t_w
+        return {"ok": True, "state": "running", "followup": fup, "summary": f"已开启无人值守续跑（保底预留 {reserve_pct}% · {rd.get('reason')}）"}
+
     def manage_followup_item(self, group_id: str, fid: str, action: str) -> dict[str, Any]:
         f = self.db.get_followup(fid)
         if not f or f["group_id"] != group_id:
@@ -10026,12 +10505,51 @@ class V5Orchestrator:
         return {"ok": True, "group": self._enrich_group_for_client(updated) if updated else None}
 
     async def _process_due_followups(self) -> None:
-        """Run zero-token probes on due follow-up items and wake target member (or fallback to owner if offline)."""
+        """Run zero-token probes on due follow-up items and quota-aware persistent auto-resume wakeups."""
         now = time.time()
         for f in self.db.due_followups(now):
             gid = f["group_id"]
             grp = self.db.get_group(gid)
             if not grp or grp.get("archived") or grp.get("all_paused"):
+                continue
+
+            tkind = str(f.get("trigger_kind") or "probe_followup")
+            if tkind in ("quota_resume", "scheduled_plan"):
+                # Safety Guardrail 1: Explicit Opt-In required
+                ac = grp.get("auto_continue") if isinstance(grp.get("auto_continue"), dict) else {}
+                if not ac.get("enabled"):
+                    self.db.update_followup(f["id"], {"status": "paused", "last_probe_summary": "无人值守续跑已关闭"})
+                    continue
+                # Safety Guardrail 4: Deduplicate sleep/restart bursts & never override pending user approvals/cards
+                fmeta = dict(f.get("meta") or {})
+                if now - float(fmeta.get("last_fired_at") or 0) < 25.0:
+                    continue
+                if grp.get("pending_approval") or any(m.get("needs_me") for m in self.db.list_messages(gid)[-5:]):
+                    self.db.update_followup(
+                        f["id"],
+                        {
+                            "last_probe_summary": "检测到有待你亲自审批或确认的事项，已暂缓自动唤醒等待你处理",
+                            "next_run_at": now + 180.0,
+                        },
+                    )
+                    continue
+                if any(m.get("state") in ("running", "waiting_write", "waiting_approval") for m in (grp.get("members") or [])):
+                    self.db.update_followup(f["id"], {"next_run_at": now + 120.0})
+                    continue
+                # Safety Guardrail 3: Cap total wakeup attempts
+                used = int(f.get("attempts_used") or 0) + 1
+                max_a = int(f.get("max_attempts") or 16)
+                if used > max_a:
+                    self.stop_auto_continue(gid, reason=f"已达到无人值守最大唤醒次数上限（{max_a} 次），自动停止以保护额度")
+                    continue
+                self.db.update_followup(f["id"], {"attempts_used": used, "meta": {**fmeta, "last_fired_at": now}})
+                # Safety Guardrails 2 & 5: Refresh official quota, enforce reserve floor, wake with unchanged permissions
+                await self._schedule_or_run_unattended_step(
+                    gid,
+                    trigger_reason=f"第 {used}/{max_a} 次额度联动定时唤醒",
+                    refresh_quota=True,
+                    trigger_dispatch=True,
+                )
                 continue
             loop = asyncio.get_running_loop()
             probe_res = await loop.run_in_executor(

@@ -328,3 +328,26 @@ def check_followup_closing_action(
                     "summary": str(act.get("summary") or "已完成本次跟进回查").strip(),
                 }
     return None
+
+
+def build_quota_resume_wakeup_prompt(
+    followup: dict[str, Any],
+    *,
+    ready_tasks: list[dict[str, Any]],
+    quota_note: str = "",
+    max_steps_per_wake: int = 3,
+    reserve_floor_pct: int = 15,
+) -> str:
+    """Build a crisp wakeup prompt for unattended quota-aware plan continuation."""
+    task_lines = []
+    for t in (ready_tasks or [])[:4]:
+        who = t.get("assignee_name") or "待指派"
+        task_lines.append(f"- [{t.get('id', '')}] {t.get('title', '')}（执行人：@{who}）")
+    tasks_block = "\n".join(task_lines) if task_lines else "- 请先核对项目计划文档 `.unitable/plan/PLAN.md`，确认是否还有未完成任务。"
+    return (
+        f"【无人值守定时唤醒 · 额度已就绪】\n"
+        f"- 触发原因：{followup.get('title') or '额度恢复自动续跑'}（{quota_note or '剩余额度高于保底预留线'}）\n"
+        f"- 安全约束：本次唤醒最多自动推进 {max_steps_per_wake} 步，严格保留 {reserve_floor_pct}% 保底额度；绝不越权执行需要用户审批的危险命令或重大改计划。\n"
+        f"- 当前前置依赖已就绪的待推进任务：\n{tasks_block}\n"
+        f"请立即核对上述任务进展，派发或继续推进下一项；如全部完成请汇总交付结果，如遇需要用户拍板的事项请停下并等待用户确认。"
+    )

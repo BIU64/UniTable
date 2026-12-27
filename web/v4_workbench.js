@@ -1161,23 +1161,63 @@
       }
     }
 
-    // 3B. Continuous Follow-ups
+    // 3B. Continuous Follow-ups & Unattended Auto-Continue Status
+    const acBar = $("#auto-continue-status-bar");
+    if (acBar) {
+      const ac = g.auto_continue && typeof g.auto_continue === "object" ? g.auto_continue : {};
+      if (ac.enabled && !isArch) {
+        acBar.hidden = false;
+        acBar.innerHTML = `
+          <div class="auto-continue-bar-head">
+            <strong>无人值守续跑已开启（保底 ${Number(ac.reserve_floor_pct ?? 15)}%）</strong>
+            <span class="inline-btns" style="gap:4px">
+              <button type="button" class="ghost-xs-btn ac-tune-btn">调整</button>
+              <button type="button" class="warn-xs-btn ac-stop-btn">停止续跑</button>
+            </span>
+          </div>
+          <div class="mcard-meta">${esc(ac.status_text || "运行中，额度恢复后将自动唤醒继续推进")}</div>
+        `;
+        $(".ac-tune-btn", acBar)?.addEventListener("click", (ev) => {
+          withInlineFeedback(ev.currentTarget, { busyText: "发起中…", doneText: "✓ 已发卡片", holdMs: 800 }, async () => {
+            await api(`/api/groups/${g.id}/auto-continue/propose`, { method: "POST", body: { reason: "调整无人值守续跑的保底预留余量或参与成员" } });
+            toast("已在群聊中发出无人值守设置确认卡");
+          });
+        });
+        $(".ac-stop-btn", acBar)?.addEventListener("click", (ev) => {
+          withInlineFeedback(ev.currentTarget, { busyText: "停止中…", doneText: "✓ 已停止", holdMs: 900 }, async () => {
+            const r = await api(`/api/groups/${g.id}/auto-continue/stop`, { method: "POST", body: {} });
+            if (r.group) syncUpdatedGroup(r.group);
+            toast("已停止本组无人值守自动续跑");
+          });
+        });
+      } else {
+        acBar.hidden = true;
+        acBar.innerHTML = "";
+      }
+    }
+
     const fupBox = $("#followups-list-box");
     if (fupBox) {
       const fups = Array.isArray(g.followups) ? g.followups : [];
       if (fups.length === 0) {
         fupBox.className = "followups-list-box muted-note";
-        fupBox.textContent = "暂无持续跟进回查任务；耗时编译、服务监听或定时检查可在此登记，平时不占模型额度。";
+        fupBox.textContent = "暂无持续跟进回查任务；耗时编译、服务监听、或输入 /持续完成 登记的额度恢复定时唤醒都会展示在这里。";
       } else {
         fupBox.className = "followups-list-box form-stack";
         fupBox.innerHTML = "";
         fups.forEach((f) => {
           const stMeta = FOLLOWUP_STATUS_META[f.status] || FOLLOWUP_STATUS_META.active;
+          const kindTag =
+            f.trigger_kind === "quota_resume"
+              ? `<span class="fup-kind-pill">额度恢复唤醒 · 重启有效</span>`
+              : f.trigger_kind === "scheduled_plan"
+                ? `<span class="fup-kind-pill">无人值守巡检 · 重启有效</span>`
+                : "";
           const row = document.createElement("div");
           row.className = `followup-row is-${esc(f.status || "active")}`;
           row.innerHTML = `
             <div class="mcard-top">
-              <strong>${esc(f.title || "持续跟进项")}</strong>
+              <span class="inline-btns" style="gap:5px"><strong>${esc(f.title || "持续跟进项")}</strong>${kindTag}</span>
               <span class="fup-badge ${stMeta.cls}">${esc(stMeta.label)}</span>
             </div>
             <div class="mcard-meta">

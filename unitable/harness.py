@@ -1112,6 +1112,7 @@ KNOWN_ACTION_TYPES = {
     "run_isolated_comparison",
     "schedule_followup",
     "resolve_followup",
+    "propose_auto_continue",
     "handoff_fresh_session",
     "attach_checklists",
     "create_temp_member",

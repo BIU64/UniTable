@@ -1095,3 +1095,170 @@ def summarize_softwares_quota_for_agent(
         "items": items,
         "text": "\n".join(lines) if lines else "- 当前暂无已连接的 AI 软件。",
     }
+
+
+QUOTA_WAKE_BUFFER_SEC = 45
+
+
+def evaluate_auto_resume_readiness(
+    raw_quota: dict[str, Any] | None,
+    *,
+    model_name: str = "",
+    reserve_floor_pct: int | None = None,
+    now_ts: float | None = None,
+) -> dict[str, Any]:
+    """Evaluate whether an account may run unattended right now or must wait for its official reset window."""
+    now = float(now_ts if now_ts is not None else time.time())
+    q = evaluate_quota_view(raw_quota, now_ts=now)
+    floor = clamp_reserve_floor_pct(
+        reserve_floor_pct if reserve_floor_pct is not None else q.get("reserve_floor_pct", DEFAULT_RESERVE_FLOOR_PCT)
+    )
+    q_kind = str(q.get("quota_kind") or "unsupported")
+
+    # Unsupported softwares: still respect any recent parsed rate-limit cooldown timestamp if present
+    if not q.get("supported"):
+        raw_rst = parse_timestamp((raw_quota or {}).get("next_reset_at"), now_ts=now)
+        if raw_rst is not None and raw_rst > now:
+            return {
+                "can_run": False,
+                "supported": False,
+                "quota_kind": q_kind,
+                "reserve_floor_pct": floor,
+                "remaining_pct": None,
+                "pool_name": "",
+                "next_wake_at": round(raw_rst + QUOTA_WAKE_BUFFER_SEC, 2),
+                "reset_at": raw_rst,
+                "recoverable": True,
+                "reason": f"该账号近期触发限流，预计 {format_reset_clock_short(raw_rst, now_ts=now)} 后恢复",
+            }
+        return {
+            "can_run": True,
+            "supported": False,
+            "quota_kind": q_kind,
+            "reserve_floor_pct": floor,
+            "remaining_pct": None,
+            "pool_name": "",
+            "next_wake_at": None,
+            "reset_at": None,
+            "recoverable": True,
+            "reason": "该软件暂不支持官方额度监测，按正常调度执行",
+        }
+
+    if q_kind == "wallet_balance":
+        if q.get("state") == "exhausted":
+            return {
+                "can_run": False,
+                "supported": True,
+                "quota_kind": q_kind,
+                "reserve_floor_pct": floor,
+                "remaining_pct": 0,
+                "pool_name": "",
+                "next_wake_at": None,
+                "reset_at": None,
+                "recoverable": False,
+                "reason": "账户余额已耗尽，充值后才可恢复续跑",
+            }
+        return {
+            "can_run": True,
+            "supported": True,
+            "quota_kind": q_kind,
+            "reserve_floor_pct": floor,
+            "remaining_pct": None,
+            "pool_name": "",
+            "next_wake_at": None,
+            "reset_at": None,
+            "recoverable": True,
+            "reason": f"账户余额可用（{q.get('balance_text') or '正常'}）",
+        }
+
+    if q_kind == "rpm_header":
+        if q.get("state") == "exhausted":
+            rst = parse_timestamp(q.get("next_reset_at"), now_ts=now)
+            wake_ts = round((rst if rst and rst > now else now + 60.0) + QUOTA_WAKE_BUFFER_SEC, 2)
+            return {
+                "can_run": False,
+                "supported": True,
+                "quota_kind": q_kind,
+                "reserve_floor_pct": floor,
+                "remaining_pct": 0,
+                "pool_name": "",
+                "next_wake_at": wake_ts,
+                "reset_at": rst,
+                "recoverable": True,
+                "reason": f"接口速率限流中，预计 {format_reset_clock_short(rst or wake_ts, now_ts=now)} 恢复",
+            }
+        return {
+            "can_run": True,
+            "supported": True,
+            "quota_kind": q_kind,
+            "reserve_floor_pct": floor,
+            "remaining_pct": None,
+            "pool_name": "",
+            "next_wake_at": None,
+            "reset_at": None,
+            "recoverable": True,
+            "reason": "接口速率窗口可用",
+        }
+
+    # `window_pct`: pick matching model pool (e.g. Antigravity Gemini vs Claude/GPT) or top-level window
+    pool = match_pool_for_model(q, model_name=model_name)
+    src = pool if isinstance(pool, dict) else q
+    pool_name = str(src.get("name") or "") if isinstance(pool, dict) else ""
+
+    rem_5h = src.get("remaining_5h_pct")
+    rem_7d = src.get("remaining_7d_pct")
+    rst_5h = parse_timestamp(src.get("resets_5h_at"), now_ts=now)
+    rst_7d = parse_timestamp(src.get("resets_7d_at"), now_ts=now)
+    dis_5h = bool(src.get("five_hour_disabled"))
+
+    # Check weekly bottleneck first (including 5h disabled by weekly exhaustion)
+    if (rem_7d is not None and int(rem_7d) <= floor) or dis_5h:
+        bottleneck_rem = int(rem_7d) if rem_7d is not None else 0
+        rst = rst_7d if (rst_7d is not None and rst_7d > now) else parse_timestamp(src.get("next_reset_at") or q.get("next_reset_at"), now_ts=now)
+        wake_ts = round(rst + QUOTA_WAKE_BUFFER_SEC, 2) if (rst is not None and rst > now) else round(now + 1800.0, 2)
+        pool_pfx = f"「{pool_name}」" if pool_name else ""
+        return {
+            "can_run": False,
+            "supported": True,
+            "quota_kind": q_kind,
+            "reserve_floor_pct": floor,
+            "remaining_pct": bottleneck_rem,
+            "pool_name": pool_name,
+            "next_wake_at": wake_ts,
+            "reset_at": rst,
+            "recoverable": True,
+            "reason": f"{pool_pfx}7 天额度剩余 {bottleneck_rem}%（已触及 {floor}% 保底预留线），预计 {format_reset_clock_short(rst or wake_ts, now_ts=now)} 后恢复",
+        }
+
+    if rem_5h is not None and int(rem_5h) <= floor:
+        bottleneck_rem = int(rem_5h)
+        rst = rst_5h if (rst_5h is not None and rst_5h > now) else parse_timestamp(src.get("next_reset_at") or q.get("next_reset_at"), now_ts=now)
+        wake_ts = round(rst + QUOTA_WAKE_BUFFER_SEC, 2) if (rst is not None and rst > now) else round(now + 900.0, 2)
+        pool_pfx = f"「{pool_name}」" if pool_name else ""
+        return {
+            "can_run": False,
+            "supported": True,
+            "quota_kind": q_kind,
+            "reserve_floor_pct": floor,
+            "remaining_pct": bottleneck_rem,
+            "pool_name": pool_name,
+            "next_wake_at": wake_ts,
+            "reset_at": rst,
+            "recoverable": True,
+            "reason": f"{pool_pfx}5 小时额度剩余 {bottleneck_rem}%（已触及 {floor}% 保底预留线），预计 {format_reset_clock_short(rst or wake_ts, now_ts=now)} 后恢复",
+        }
+
+    vals = [int(x) for x in (rem_5h, rem_7d) if x is not None]
+    eff_rem = min(vals) if vals else None
+    return {
+        "can_run": True,
+        "supported": True,
+        "quota_kind": q_kind,
+        "reserve_floor_pct": floor,
+        "remaining_pct": eff_rem,
+        "pool_name": pool_name,
+        "next_wake_at": None,
+        "reset_at": None,
+        "recoverable": True,
+        "reason": f"剩余额度 {eff_rem}%（高于 {floor}% 保底线，可继续推进）" if eff_rem is not None else "额度窗口正常可用",
+    }

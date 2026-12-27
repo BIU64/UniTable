@@ -2221,6 +2221,20 @@ class V5AppServer:
             if len(segs) == 5 and segs[3] == "followups" and method == "PATCH":
                 return 200, self.orch.manage_followup_item(gid, segs[4], str(body.get("action") or "pause"))
 
+            # Phase 3: Quota-Aware Unattended Auto-Continue (`/持续完成` & `/停止持续完成`)
+            if len(segs) == 5 and segs[3] == "auto-continue" and segs[4] == "propose" and method == "POST":
+                res_ac = self.orch.propose_auto_continue_card(
+                    gid,
+                    initiated_by_name=str(body.get("initiated_by") or "我"),
+                    reason=str(body.get("reason") or ""),
+                    default_reserve_pct=body.get("reserve_floor_pct", 15),
+                )
+                return (200 if res_ac.get("ok") else 400), res_ac
+
+            if len(segs) == 5 and segs[3] == "auto-continue" and segs[4] == "stop" and method == "POST":
+                res_st = self.orch.stop_auto_continue(gid, reason=str(body.get("reason") or "已由你手动停止无人值守续跑"))
+                return (200 if res_st.get("ok") else 400), res_st
+
             # Undo Auto-Decision (`S03` Ch 8)
             if len(segs) == 5 and segs[3] == "undo-preview" and method == "GET":
                 return 200, self.orch.preview_undo_decision(gid, segs[4])
