@@ -305,6 +305,8 @@ class TestS16IntegrationsAndFlow(unittest.TestCase):
         self.assertIn("原软件自身控制", reason_ro)
 
     def test_02_registry_discovers_workbuddy_doubao_and_google_flow(self) -> None:
+        from unitable.external_tools import ExternalToolsManager
+
         with tempfile.TemporaryDirectory() as tmp:
             db = UniTableDB(pathlib.Path(tmp))
             try:
@@ -313,12 +315,12 @@ class TestS16IntegrationsAndFlow(unittest.TestCase):
                 by_id = {s["id"]: s for s in softwares}
                 self.assertIn("workbuddy", by_id)
                 self.assertIn("doubao-work", by_id)
-                self.assertIn("google-flow", by_id)
-                self.assertEqual(by_id["google-flow"]["kind"], "web_browser")
-                self.assertEqual(
-                    by_id["google-flow"]["extra"].get("target_url"),
-                    "https://labs.google/fx/tools/flow",
-                )
+                self.assertNotIn("google-flow", by_id)
+                # Google Flow now lives in External Software Tools (`web_tool`)
+                ext = ExternalToolsManager(db)
+                flow = ext.web_tools.get_web_tool("google_flow")
+                self.assertIsNotNone(flow)
+                self.assertEqual(flow["target_url"], "https://labs.google/fx/tools/flow")
             finally:
                 db.close()
 

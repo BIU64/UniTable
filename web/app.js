@@ -2776,6 +2776,9 @@
     STATE.cardsIndex = data.cards_index || [];
     STATE.toolsCatalog = data.tools_catalog || null;
     STATE.wechatOpenclaw = data.wechat_openclaw || null;
+    STATE.browserBridge = data.browser_bridge || null;
+    STATE.webTools = Array.isArray(data.web_tools) ? data.web_tools : [];
+    STATE.externalJobs = Array.isArray(data.external_jobs) ? data.external_jobs : [];
     STATE.userComm = data.user_comm || null;
     STATE.assets = data.assets || { checklists: [], member_templates: [], model_intelligence: [] };
     STATE.modelProfiles = data.model_profiles || [];
@@ -3660,9 +3663,26 @@
       }
       case "external_tools_updated": {
         if (ev.wechat) STATE.wechatOpenclaw = ev.wechat;
+        if (ev.browser_bridge) STATE.browserBridge = ev.browser_bridge;
+        if (Array.isArray(ev.web_tools)) STATE.webTools = ev.web_tools;
         if (STATE.view === "settings") {
           window.UniTableWorkbench?.renderToolsCenter();
           if (STATE.activeSettingsSection === "notifications") renderUserCommSettings();
+        }
+        break;
+      }
+      case "external_job_updated": {
+        if (ev.job && ev.job.id) {
+          if (!Array.isArray(STATE.externalJobs)) STATE.externalJobs = [];
+          const idx = STATE.externalJobs.findIndex((j) => j.id === ev.job.id);
+          if (idx >= 0) STATE.externalJobs[idx] = ev.job;
+          else STATE.externalJobs.unshift(ev.job);
+          if (STATE.view === "group" && STATE.activeGroupId === ev.job.group_id) {
+            renderGroupExternalJobs();
+          }
+          if (STATE.view === "settings") {
+            window.UniTableWorkbench?.renderToolsCenter();
+          }
         }
         break;
       }
@@ -5010,6 +5030,139 @@
       return wrap;
     }
 
+    if (c.card_kind === "external_job_card") {
+      const st = String(c.status || "queued");
+      const stLabelMap = {
+        queued: "等待提交",
+        submitting: "正在提交到网页",
+        running: "网页处理中",
+        needs_user_action: "需要你手动处理",
+        completed: "已完成",
+        failed: "未成功",
+        cancelled: "已取消",
+      };
+      const stClsMap = {
+        queued: "is-running",
+        submitting: "is-running",
+        running: "is-running",
+        needs_user_action: "is-warn",
+        completed: "is-done",
+        failed: "is-error",
+        cancelled: "is-muted",
+      };
+      const stLabel = c.status_label || stLabelMap[st] || st;
+      const stCls = stClsMap[st] || "is-muted";
+      const isLive = ["queued", "submitting", "running"].includes(st);
+      const isPaused = st === "needs_user_action";
+      const isFailed = st === "failed" || st === "cancelled";
+      const outFiles = Array.isArray(c.output_files) ? c.output_files : [];
+      const elapsedSec =
+        c.started_ts && (isLive || isPaused)
+          ? Math.max(1, Math.floor(Date.now() / 1000 - Number(c.started_ts)))
+          : 0;
+      const elapsedTxt =
+        elapsedSec >= 60
+          ? `已等待 ${Math.floor(elapsedSec / 60)} 分 ${elapsedSec % 60} 秒`
+          : elapsedSec > 0
+            ? `已等待 ${elapsedSec} 秒`
+            : "";
+
+      wrap.classList.add("ext-job-card");
+      wrap.innerHTML = `
+        <div class="side-card-head-flex">
+          <div class="inline-btns" style="gap:6px">
+            <strong class="card-head-title">${esc(c.title || "外部网页任务")}</strong>
+            <span class="tool-id-pill">${esc(c.tool_name || c.tool_id || "外部网页工具")}</span>
+          </div>
+          <span class="ext-job-pill ${stCls}">${esc(stLabel)}</span>
+        </div>
+        <div class="mcard-meta" style="margin-top:4px">
+          ${esc(c.progress_text || "后台持续监视进展中…")}${elapsedTxt ? ` · ${esc(elapsedTxt)}` : ""}
+        </div>
+        ${
+          isPaused && c.user_action_reason
+            ? `<div class="ext-job-alert is-warn"><strong>需要你手动处理：</strong>${esc(c.user_action_reason)}</div>`
+            : ""
+        }
+        ${
+          c.error_text
+            ? `<div class="ext-job-alert is-error"><strong>执行未成功：</strong>${esc(c.error_text)}</div>`
+            : ""
+        }
+        ${
+          c.prompt_text
+            ? `<details class="thought-fold" style="margin-top:6px">
+                 <summary>查看本次提交的提示词</summary>
+                 <div class="ext-job-prompt-box">${esc(c.prompt_text)}</div>
+               </details>`
+            : ""
+        }
+        ${
+          outFiles.length
+            ? `<div class="ext-job-files">
+                 <div class="mcard-meta"><strong>已自动取回本协作组的成品文件（${outFiles.length}）：</strong></div>
+                 <div class="inline-btns" style="flex-wrap:wrap;margin-top:4px">
+                   ${outFiles
+                     .map(
+                       (fp) =>
+                         `<button type="button" class="secondary-xs-btn ext-job-open-file" data-rel-path="${esc(fp)}">打开 ${esc(String(fp).split("/").pop() || fp)}</button>`
+                     )
+                     .join("")}
+                 </div>
+               </div>`
+            : ""
+        }
+        <div class="card-actions" style="margin-top:8px"></div>
+      `;
+
+      $$(".ext-job-open-file", wrap).forEach((fb) => {
+        fb.addEventListener("click", () => {
+          const rp = fb.dataset.relPath || "";
+          if (rp && onOpenRelPath) onOpenRelPath(rp);
+        });
+      });
+
+      const actBox = $(".card-actions", wrap);
+      const jid = String(c.job_id || "");
+      const addJobBtn = (label, cls, endpoint, okMsg) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = cls;
+        b.textContent = label;
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          try {
+            const r = await api(`/api/external-tools/jobs/${encodeURIComponent(jid)}/${endpoint}`, { method: "POST", body: {} });
+            if (r && r.ok === false) {
+              toast(r.error || "操作失败", 4500);
+            } else if (okMsg) {
+              toast(r?.note || okMsg);
+            }
+          } catch (err) {
+            toast(err?.message || "操作失败", 4500);
+          } finally {
+            b.disabled = false;
+          }
+        });
+        actBox.appendChild(b);
+      };
+
+      if (jid) {
+        addJobBtn("切到网页查看", isPaused ? "primary-xs-btn" : "secondary-xs-btn", "focus", "已切换到对应 Chrome 网页标签");
+        if (isPaused) {
+          addJobBtn("处理好了，继续", "primary-xs-btn", "resume", "已恢复监视外部网页任务");
+        }
+        if (isLive || isPaused) {
+          addJobBtn("立刻刷新进度", "ghost-xs-btn", "refresh", "已检查网页最新状态");
+          addJobBtn("取消监视", "ghost-xs-btn", "cancel", "已取消该外部任务监视");
+        }
+        if (isFailed) {
+          addJobBtn("重试提交", "secondary-xs-btn", "retry", "已重新提交外部网页任务");
+        }
+      }
+      return wrap;
+    }
+
     if (c.card_kind === "action_confirm_card") {
       const riskMap = {
         draft: { cls: "is-draft", label: "草稿写入" },
@@ -6298,6 +6451,7 @@
       "rating_card",
       "sandbox_preview",
       "external_send_card",
+      "external_job_card",
       "action_confirm_card",
       "diff_review_card",
       "resource_picker_card",
@@ -8418,6 +8572,7 @@
       "rating_card",
       "sandbox_preview",
       "external_send_card",
+      "external_job_card",
       "action_confirm_card",
       "diff_review_card",
       "resource_picker_card",
@@ -14243,10 +14398,83 @@
     }
   }
 
+  function renderGroupExternalJobs() {
+    const sec = $("#external-jobs-sec-box");
+    const box = $("#external-jobs-list-box");
+    const g = currentGroup();
+    if (!sec || !box || !g) return;
+    const jobs = (STATE.externalJobs || []).filter((j) => j.group_id === g.id);
+    if (!jobs.length) {
+      sec.hidden = true;
+      return;
+    }
+    sec.hidden = false;
+    const stLabelMap = {
+      queued: "等待提交",
+      submitting: "正在提交",
+      running: "网页处理中",
+      needs_user_action: "需你处理",
+      completed: "已完成",
+      failed: "未成功",
+      cancelled: "已取消",
+    };
+    box.className = "form-stack";
+    box.innerHTML = jobs
+      .slice(0, 6)
+      .map((j) => {
+        const st = String(j.status || "queued");
+        const pillCls =
+          st === "completed"
+            ? "is-done"
+            : st === "needs_user_action"
+              ? "is-warn"
+              : st === "failed"
+                ? "is-error"
+                : ["queued", "submitting", "running"].includes(st)
+                  ? "is-running"
+                  : "is-muted";
+        return `
+          <div class="ext-job-mini-row" data-job-id="${esc(j.id)}">
+            <div class="side-card-head-flex">
+              <strong>${esc(j.title || j.tool_name)}</strong>
+              <span class="ext-job-pill ${pillCls}">${esc(stLabelMap[st] || st)}</span>
+            </div>
+            <div class="mcard-meta">${esc(j.tool_name || j.tool_id)} · ${esc(j.progress_text || "")}</div>
+            <div class="inline-btns" style="margin-top:4px">
+              <button type="button" class="ghost-xs-btn js-mini-job-focus">切到网页</button>
+              ${["queued", "submitting", "running", "needs_user_action"].includes(st) ? `<button type="button" class="ghost-xs-btn js-mini-job-refresh">刷新</button>` : ""}
+              ${(j.output_files || []).length ? `<button type="button" class="secondary-xs-btn js-mini-job-file" data-rel-path="${esc(j.output_files[0])}">看成品</button>` : ""}
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+    $$(".ext-job-mini-row", box).forEach((row) => {
+      const jid = row.dataset.jobId || "";
+      $(".js-mini-job-focus", row)?.addEventListener("click", async () => {
+        const r = await api(`/api/external-tools/jobs/${encodeURIComponent(jid)}/focus`, { method: "POST", body: {} });
+        toast(r?.ok === false ? r.error || "切换失败" : r?.note || "已切换到对应 Chrome 标签");
+      });
+      $(".js-mini-job-refresh", row)?.addEventListener("click", async () => {
+        await api(`/api/external-tools/jobs/${encodeURIComponent(jid)}/refresh`, { method: "POST", body: {} });
+        toast("已刷新外部任务最新进展");
+      });
+      $(".js-mini-job-file", row)?.addEventListener("click", (e) => {
+        const rp = e.currentTarget.dataset.relPath || "";
+        if (rp) {
+          STATE.rightCollapsed = false;
+          switchRightGroupTab("files");
+          loadAndShowFile(rp, "read");
+        }
+      });
+    });
+  }
+
   function renderGroupPlanTab() {
     const g = currentGroup();
     if (!g) return;
     $("#side-goal-text").textContent = g.goal || "未设置主目标";
+    renderGroupExternalJobs();
 
     const pmBox = $("#pm-board-box");
     if (pmBox) {
@@ -14933,15 +15161,16 @@
     const availModes = (sw.extra && sw.extra.available_modes) || [];
     const availHosts = (sw.extra && sw.extra.available_hosts) || [];
     const curMode = (sw.extra && sw.extra.preferred_mode) || sw.kind;
-    const curHost = (sw.extra && sw.extra.browser_host) || "antigravity_browser";
+    const curHost = (sw.extra && sw.extra.browser_host) || "chrome_daily_cdp";
     const modeLabelMap = {
       acp: "后台标准协议连接（推荐）",
       desktop_cdp: "连接桌面软件聊天框",
       pty_cli: "连接官方终端工具",
     };
     const hostLabelMap = {
-      antigravity_browser: "复用 Antigravity 内置浏览器（推荐）",
-      local_chrome_cdp: "本机独立浏览器窗口",
+      chrome_daily_cdp: "直连日常 Chrome（推荐，免重登）",
+      local_chrome_cdp: "共享独立 Chrome 窗口（共用 Google 登录）",
+      antigravity_browser: "复用 Antigravity 内置浏览器（旧模式）",
     };
     const loginBtnLabel =
       sw.kind === "desktop_cdp"
@@ -15028,7 +15257,7 @@
       ${
         availHosts.length > 1
           ? `<label class="form-field">
-               <span>浏览器执行环境</span>
+               <span>浏览器连接方式</span>
                <select class="sw-browser-host-sel">
                  ${availHosts.map((h) => `<option value="${esc(h)}" ${h === curHost ? "selected" : ""}>${esc(hostLabelMap[h] || h)}</option>`).join("")}
                </select>
@@ -17690,10 +17919,9 @@
         const wid = wb.dataset.webPreset;
         const w = (STATE.webToolPresets || []).find((x) => x.id === wid);
         $("#sel-msw-kind").value = "web_browser";
-        $("#inp-msw-name").value = (w && w.name) || "Google Flow";
-        $("#inp-msw-path").value = (w && w.target_url) || "https://labs.google/fx/tools/flow";
-        $("#inp-msw-models").value = ((w && w.models) || ["flow-veo-video", "flow-imagen-scene"]).join(", ");
-        toast("已填入网页工具配置，保存后可直接选择浏览器环境调用并取回生成文件");
+        $("#inp-msw-name").value = (w && w.name) || "网页工具";
+        $("#inp-msw-path").value = (w && w.target_url) || "";
+        $("#inp-msw-models").value = ((w && w.models) || ["default"]).join(", ");
       });
     });
     if ($("#btn-msw-fetch-models")) {
@@ -17739,6 +17967,24 @@
       renderSoftwareManager();
       await renderGlobalSettingsModal();
       toast("已添加并更新连接列表");
+    });
+
+    $("#btn-refresh-ext-jobs")?.addEventListener("click", async () => {
+      const g = currentGroup();
+      if (!g) return;
+      const jobs = (STATE.externalJobs || []).filter(
+        (j) => j.group_id === g.id && ["queued", "submitting", "running", "needs_user_action"].includes(j.status)
+      );
+      for (const j of jobs) {
+        await api(`/api/external-tools/jobs/${encodeURIComponent(j.id)}/refresh`, { method: "POST", body: {} });
+      }
+      const r = await api(`/api/external-tools/jobs?group_id=${encodeURIComponent(g.id)}`);
+      if (Array.isArray(r.jobs)) {
+        const others = (STATE.externalJobs || []).filter((j) => j.group_id !== g.id);
+        STATE.externalJobs = [...r.jobs, ...others];
+        renderGroupExternalJobs();
+      }
+      toast("已刷新当前协作组外部网页任务进展");
     });
 
     // Group Header Controls

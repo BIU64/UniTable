@@ -2246,15 +2246,22 @@ class V5Orchestrator:
         elif perm_type == "external_tool":
             if req_val not in ("authorize", "revoke"):
                 return None, "external_tool 仅支持 authorize 或 revoke。"
-            target_label = "微信通道" if connector_id == "wechat_openclaw" else connector_id
-            is_auth_now = bool(self.external_tools and self.external_tools.is_scope_authorized(grp["id"]))
+            if connector_id == "wechat_openclaw":
+                target_label = "微信通道"
+                is_auth_now = bool(self.external_tools and self.external_tools.is_scope_authorized(grp["id"]))
+            else:
+                wt_obj = self.external_tools.web_tools.get_web_tool(connector_id) if self.external_tools else None
+                target_label = str((wt_obj or {}).get("name_zh") or connector_id)
+                is_auth_now = bool(
+                    self.external_tools and self.external_tools.web_tools.is_web_tool_authorized(connector_id, grp["id"])
+                )
             if req_val == "authorize" and is_auth_now:
                 return None, f"协作组「{grp['name']}」已获得「{target_label}」授权，无需重复申请。"
             if req_val == "revoke" and not is_auth_now:
                 return None, f"协作组「{grp['name']}」当前未开启「{target_label}」授权，无需收回。"
             from_val = "authorize" if is_auth_now else "revoke"
-            from_label = "已授权使用微信通道" if is_auth_now else "未授权使用微信通道"
-            to_label = ext_cn.get(req_val, req_val)
+            from_label = f"已授权使用{target_label}" if is_auth_now else f"未授权使用{target_label}"
+            to_label = f"授权使用{target_label}" if req_val == "authorize" else f"收回{target_label}授权"
             if req_val == "revoke":
                 force_persistent = True
         else:
@@ -2403,19 +2410,27 @@ class V5Orchestrator:
                 duration_mode = "persistent"
                 dur_cn = "后续持久生效"
             if duration_mode == "persistent":
-                res_wx = self.external_tools.set_group_wechat_authorization(gid, authorized=(to_val == "authorize"))
-                if not res_wx.get("ok"):
-                    return {"ok": False, "error": res_wx.get("error") or "微信通道授权修改失败"}
+                if connector_id == "wechat_openclaw":
+                    res_ext = self.external_tools.set_group_wechat_authorization(gid, authorized=(to_val == "authorize"))
+                else:
+                    res_ext = self.external_tools.web_tools.set_group_web_tool_authorization(
+                        connector_id, gid, authorized=(to_val == "authorize")
+                    )
+                if not res_ext.get("ok"):
+                    return {"ok": False, "error": res_ext.get("error") or "外部工具授权修改失败"}
                 self._pending_temp_ext_grants.pop(gid, None)
             else:
-                self.external_tools.grant_temp_scope_authorization(gid, reason=reason)
+                if connector_id == "wechat_openclaw":
+                    self.external_tools.grant_temp_scope_authorization(gid, reason=reason)
+                else:
+                    self.external_tools.web_tools.grant_temp_web_tool_authorization(connector_id, gid, reason=reason)
                 self._pending_temp_ext_grants[gid] = {
                     "group_id": gid,
                     "group_name": grp["name"],
                     "connector_id": connector_id,
                     "reason": reason,
                 }
-            notice_text = f"【已按用户确认调整权限】本协作组已调整外部通道权限：「{to_label}」（{dur_cn}）。"
+            notice_text = f"【已按用户确认调整权限】本协作组已调整外部工具权限：「{to_label}」（{dur_cn}）。"
         else:
             return {"ok": False, "error": "未知的权限调整类型。"}
 
@@ -4674,8 +4689,13 @@ class V5Orchestrator:
                 self.user_comm.revoke_temp_direct_contact(member_id)
                 reverted_notes.append(f"成员「{member['name']}」的本次临时直联权限已自动收回")
             if active_temp_ext and self.external_tools:
-                self.external_tools.revoke_temp_scope_authorization(group_id)
-                reverted_notes.append("本协作组的本次临时微信通道授权已自动收回")
+                ext_cid = str(active_temp_ext.get("connector_id") or "wechat_openclaw")
+                if ext_cid == "wechat_openclaw":
+                    self.external_tools.revoke_temp_scope_authorization(group_id)
+                    reverted_notes.append("本协作组的本次临时微信通道授权已自动收回")
+                else:
+                    self.external_tools.web_tools.revoke_temp_web_tool_authorization(group_id, ext_cid)
+                    reverted_notes.append(f"本协作组的本次临时外部网页工具（{ext_cid}）授权已自动收回")
             if reverted_notes:
                 rev_txt = "；".join(reverted_notes) + "。"
                 grp_rev = self.db.get_group(group_id) or grp
@@ -6136,6 +6156,101 @@ class V5Orchestrator:
                             }
                         )
                         self._append_and_emit_message(grp, w_notice)
+
+            # 9.5a External Web Tools (`external_web_tool_run` / `external_web_tool_cancel`)
+            elif atype == "external_web_tool_run":
+                if not self.external_tools:
+                    err_wt = "外部网页工具引擎尚未启用。"
+                    wt_res = {"mode": "blocked", "error": err_wt}
+                else:
+                    wt_res = self.external_tools.web_tools.evaluate_agent_web_tool_call(
+                        group_id=group_id,
+                        tool_id=str(act.get("toolId") or act.get("tool_id") or "google_flow"),
+                        actor_member_id=owner["id"],
+                        actor_name=owner["name"],
+                        title=str(act.get("title") or ""),
+                        prompt_text=str(act.get("prompt") or act.get("promptText") or ""),
+                        reference_file=str(act.get("referenceFile") or act.get("reference_file") or ""),
+                        extra_params=act.get("params") if isinstance(act.get("params"), dict) else None,
+                        reason=str(act.get("reason") or ""),
+                    )
+                if wt_res.get("mode") == "execute_now":
+                    jreq = wt_res["job_request"]
+                    await self.external_tools.web_tools.start_web_tool_job(**jreq)
+                elif wt_res.get("mode") == "needs_confirm":
+                    ext_card = wt_res["card"]
+                    cur_om = self.db.get_message(owner_msg["id"]) or owner_msg
+                    if cur_om.get("card"):
+                        c_msg = self.db.add_message(
+                            {
+                                "group_id": group_id,
+                                "sender_id": owner["id"],
+                                "sender_name": owner["name"],
+                                "sender_role": owner.get("role_title") or "",
+                                "kind": "text",
+                                "needs_me": True,
+                                "text": f"准备调用外部网页工具「{ext_card.get('target_app','')}」，请核对并确认提示词后提交：",
+                                "card": ext_card,
+                            }
+                        )
+                        self._append_and_emit_message(grp, c_msg)
+                    else:
+                        upd_wt = self.db.update_message(owner_msg["id"], {"card": ext_card, "needs_me": True})
+                        self.emit("message_updated", {"group_id": group_id, "message": upd_wt})
+                    self.notify_system("cards", f"{grp['name']} 待确认外部网页任务", ext_card.get("title") or "", group_id)
+                    self.recompute_group_status(group_id)
+                elif wt_res.get("mode") == "unauthorized":
+                    tool_obj = wt_res.get("tool") or {}
+                    tid_req = str(tool_obj.get("id") or act.get("toolId") or "google_flow")
+                    tname_req = str(tool_obj.get("name_zh") or tid_req)
+                    resume_desc = f"调用外部网页工具「{tname_req}」执行任务「{str(act.get('title') or '').strip() or '创作任务'}」"
+                    wt_perm_card, _ = self._build_permission_change_confirm_card(
+                        {
+                            "targetGroup": group_id,
+                            "permissionType": "external_tool",
+                            "requestedValue": "authorize",
+                            "connectorId": tid_req,
+                            "durationMode": "once",
+                            "reason": f"本协作组尚未开启外部网页工具「{tname_req}」的调用授权，确认后可提交当前任务",
+                            "resumeInstruction": resume_desc,
+                        },
+                        default_group_id=group_id,
+                        default_member_name=owner["name"],
+                        proposer=owner["name"],
+                    )
+                    if wt_perm_card:
+                        p_msg = self.db.add_message(
+                            {
+                                "group_id": group_id,
+                                "sender_id": "system",
+                                "sender_name": "权限调整申请",
+                                "kind": "text",
+                                "needs_me": True,
+                                "text": f"当前协作组尚未获得外部网页工具「{tname_req}」授权，已拦截本次调用。如需放行，请在下方确认：",
+                                "card": wt_perm_card,
+                            }
+                        )
+                        self._append_and_emit_message(grp, p_msg)
+                        self.notify_system("cards", f"{grp['name']} 申请开通 {tname_req} 授权", wt_perm_card.get("title") or "", group_id)
+                        self.recompute_group_status(group_id)
+                else:
+                    err_wt_txt = wt_res.get("error") or "外部网页工具调用被拦截"
+                    w_notice = self.db.add_message(
+                        {
+                            "group_id": group_id,
+                            "sender_id": "system",
+                            "sender_name": "外部网页工具提醒",
+                            "kind": "notice",
+                            "text": err_wt_txt,
+                            "card": {"card_kind": "notice", "level": "warn", "summary": err_wt_txt, "detail": ""},
+                        }
+                    )
+                    self._append_and_emit_message(grp, w_notice)
+
+            elif atype == "external_web_tool_cancel":
+                jid = str(act.get("jobId") or act.get("job_id") or "").strip()
+                if jid and self.external_tools:
+                    self.external_tools.web_tools.cancel_job(jid)
 
             # 9.5b Unified Platform Tool: Request Permission Change (mandatory user confirmation card)
             elif atype == "request_permission_change":
@@ -8205,6 +8320,23 @@ class V5Orchestrator:
                 )
                 if not sent.get("ok"):
                     return {"ok": False, "error": sent.get("error") or "微信发送失败"}
+            if card.get("connector_id") == "web_tool" and self.external_tools:
+                wt_exec = await self.external_tools.web_tools.execute_confirmed_web_tool_call(
+                    card,
+                    values=payload.get("values") if isinstance(payload.get("values"), dict) else None,
+                    edited_body=str(card.get("body_text") or ""),
+                )
+                if not wt_exec.get("ok"):
+                    return {"ok": False, "error": wt_exec.get("error") or "外部网页任务提交失败"}
+                card["status"] = "confirmed"
+                card["submission"] = payload
+                card["user_summary"] = f"已确认并提交给「{card.get('target_app') or '外部网页工具'}」，群聊内已生成外部任务卡持续监视进展"
+                upd = self.db.update_message(msg_id, {"card": card, "needs_me": False})
+                self.emit("message_updated", {"group_id": group_id, "message": upd})
+                if self.user_comm:
+                    self.user_comm.mark_handled(ref_id=msg_id, handled_via="desktop")
+                self.recompute_group_status(group_id)
+                return {"ok": True, "message": upd, "job": wt_exec.get("job")}
             if isinstance(card.get("permission_change_meta"), dict):
                 perm_res = await self._execute_confirmed_permission_change(
                     card["permission_change_meta"],

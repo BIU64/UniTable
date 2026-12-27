@@ -21,6 +21,7 @@ import uuid
 from typing import Any, Callable
 
 from .db import UniTableDB, now_iso
+from .external_web_tools import ExternalWebToolsEngine
 from .policy import is_within_allowed_roots
 
 DEFAULT_WECHAT_ILINK_BASE = "https://ilinkai.weixin.qq.com"
@@ -734,6 +735,7 @@ class ExternalToolsManager:
         self._poll_task: asyncio.Task[None] | None = None
         self._pending_qr: dict[str, dict[str, Any]] = {}
         self._temp_authorized_scopes: dict[str, dict[str, Any]] = {}
+        self.web_tools = ExternalWebToolsEngine(db, on_state_change=self._emit_updated)
         self._ensure_defaults()
 
     def attach_runtime(
@@ -747,11 +749,19 @@ class ExternalToolsManager:
         self._broadcaster = broadcaster
         if user_comm is not None:
             self._user_comm = user_comm
+        self.web_tools.attach_runtime(orch, broadcaster, user_comm=user_comm)
 
     def _emit_updated(self) -> None:
         if self._broadcaster:
             try:
-                self._broadcaster({"type": "external_tools_updated", "wechat": self.get_wechat_status()})
+                self._broadcaster(
+                    {
+                        "type": "external_tools_updated",
+                        "wechat": self.get_wechat_status(),
+                        "browser_bridge": self.web_tools.get_browser_bridge_status(probe=False),
+                        "web_tools": self.web_tools.list_web_tools(probe_bridge=False),
+                    }
+                )
             except Exception:
                 pass
 
@@ -871,7 +881,7 @@ class ExternalToolsManager:
         }
 
     def list_connectors_for_catalog(self) -> list[dict[str, Any]]:
-        return [self.get_wechat_status()]
+        return [self.get_wechat_status(), *self.web_tools.list_web_tools(probe_bridge=False)]
 
     # -------------------- QR Binding Lifecycle --------------------
     async def start_wechat_qr(self) -> dict[str, Any]:
@@ -1146,7 +1156,11 @@ class ExternalToolsManager:
         return existed
 
     def get_authorized_external_tools_for_scope(self, scope_id: str) -> list[str]:
-        return [WECHAT_CONNECTOR_ID] if self.is_scope_authorized(scope_id) else []
+        out: list[str] = []
+        if self.is_scope_authorized(scope_id):
+            out.append(WECHAT_CONNECTOR_ID)
+        out.extend(self.web_tools.get_authorized_web_tool_ids_for_scope(scope_id))
+        return out
 
     def get_sanitized_inbox_snapshot(self, scope_id: str, limit: int = 30) -> list[dict[str, Any]]:
         if not self.is_scope_authorized(scope_id):
@@ -1661,6 +1675,7 @@ class ExternalToolsManager:
 
     # -------------------- Background Long Polling & Bidirectional Inbound Router --------------------
     def start_background_polling(self) -> None:
+        self.web_tools.start_monitor()
         conn = self._ensure_defaults()
         cfg = conn.get("config") or {}
         creds = self._get_wechat_credentials()
@@ -1699,6 +1714,7 @@ class ExternalToolsManager:
         self._poll_task = asyncio.create_task(_runner())
 
     def stop_background_polling(self) -> None:
+        self.web_tools.stop_monitor()
         if self._poll_task and not self._poll_task.done():
             self._poll_task.cancel()
         self._poll_task = None

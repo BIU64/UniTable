@@ -855,6 +855,37 @@ class UniTableDB:
             );
             CREATE INDEX IF NOT EXISTS idx_ext_audit_conn ON external_audit_logs(connector_id, created_at DESC);
 
+            CREATE TABLE IF NOT EXISTS external_tool_jobs (
+                id TEXT PRIMARY KEY,
+                group_id TEXT NOT NULL,
+                tool_id TEXT NOT NULL,
+                tool_name TEXT NOT NULL DEFAULT '',
+                actor_member_id TEXT NOT NULL DEFAULT '',
+                actor_name TEXT NOT NULL DEFAULT '',
+                msg_id TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL DEFAULT '',
+                prompt_text TEXT NOT NULL DEFAULT '',
+                params_json TEXT NOT NULL DEFAULT '{}',
+                status TEXT NOT NULL DEFAULT 'queued',
+                progress_text TEXT NOT NULL DEFAULT '',
+                tab_target_id TEXT NOT NULL DEFAULT '',
+                tab_url TEXT NOT NULL DEFAULT '',
+                output_dir TEXT NOT NULL DEFAULT '',
+                output_files_json TEXT NOT NULL DEFAULT '[]',
+                before_files_json TEXT NOT NULL DEFAULT '[]',
+                started_ts REAL NOT NULL DEFAULT 0,
+                submitted_at TEXT NOT NULL DEFAULT '',
+                needs_user_action INTEGER NOT NULL DEFAULT 0,
+                user_action_reason TEXT NOT NULL DEFAULT '',
+                error_text TEXT NOT NULL DEFAULT '',
+                owner_notified INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                finished_at TEXT NOT NULL DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_ext_jobs_grp ON external_tool_jobs(group_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_ext_jobs_status ON external_tool_jobs(status, updated_at DESC);
+
             CREATE TABLE IF NOT EXISTS user_notifications (
                 id TEXT PRIMARY KEY,
                 short_code TEXT NOT NULL DEFAULT '',
@@ -3492,6 +3523,166 @@ class UniTableDB:
                 (connector_id, max(1, min(200, int(limit)))),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    # -------------------- External Web Tool Async Jobs (`external_tool_jobs`) --------------------
+    def _row_to_external_job(self, r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": r["id"],
+            "group_id": r["group_id"],
+            "tool_id": r["tool_id"],
+            "tool_name": r["tool_name"] or r["tool_id"],
+            "actor_member_id": r["actor_member_id"] or "",
+            "actor_name": r["actor_name"] or "",
+            "msg_id": r["msg_id"] or "",
+            "title": r["title"] or "",
+            "prompt_text": r["prompt_text"] or "",
+            "params": jload(r["params_json"], {}) or {},
+            "status": r["status"] or "queued",
+            "progress_text": r["progress_text"] or "",
+            "tab_target_id": r["tab_target_id"] or "",
+            "tab_url": r["tab_url"] or "",
+            "output_dir": r["output_dir"] or "",
+            "output_files": jload(r["output_files_json"], []) or [],
+            "before_files": jload(r["before_files_json"], []) or [],
+            "started_ts": float(r["started_ts"] or 0.0),
+            "submitted_at": r["submitted_at"] or "",
+            "needs_user_action": bool(r["needs_user_action"]),
+            "user_action_reason": r["user_action_reason"] or "",
+            "error_text": r["error_text"] or "",
+            "owner_notified": bool(r["owner_notified"]),
+            "created_at": r["created_at"] or "",
+            "updated_at": r["updated_at"] or "",
+            "finished_at": r["finished_at"] or "",
+        }
+
+    def create_external_job(self, item: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            jid = str(item.get("id") or f"ejob-{uuid.uuid4().hex[:10]}")
+            now = now_iso()
+            started_ts = float(item.get("started_ts") or time.time())
+            self._conn.execute(
+                """
+                INSERT INTO external_tool_jobs(
+                    id, group_id, tool_id, tool_name, actor_member_id, actor_name, msg_id,
+                    title, prompt_text, params_json, status, progress_text, tab_target_id,
+                    tab_url, output_dir, output_files_json, before_files_json, started_ts,
+                    submitted_at, needs_user_action, user_action_reason, error_text,
+                    owner_notified, created_at, updated_at, finished_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    jid,
+                    str(item.get("group_id") or ""),
+                    str(item.get("tool_id") or ""),
+                    str(item.get("tool_name") or item.get("tool_id") or ""),
+                    str(item.get("actor_member_id") or ""),
+                    str(item.get("actor_name") or ""),
+                    str(item.get("msg_id") or ""),
+                    str(item.get("title") or ""),
+                    str(item.get("prompt_text") or ""),
+                    jdump(item.get("params") or {}),
+                    str(item.get("status") or "queued"),
+                    str(item.get("progress_text") or ""),
+                    str(item.get("tab_target_id") or ""),
+                    str(item.get("tab_url") or ""),
+                    str(item.get("output_dir") or ""),
+                    jdump(list(item.get("output_files") or [])),
+                    jdump(list(item.get("before_files") or [])),
+                    started_ts,
+                    str(item.get("submitted_at") or ""),
+                    1 if item.get("needs_user_action") else 0,
+                    str(item.get("user_action_reason") or ""),
+                    str(item.get("error_text") or ""),
+                    1 if item.get("owner_notified") else 0,
+                    now,
+                    now,
+                    str(item.get("finished_at") or ""),
+                ),
+            )
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM external_tool_jobs WHERE id=?", (jid,)).fetchone()
+            assert row is not None
+            return self._row_to_external_job(row)
+
+    def get_external_job(self, job_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM external_tool_jobs WHERE id=?", (job_id,)).fetchone()
+            return self._row_to_external_job(row) if row else None
+
+    def update_external_job(self, job_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        with self._lock:
+            sets: list[str] = []
+            vals: list[Any] = []
+            direct_fields = (
+                "msg_id",
+                "title",
+                "prompt_text",
+                "status",
+                "progress_text",
+                "tab_target_id",
+                "tab_url",
+                "output_dir",
+                "submitted_at",
+                "user_action_reason",
+                "error_text",
+                "finished_at",
+            )
+            for k in direct_fields:
+                if k in patch:
+                    sets.append(f"{k}=?")
+                    vals.append(str(patch[k] or ""))
+            if "started_ts" in patch:
+                sets.append("started_ts=?")
+                vals.append(float(patch["started_ts"] or 0.0))
+            if "params" in patch:
+                sets.append("params_json=?")
+                vals.append(jdump(patch["params"] or {}))
+            if "output_files" in patch:
+                sets.append("output_files_json=?")
+                vals.append(jdump(list(patch["output_files"] or [])))
+            if "before_files" in patch:
+                sets.append("before_files_json=?")
+                vals.append(jdump(list(patch["before_files"] or [])))
+            if "needs_user_action" in patch:
+                sets.append("needs_user_action=?")
+                vals.append(1 if patch["needs_user_action"] else 0)
+            if "owner_notified" in patch:
+                sets.append("owner_notified=?")
+                vals.append(1 if patch["owner_notified"] else 0)
+            if not sets:
+                return self.get_external_job(job_id)
+            sets.append("updated_at=?")
+            vals.append(now_iso())
+            vals.append(job_id)
+            self._conn.execute(f"UPDATE external_tool_jobs SET {', '.join(sets)} WHERE id=?", vals)
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM external_tool_jobs WHERE id=?", (job_id,)).fetchone()
+            return self._row_to_external_job(row) if row else None
+
+    def list_external_jobs(
+        self,
+        *,
+        group_id: str = "",
+        statuses: list[str] | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            clauses: list[str] = []
+            vals: list[Any] = []
+            if group_id:
+                clauses.append("group_id=?")
+                vals.append(group_id)
+            if statuses:
+                placeholders = ",".join("?" for _ in statuses)
+                clauses.append(f"status IN ({placeholders})")
+                vals.extend(list(statuses))
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            vals.append(max(1, min(200, int(limit))))
+            rows = self._conn.execute(
+                f"SELECT * FROM external_tool_jobs {where} ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                vals,
+            ).fetchall()
+            return [self._row_to_external_job(r) for r in rows]
 
     # -------------------- Model Profiles, Eval Snapshots & Per-Task Subtle Feedback (`S15-v0.2`) --------------------
     def _row_to_model_profile_custom(self, r: sqlite3.Row) -> dict[str, Any]:

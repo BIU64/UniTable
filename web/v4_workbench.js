@@ -2004,6 +2004,8 @@
         .then((r) => {
           if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
           if (r.wechat_openclaw) STATE.wechatOpenclaw = r.wechat_openclaw;
+          if (r.browser_bridge) STATE.browserBridge = r.browser_bridge;
+          if (Array.isArray(r.web_tools)) STATE.webTools = r.web_tools;
           renderToolsCenter();
         })
         .catch(() => {})
@@ -2187,14 +2189,172 @@
         `;
       })();
 
+      const bridge = STATE.browserBridge || {
+        host_mode: "chrome_daily_cdp",
+        cdp_port: 9231,
+        debug_url: "chrome://inspect/#remote-debugging",
+        connected: false,
+        detail: "尚未检测本机 Chrome 连接",
+      };
+      const webTools = Array.isArray(STATE.webTools)
+        ? STATE.webTools
+        : (cat.external_apps || []).filter((x) => x && x.kind === "web_tool");
+      const bridgeIsDaily = (bridge.host_mode || "chrome_daily_cdp") === "chrome_daily_cdp";
+
+      const renderWebToolCardHtml = (wt) => {
+        const wtAuthSet = new Set(wt.authorized_group_ids || []);
+        const wtActiveJobs = Number(wt.active_jobs_count || 0);
+        const recentJobs = Array.isArray(wt.recent_jobs) ? wt.recent_jobs : [];
+        return `
+          <div class="plan-sec-box ext-web-tool-card" data-web-tool-id="${esc(wt.id)}">
+            <div class="mcard-top">
+              <div class="inline-btns">
+                <strong>${esc(isEn ? wt.name_en || wt.name_zh : wt.name_zh)}</strong>
+                <span class="tool-id-pill" ${STATE.debugMode ? "" : "hidden"}>${esc(wt.id)}</span>
+                <span class="${wt.enabled && bridge.connected ? "verify-badge-ok" : "ext-status-off"}">${
+                  !wt.enabled
+                    ? isEn
+                      ? "Disabled"
+                      : "已停用"
+                    : bridge.connected
+                      ? isEn
+                        ? "Ready"
+                        : "就绪可用"
+                      : isEn
+                        ? "Waiting for Chrome"
+                        : "待连接 Chrome"
+                }</span>
+                ${wtActiveJobs > 0 ? `<span class="ext-job-pill is-running">运行中 ${wtActiveJobs}</span>` : ""}
+              </div>
+              <div class="inline-btns">
+                <button type="button" class="secondary-xs-btn btn-wt-open-page">${isEn ? "Open Web Page" : "打开网页检查登录"}</button>
+                <button type="button" class="primary-xs-btn btn-wt-save-cfg">${isEn ? "Save" : "保存配置"}</button>
+              </div>
+            </div>
+            <div class="mcard-meta" style="margin-top:4px">${esc(isEn ? wt.description_en || wt.description_zh : wt.description_zh)}</div>
+            <div class="wx-config-grid" style="margin-top:8px">
+              <label class="check-field">
+                <input type="checkbox" class="wt-inp-enabled" ${wt.enabled ? "checked" : ""}>
+                <span>${isEn ? "Enable this external web tool" : "启用此外部网页工具（供已授权协作组群主调用）"}</span>
+              </label>
+              <label class="check-field">
+                <input type="checkbox" class="wt-inp-confirm" ${wt.require_confirm !== false ? "checked" : ""}>
+                <span>${isEn ? "Show editable confirmation card before submitting (recommended)" : "提交到网页前先弹出确认卡，让我核对或微调提示词（推荐）"}</span>
+              </label>
+              <div class="wx-auth-groups-box">
+                <div class="mcard-meta" style="margin-bottom:4px">${isEn ? "Authorized Collaboration Groups:" : "授权可调用此网页工具的协作组（未勾选的群主默认无权直接调用）："}</div>
+                <div class="wx-auth-groups-list">
+                  ${
+                    activeGroups.length
+                      ? activeGroups
+                          .map(
+                            (g) =>
+                              `<label class="check-field wx-grp-chk"><input type="checkbox" class="wt-inp-auth-grp" value="${esc(g.id)}" ${wtAuthSet.has(g.id) ? "checked" : ""}><span>${esc(g.name)}</span></label>`
+                          )
+                          .join("")
+                      : `<span class="muted-note">${isEn ? "No active collaboration groups yet" : "当前暂无活跃协作组"}</span>`
+                  }
+                </div>
+              </div>
+            </div>
+            <details class="thought-fold" style="margin-top:8px">
+              <summary>${isEn ? `Advanced Settings & Recent Jobs (${recentJobs.length})` : `高级设置与近期任务记录（${recentJobs.length} 条）`}</summary>
+              <div class="form-stack" style="margin-top:8px">
+                <div class="grid-2col">
+                  <label class="form-field"><span>目标网页地址</span><input type="text" class="wt-inp-url" value="${esc(wt.target_url || "")}"></label>
+                  <label class="form-field"><span>成品保存子目录（位于 outputs/ 下）</span><input type="text" class="wt-inp-subdir" value="${esc(wt.output_subdir || wt.id)}"></label>
+                </div>
+                <div class="grid-2col">
+                  <label class="form-field"><span>后台巡检间隔（秒，5~120）</span><input type="number" class="wt-inp-poll" min="5" max="120" value="${esc(wt.poll_interval_sec || 15)}"></label>
+                  <label class="form-field"><span>单任务最长等待（秒，60~3600）</span><input type="number" class="wt-inp-timeout" min="60" max="3600" value="${esc(wt.timeout_sec || 600)}"></label>
+                </div>
+                ${
+                  recentJobs.length
+                    ? `<div class="mcard-meta" style="margin-top:4px"><strong>近期外部任务</strong></div>` +
+                      recentJobs
+                        .slice(0, 6)
+                        .map(
+                          (rj) =>
+                            `<div class="mcard-meta">[${esc(rj.created_at || "")}] ${esc(rj.title || rj.tool_name)} · 状态：${esc(rj.status)} · ${esc(rj.progress_text || "")}</div>`
+                        )
+                        .join("")
+                    : `<div class="muted-note">暂无外部网页任务记录。</div>`
+                }
+              </div>
+            </details>
+          </div>
+        `;
+      };
+
       pExt.innerHTML = `
         <div class="tools-cat-banner">
-          <strong>${isEn ? "External Software Tools (Real External Side Effects · Group-Authorized & Risk-Gated)" : "外部软件 Tools（连接外部软件与双向通讯，独立鉴权并按组分级审批）"}</strong>
+          <strong>${isEn ? "External Software Tools (Web Studios & Messaging Channels · Group-Authorized)" : "外部软件 Tools（外部网页工具与双向通讯通道，按组授权、异步监视）"}</strong>
           <div class="muted-note">${
             isEn
-              ? "Distinct from frontend UI cards: credentials are stored privately on your machine (never inside project folders or prompts). Unapproved contacts are blocked until manually approved, and non-whitelisted outbound sends require confirmation."
-              : "与前端交互 Tools 彻底区分：外部凭据单独保存在本机受保护文件中，不会写入项目目录或传给任何 AI；陌生人来信自动拦截至待批准区，发给非免确认对象的消息一律先弹确认卡。"
+              ? "External web tools (like Google Flow) are invoked on demand by Group Owners with a live job card and background monitoring; credentials never enter prompts."
+              : "外部网页创作工具（如 Google Flow）不再伪装成群聊成员，而是由群主按需调用、在群聊中展示「外部任务卡」并后台监视进展与回收成品；外部账号与凭据不会暴露给任何 AI。"
           }</div>
+        </div>
+
+        <div class="plan-sec-box chrome-bridge-card">
+          <div class="mcard-top">
+            <div class="inline-btns">
+              <strong>${isEn ? "Shared Local Chrome Connection" : "本机 Chrome 共享连接（供外部网页工具使用）"}</strong>
+              <span class="${bridge.connected ? "verify-badge-ok" : "ext-status-off"}">${
+                bridge.connected ? (isEn ? "Connected" : "已连接") : isEn ? "Not Connected" : "未连接"
+              }</span>
+            </div>
+            <div class="inline-btns">
+              <button type="button" class="primary-xs-btn btn-bridge-probe">${isEn ? "Test Connection" : "测试并连接 Chrome"}</button>
+            </div>
+          </div>
+          <div class="mcard-meta" style="margin-top:4px">${esc(bridge.detail || "")}${bridge.checked_at ? ` · 最近检测：${esc(bridge.checked_at)}` : ""}</div>
+          <div class="grid-2col" style="margin-top:8px">
+            <label class="form-field">
+              <span>连接方式</span>
+              <select class="bridge-sel-host">
+                <option value="chrome_daily_cdp" ${bridgeIsDaily ? "selected" : ""}>直连你日常 Chrome（推荐，免重复登录）</option>
+                <option value="local_chrome_cdp" ${!bridgeIsDaily ? "selected" : ""}>共享独立 Chrome 窗口（所有网页工具共用一份登录）</option>
+              </select>
+            </label>
+            <label class="form-field bridge-port-wrap" ${bridgeIsDaily ? "hidden" : ""}>
+              <span>共享独立 Chrome 调试端口</span>
+              <input type="number" class="bridge-inp-port" min="1024" max="65535" value="${esc(bridge.cdp_port || 9231)}">
+            </label>
+          </div>
+          ${
+            bridgeIsDaily && !bridge.connected
+              ? `<div class="wx-tip-note" style="margin-top:8px">
+                   <div><strong>两步开启日常 Chrome 直连（无需安装插件）：</strong></div>
+                   <div>1. 在你的日常 Chrome 地址栏打开 <code>${esc(bridge.debug_url || "chrome://inspect/#remote-debugging")}</code> 并勾选开启远程调试；</div>
+                   <div>2. 回到这里点击「测试并连接 Chrome」，在 Chrome 官方弹窗点「允许」即可（外部网页工具将自动就绪）。</div>
+                   <div class="inline-btns" style="margin-top:6px">
+                     <button type="button" class="secondary-xs-btn btn-bridge-copy-url">一键复制 Chrome 设置页地址</button>
+                   </div>
+                 </div>`
+              : ""
+          }
+        </div>
+
+        <div class="side-card-head-flex" style="margin-top:14px">
+          <strong style="font-size:13px">${isEn ? "External Web Tools (Creative / Async Web Apps)" : "外部网页工具类别（创作 / 处理类网页，群主调用并异步监视）"}</strong>
+          <button type="button" class="ghost-xs-btn btn-wt-toggle-add">${isEn ? "+ Add Web Tool" : "+ 添加外部网页工具"}</button>
+        </div>
+        <div class="inline-edit-card wt-add-form" hidden style="margin-top:6px">
+          <div class="grid-2col">
+            <label class="form-field"><span>工具名称</span><input type="text" class="wt-new-name" placeholder="如：即梦 / 可灵 / Suno / NotebookLM"></label>
+            <label class="form-field"><span>工具网址</span><input type="text" class="wt-new-url" placeholder="https://..."></label>
+          </div>
+          <label class="form-field"><span>用途说明（会展示给群主判断何时调用）</span><input type="text" class="wt-new-desc" placeholder="例如：根据分镜提示词生成配图或短视频并下载到项目目录"></label>
+          <div class="inline-btns" style="margin-top:6px">
+            <button type="button" class="primary-xs-btn btn-wt-create-save">确认添加</button>
+            <button type="button" class="ghost-xs-btn btn-wt-create-cancel">取消</button>
+          </div>
+        </div>
+        ${webTools.map(renderWebToolCardHtml).join("")}
+
+        <div class="side-card-head-flex" style="margin-top:16px">
+          <strong style="font-size:13px">${isEn ? "External Messaging & Notification Channels" : "外部消息与双向通讯通道"}</strong>
         </div>
 
         <div class="plan-sec-box ext-connector-card">
@@ -2383,6 +2543,99 @@
           </details>
         </div>
       `;
+
+      // Wire Shared Chrome Bridge & External Web Tools interactions
+      const bridgeHostSel = $(".bridge-sel-host", pExt);
+      const bridgePortWrap = $(".bridge-port-wrap", pExt);
+      bridgeHostSel?.addEventListener("change", () => {
+        if (bridgePortWrap) bridgePortWrap.hidden = bridgeHostSel.value === "chrome_daily_cdp";
+      });
+      $(".btn-bridge-copy-url", pExt)?.addEventListener("click", async () => {
+        const dbgUrl = bridge.debug_url || "chrome://inspect/#remote-debugging";
+        try {
+          await navigator.clipboard.writeText(dbgUrl);
+          toast(`已复制 ${dbgUrl}，请粘贴到日常 Chrome 地址栏打开`);
+        } catch (_e) {
+          toast(`请手动复制：${dbgUrl}`, 4500);
+        }
+      });
+      $(".btn-bridge-probe", pExt)?.addEventListener("click", async (e) => {
+        await withInlineFeedback(
+          e.currentTarget,
+          { busyText: "连接中（请看 Chrome 弹窗点「允许」）…", doneText: "检测完成" },
+          async () => {
+          const host_mode = bridgeHostSel?.value || "chrome_daily_cdp";
+          const cdp_port = Number($(".bridge-inp-port", pExt)?.value || bridge.cdp_port || 9231);
+          const r = await api("/api/external-tools/browser-bridge", {
+            method: "POST",
+            body: { host_mode, cdp_port },
+          });
+          if (r.browser_bridge) STATE.browserBridge = r.browser_bridge;
+          if (Array.isArray(r.web_tools)) STATE.webTools = r.web_tools;
+          if (Array.isArray(r.softwares)) STATE.softwares = r.softwares;
+          renderToolsCenter();
+          toast(r.browser_bridge?.connected ? r.browser_bridge.detail || "Chrome 连接成功" : r.browser_bridge?.detail || "暂未连上 Chrome", 4500);
+        });
+      });
+
+      const addForm = $(".wt-add-form", pExt);
+      $(".btn-wt-toggle-add", pExt)?.addEventListener("click", () => {
+        if (addForm) addForm.hidden = !addForm.hidden;
+      });
+      $(".btn-wt-create-cancel", pExt)?.addEventListener("click", () => {
+        if (addForm) addForm.hidden = true;
+      });
+      $(".btn-wt-create-save", pExt)?.addEventListener("click", async (e) => {
+        const name = ($(".wt-new-name", pExt)?.value || "").trim();
+        const target_url = ($(".wt-new-url", pExt)?.value || "").trim();
+        const description_zh = ($(".wt-new-desc", pExt)?.value || "").trim();
+        if (!name || !target_url) {
+          toast("请填写工具名称和网址");
+          return;
+        }
+        await withInlineFeedback(e.currentTarget, { busyText: "添加中…", doneText: "已添加" }, async () => {
+          const r = await api("/api/external-tools/web-tools", {
+            method: "POST",
+            body: { name, target_url, description_zh },
+          });
+          if (Array.isArray(r.web_tools)) STATE.webTools = r.web_tools;
+          if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
+          renderToolsCenter();
+        });
+      });
+
+      $$(".ext-web-tool-card", pExt).forEach((cardEl) => {
+        const tid = cardEl.dataset.webToolId || "";
+        $(".btn-wt-open-page", cardEl)?.addEventListener("click", async (e) => {
+          await withInlineFeedback(e.currentTarget, { busyText: "打开中…", doneText: "已定位" }, async () => {
+            const r = await api(`/api/external-tools/web-tools/${encodeURIComponent(tid)}/open`, { method: "POST", body: {} });
+            if (r.browser_bridge) STATE.browserBridge = r.browser_bridge;
+            if (Array.isArray(r.web_tools)) STATE.webTools = r.web_tools;
+            renderToolsCenter();
+            toast(r.ok ? r.note || "已在 Chrome 中打开目标网页" : r.error || "未能打开网页", 4500);
+          });
+        });
+        $(".btn-wt-save-cfg", cardEl)?.addEventListener("click", async (e) => {
+          await withInlineFeedback(e.currentTarget, { busyText: "保存中…", doneText: "✓ 已保存" }, async () => {
+            const authorized_group_ids = $$(".wt-inp-auth-grp:checked", cardEl).map((el) => el.value);
+            const r = await api(`/api/external-tools/web-tools/${encodeURIComponent(tid)}/config`, {
+              method: "POST",
+              body: {
+                enabled: Boolean($(".wt-inp-enabled", cardEl)?.checked),
+                require_confirm: Boolean($(".wt-inp-confirm", cardEl)?.checked),
+                authorized_group_ids,
+                target_url: ($(".wt-inp-url", cardEl)?.value || "").trim(),
+                output_subdir: ($(".wt-inp-subdir", cardEl)?.value || "").trim(),
+                poll_interval_sec: Number($(".wt-inp-poll", cardEl)?.value || 15),
+                timeout_sec: Number($(".wt-inp-timeout", cardEl)?.value || 600),
+              },
+            });
+            if (Array.isArray(r.web_tools)) STATE.webTools = r.web_tools;
+            if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
+            renderToolsCenter();
+          });
+        });
+      });
 
       // Wire WeChat interactions
       const startQrFlow = async (btn) => {

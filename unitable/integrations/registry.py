@@ -26,7 +26,7 @@ from typing import Any, Callable
 from ..db import UniTableDB
 from .api_runner import InferenceApiRunner
 from .artifacts import collect_new_artifacts, snapshot_workspace_files
-from .cdp_client import is_cdp_port_open
+from .cdp_client import is_cdp_port_open, probe_browser_cdp_connection
 from .core_runners import (
     AcpSessionRunner,
     ClaudeCodeRunner,
@@ -54,6 +54,7 @@ from .providers import (
     OPENCLAW_PATHS,
     OPENCODE_PATHS,
     QWEN_PATHS,
+    SHARED_WEB_BROWSER_PORT,
     WEB_TOOL_PRESETS,
     WORKBUDDY_APP_PATHS,
     WORKBUDDY_CLI_PATHS,
@@ -64,7 +65,11 @@ from .providers import (
     sanitize_subprocess_env,
 )
 from .pty_runner import PtyInteractiveRunner
-from .web_browser import WebToolBrowserRunner, launch_standalone_chrome_profile
+from .web_browser import (
+    WebToolBrowserRunner,
+    launch_standalone_chrome_profile,
+    open_or_focus_web_tab,
+)
 
 RunnerInstance = (
     CodexSessionRunner
@@ -104,7 +109,6 @@ BUILTIN_SOFTWARE_LABELS: dict[str, str] = {
     "kimi-cli": "Kimi CLI",
     "lmstudio": "LM Studio",
     "ollama": "Ollama",
-    "google-flow": "Google Flow",
 }
 
 
@@ -1260,53 +1264,30 @@ class SoftwareRegistry:
                     except Exception as exc:
                         self.db.log_diagnostic("本机软件扫描异常", str(exc), level="warn")
 
-        # Built-in Web Tool preset(s): e.g. Google Flow (`labs.google/fx/tools/flow`)
+        # Shared browser host settings (used for any legacy `web_browser` rows & external web tools)
+        bridge_conn = self.db.get_external_connector("browser_bridge") or {}
+        bridge_cfg = dict(bridge_conn.get("config") or {})
+        shared_host = str(bridge_cfg.get("host_mode") or "chrome_daily_cdp").strip()
+        if shared_host not in ("chrome_daily_cdp", "local_chrome_cdp"):
+            shared_host = "chrome_daily_cdp"
+        shared_port = int(bridge_cfg.get("cdp_port") or SHARED_WEB_BROWSER_PORT)
+
+        # Clean up legacy `google-flow` and removed `gemini-web` rows from AI software list if unused
+        if norm_mode != "single":
+            for legacy_id in ("google-flow", "gemini-web"):
+                if legacy_id in existing_map:
+                    try:
+                        in_use_groups = [
+                            g for g in self.db.list_groups(include_archived=True)
+                            if any(m.get("software_id") == legacy_id for m in (g.get("members") or []))
+                        ]
+                        if not in_use_groups:
+                            self.db.delete_software(legacy_id)
+                            existing_map.pop(legacy_id, None)
+                    except Exception:
+                        pass
+
         agy_discovered = next((x for x in discovered if x["id"] == "antigravity"), None) or existing_map.get("antigravity")
-        for idx, preset in enumerate(WEB_TOOL_PRESETS):
-            sw_id = preset["id"]
-            if not _should_include(sw_id):
-                continue
-            prev_w = existing_map.get(sw_id) or {}
-            w_extra = dict(prev_w.get("extra") or {})
-            browser_host = str(w_extra.get("browser_host") or preset["default_browser_host"]).strip()
-            if browser_host not in ("antigravity_browser", "local_chrome_cdp"):
-                browser_host = preset["default_browser_host"]
-            cdp_port = int(w_extra.get("cdp_port") or preset["cdp_port"])
-            target_url = str(w_extra.get("target_url") or preset["target_url"]).strip()
-            output_subdir = str(w_extra.get("output_subdir") or preset["output_subdir"]).strip()
-            w_extra.update(
-                {
-                    "browser_host": browser_host,
-                    "available_hosts": ["antigravity_browser", "local_chrome_cdp"],
-                    "cdp_port": cdp_port,
-                    "target_url": target_url,
-                    "output_subdir": output_subdir,
-                }
-            )
-            w_status, w_detail, w_bin = self._evaluate_web_tool_status(
-                tool_name=preset["name"],
-                browser_host=browser_host,
-                cdp_port=cdp_port,
-                agy_item=agy_discovered,
-            )
-            discovered.append(
-                {
-                    "id": sw_id,
-                    "name": preset["name"],
-                    "icon_text": preset["icon_text"],
-                    "icon_bg": preset["icon_bg"],
-                    "icon_fg": preset["icon_fg"],
-                    "kind": "web_browser",
-                    "binary_path": w_bin,
-                    "status": w_status,
-                    "status_detail": w_detail,
-                    "models": list(preset["models"]),
-                    "default_model": preset["default_model"],
-                    "quota": {"supported": False},
-                    "extra": w_extra,
-                    "sort_order": 16 + idx,
-                }
-            )
 
         # Refresh manually added `openai_api`, `web_browser`, and `desktop_cdp` entries
         builtin_ids = {item["id"] for item in discovered} | set(BUILTIN_SOFTWARE_LABELS.keys())
@@ -1354,8 +1335,8 @@ class SoftwareRegistry:
                             }
                         )
             elif ekind == "web_browser":
-                bhost = str(ex.get("browser_host") or "antigravity_browser")
-                cport = int(ex.get("cdp_port") or 9235)
+                bhost = str(ex.get("browser_host") or shared_host)
+                cport = int(ex.get("cdp_port") or shared_port)
                 w_st, w_dt, w_bp = self._evaluate_web_tool_status(
                     tool_name=existing_sw.get("name", "网页工具"),
                     browser_host=bhost,
@@ -1453,22 +1434,23 @@ class SoftwareRegistry:
             if chrome_bin:
                 return (
                     "needs_login",
-                    "未检测到 Antigravity，可切换为「本机独立浏览器」并点击登录",
+                    "建议切换为「直连日常 Chrome」或「共享独立 Chrome」",
                     "",
                 )
             return ("not_found", "未检测到可用的浏览器执行环境", "")
 
         chrome_bin = find_local_chrome_binary()
-        if is_cdp_port_open(cdp_port):
+        probe = probe_browser_cdp_connection(host_mode=browser_host, cdp_port=cdp_port, timeout=1.5)
+        if probe.get("ok"):
             return (
                 "connected",
-                f"本机独立浏览器已连接（端口 {cdp_port}），生成文件自动取回协作组",
+                f"{probe.get('detail') or '浏览器已连接'}，生成文件自动取回协作组",
                 chrome_bin,
             )
         if chrome_bin:
             return (
                 "needs_login",
-                "点击「打开浏览器登录」完成一次账号登录即可调用并取回生成文件",
+                "请在日常 Chrome 开启远程调试或点击「打开浏览器登录」完成一次账号登录",
                 chrome_bin,
             )
         return ("not_found", "未找到本机 Chrome / Edge 浏览器", "")
@@ -1513,8 +1495,8 @@ class SoftwareRegistry:
                     sw.get("name") or sw_id,
                     norm_cwd,
                     target_url=str(extra.get("target_url") or "https://labs.google/fx/tools/flow"),
-                    browser_host=str(extra.get("browser_host") or "antigravity_browser"),
-                    cdp_port=int(extra.get("cdp_port") or 9231),
+                    browser_host=str(extra.get("browser_host") or "chrome_daily_cdp"),
+                    cdp_port=int(extra.get("cdp_port") or SHARED_WEB_BROWSER_PORT),
                     output_subdir=str(extra.get("output_subdir") or sw_id),
                 )
             elif sw_id == "deepseek":
@@ -1588,32 +1570,37 @@ class SoftwareRegistry:
             return res
 
         if kind == "web_browser":
-            bhost = str(extra.get("browser_host") or "antigravity_browser")
+            bhost = str(extra.get("browser_host") or "chrome_daily_cdp")
             turl = str(extra.get("target_url") or "https://labs.google/fx/tools/flow")
-            cport = int(extra.get("cdp_port") or 9231)
-            if bhost == "local_chrome_cdp":
-                res = launch_standalone_chrome_profile(sw_id, turl, cport)
-                if res.get("ok"):
-                    self.db.upsert_software(
-                        {
-                            **sw,
-                            "status": "connected",
-                            "status_detail": f"本机独立浏览器已连接（端口 {cport}），生成文件自动取回协作组",
-                        }
-                    )
-                return res
-            # Antigravity browser delegation
-            norm_dir = str(pathlib.Path(folder_path or self.db.workspaces_dir).expanduser().resolve())
-            if AGY_IDE_APP.exists() and _open_app_in_os(str(AGY_IDE_APP) if sys.platform != "darwin" else "Antigravity", norm_dir):
+            cport = int(extra.get("cdp_port") or SHARED_WEB_BROWSER_PORT)
+            if bhost == "antigravity_browser":
+                norm_dir = str(pathlib.Path(folder_path or self.db.workspaces_dir).expanduser().resolve())
+                if AGY_IDE_APP.exists() and _open_app_in_os(str(AGY_IDE_APP) if sys.platform != "darwin" else "Antigravity", norm_dir):
+                    return {
+                        "ok": True,
+                        "launched": True,
+                        "note": "已打开 Antigravity 桌面客户端。建议改用「直连日常 Chrome」以获得更顺畅的网页控制体验。",
+                    }
                 return {
-                    "ok": True,
-                    "launched": True,
-                    "note": f"已打开 Antigravity 桌面客户端。请在其内置浏览器中访问并登录 {turl}，登录完成后回到此处即可直接调用。",
+                    "ok": False,
+                    "error": "未找到 Antigravity 桌面客户端，请切换为「直连日常 Chrome」或「共享独立 Chrome」。",
                 }
-            return {
-                "ok": False,
-                "error": "未找到 Antigravity 桌面客户端，建议在该卡片切换为「本机独立浏览器」再点击打开登录。",
-            }
+            res = open_or_focus_web_tab(
+                target_url=turl,
+                host_mode=bhost,
+                cdp_port=cport,
+                url_keywords=list(extra.get("url_keywords") or []),
+                sw_id=sw_id,
+            )
+            if res.get("ok"):
+                self.db.upsert_software(
+                    {
+                        **sw,
+                        "status": "connected",
+                        "status_detail": "浏览器已连接，生成文件自动取回协作组",
+                    }
+                )
+            return res
 
         if kind == "pty_cli":
             bpath = sw.get("binary_path") or "doubao"

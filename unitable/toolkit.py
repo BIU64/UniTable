@@ -565,6 +565,48 @@ When the user asks Global Butler to bind, rebind, switch WeChat accounts, discon
 ```
 """,
     },
+    {
+        "id": "google_flow",
+        "category": "external_app",
+        "file": "tools/external-web-tool.md",
+        "title": "Google Flow Web Studio (External Web Tool)",
+        "title_zh": "Google Flow 网页创作工具",
+        "summary": "Submit video/scene generation tasks (`external_web_tool_run`, shows a live job card & monitors progress asynchronously) and check active jobs (`ext_jobs`).",
+        "capability_zh": "作为外部网页创作工具调用（不是群成员）：群主整理提示词后提交给浏览器中的 Google Flow，群聊立即展示「外部任务卡」并转入后台异步监视，成品自动拉回本协作组目录并唤醒群主汇报。",
+        "capability_en": "Invoked as an external web studio (not a chat member): Group Owner submits a prompt to Google Flow in Chrome, an interactive live job card appears in chat while background polling tracks progress, retrieves outputs, and wakes the owner on completion.",
+        "applicability_zh": "适用性参考（非强制）：需要根据群里讨论好的分镜、脚本或视觉描述生成预览视频/画面素材，并自动收回到当前项目目录时使用。",
+        "applicability_en": "Advisory: Use to generate preview videos or visual scenes from discussed storyboards/prompts and automatically save deliverables into the group workspace.",
+        "hard_constraints_zh": "仅对明确授权的协作组开放；默认先弹确认卡供用户微调提示词再提交（可在设置开启免确认）；提交后不阻塞群聊，如遇登录或人机验证自动暂停并提醒用户在 Chrome 中手动处理。",
+        "hard_constraints_en": "Restricted to explicitly authorized groups; defaults to a pre-submit confirmation card; never blocks chat while generating; pauses cleanly on auth or verification walls for manual user handling.",
+        "status_stage": "phase1_live",
+        "doc": """# External Web Tools (`external_web_tool_run` / `external_web_tool_cancel` / `ext_jobs`)
+
+- **Category**: External Web Tool (runs asynchronously in the user's connected Chrome tab; NOT a conversational group member).
+- **Important Workflow Rule**:
+  1. Whenever a task requires an external web tool (such as `google_flow`), **always invoke it via `external_web_tool_run`** so UniTable renders an interactive **External Job Card** (`external_job_card`) in the chat and monitors progress in the background.
+  2. Do **NOT** tell the user you are waiting in a loop, and do **NOT** try to `@mention` an external web tool as a group member. After emitting `external_web_tool_run`, briefly tell the user what you submitted and let the platform card track progress. Once the external web tool finishes (or hits a blocker/error), UniTable will automatically retrieve the generated files and wake you up to report the outcome.
+  3. To check the current status or retrieved files of this group's external web jobs on demand, call `ext_jobs` (or run `python3 .unitable/toolkit/bin/unitable-tool ext-jobs`).
+- **Hard boundaries**:
+  - Only available when the tool is enabled AND authorized for this group in Settings -> Tools -> External Software Tools.
+  - Required fields for `external_web_tool_run`: `toolId`, `title`, `prompt`. Optional: `referenceFile` (relative path inside workspace), `reason`.
+  - If the tool has pre-submit confirmation enabled (default), UniTable will show an editable confirmation card first so the user can tweak the prompt before submission.
+  - Write `title`, `reason`, and user-facing explanations in plain everyday Chinese (`prompt` may be Chinese or English depending on what yields better results in the target web tool).
+
+## 1. Submit an External Web Tool Task (`external_web_tool_run`)
+```unitable-action
+{"type":"external_web_tool_run","toolId":"google_flow","title":"生成开场 5 秒海边日落镜头","prompt":"A cinematic 5-second wide shot of golden sunset waves hitting a quiet rocky coast, warm natural light, smooth slow dolly-in.","reason":"按本组定稿分镜生成首段预览视频素材"}
+```
+
+## 2. Check Current External Web Jobs (`ext_jobs`)
+- MCP / Gateway tool: `ext_jobs`
+- CLI: `python3 .unitable/toolkit/bin/unitable-tool ext-jobs`
+
+## 3. Cancel an Active External Web Job (`external_web_tool_cancel`)
+```unitable-action
+{"type":"external_web_tool_cancel","jobId":"ejob-xxxxxxxx","reason":"用户决定改用新版分镜脚本，取消旧任务监视"}
+```
+""",
+    },
 ]
 
 EXTERNAL_TOOLS_ROADMAP: list[dict[str, Any]] = [
@@ -1472,6 +1514,8 @@ WIDGET_REQUIRED = {
     "declare_deliverables": ["items"],
     "propose_save_asset": ["title", "steps"],
     "wechat_send_message": [],
+    "external_web_tool_run": ["toolId", "title", "prompt"],
+    "external_web_tool_cancel": ["jobId"],
     "action_confirm_card": ["title"],
     "diff_review_card": ["title", "hunks"],
     "resource_picker_card": ["title"],
@@ -1806,6 +1850,16 @@ def cmd_ext_inbox(args) -> int:
         print(f"[{r.get('created_at','')}] ({r.get('connector_id','wechat')}) {r.get('sender_label') or r.get('sender_id')} [{r.get('status','')}]: {r.get('text','')}")
     return 0
 
+def cmd_ext_jobs(args) -> int:
+    limit = 15
+    if args and args[0].isdigit():
+        limit = max(1, min(50, int(args[0])))
+    handled, code = _call_gateway("ext_jobs", {"limit": limit})
+    if handled:
+        return code
+    print("当前未连接到实时平台网关，无法读取外部网页任务状态。", file=sys.stderr)
+    return 1
+
 def _load_p2_mod():
     if UNITABLE_APP_ROOT and not UNITABLE_APP_ROOT.startswith("__UNITABLE_") and UNITABLE_APP_ROOT not in sys.path:
         sys.path.insert(0, UNITABLE_APP_ROOT)
@@ -2019,6 +2073,8 @@ def main() -> int:
         return cmd_read_group_file(args[1:])
     if sub == "ext-inbox":
         return cmd_ext_inbox(args[1:])
+    if sub == "ext-jobs":
+        return cmd_ext_jobs(args[1:])
     if sub == "extract-doc":
         return cmd_extract_doc(args[1:])
     if sub == "calc":
@@ -2059,7 +2115,7 @@ def main() -> int:
         else:
             print("JSON 格式校验通过。")
         return 0
-    print("支持的子命令: list | spec <名称> | models | assets [关键词] | read-asset <编号> | read-messages <编号范围> | search-history <关键词> | groups-overview [--all] | group-detail <群名或ID> | group-messages <群名或ID> [范围或关键词] | search-groups <关键词> | group-files <群名或ID> [子目录] | read-group-file <群名或ID> <相对路径> | ext-inbox | extract-doc | calc | calc-col | snapshot-list | search-memory | validate '<json>' | emit '<json>'", file=sys.stderr)
+    print("支持的子命令: list | spec <名称> | models | assets [关键词] | read-asset <编号> | read-messages <编号范围> | search-history <关键词> | groups-overview [--all] | group-detail <群名或ID> | group-messages <群名或ID> [范围或关键词] | search-groups <关键词> | group-files <群名或ID> [子目录] | read-group-file <群名或ID> <相对路径> | ext-inbox | ext-jobs | extract-doc | calc | calc-col | snapshot-list | search-memory | validate '<json>' | emit '<json>'", file=sys.stderr)
     return 1
 
 if __name__ == "__main__":
@@ -2119,7 +2175,17 @@ def build_toolkit_index_markdown(
         else ""
     )
     auth_ext_set = {str(x).strip() for x in (authorized_external_tools or []) if str(x).strip()}
+    known_ext_ids = {e["id"] for e in EXTERNAL_TOOL_SPECS}
     active_ext = [e for e in EXTERNAL_TOOL_SPECS if e["id"] in auth_ext_set]
+    for custom_ext_id in sorted(auth_ext_set - known_ext_ids):
+        active_ext.append(
+            {
+                "id": custom_ext_id,
+                "title": f"{custom_ext_id} (External Web Tool)",
+                "file": "tools/external-web-tool.md",
+                "summary": "Submit async web tool task (`external_web_tool_run`) with live job card monitoring and `ext_jobs` status lookup.",
+            }
+        )
     if active_ext:
         ext_rows = "\n".join(
             f"| `{e['id']}` | {e['title']} | Authorized scope | `.unitable/toolkit/{e['file']}` | {e['summary']} |"
@@ -2735,6 +2801,8 @@ ACTION_REQUIRED_FIELDS: dict[str, list[str]] = {
     "declare_deliverables": ["items"],
     "propose_save_asset": ["title", "steps"],
     "wechat_send_message": [],
+    "external_web_tool_run": ["toolId", "title", "prompt"],
+    "external_web_tool_cancel": ["jobId"],
     "create_snapshot": ["label"],
     "record_memory": ["scope", "text"],
     "contact_user": ["tier", "title", "body", "actionType"],
@@ -2781,6 +2849,8 @@ _ACTION_TO_SPEC_ALIAS: dict[str, str] = {
     "create_snapshot": "workspace_snapshot",
     "record_memory": "memory_bridge",
     "wechat_send_message": "wechat_openclaw",
+    "external_web_tool_run": "google_flow",
+    "external_web_tool_cancel": "google_flow",
 }
 
 _BUTLER_SPEC_DOCS: dict[str, str] = {

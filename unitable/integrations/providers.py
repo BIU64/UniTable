@@ -260,20 +260,25 @@ DESKTOP_CHATBOX_DEFAULTS: dict[str, dict[str, Any]] = {
     },
 }
 
+SHARED_WEB_BROWSER_PORT = 9231
+
 WEB_TOOL_PRESETS: list[dict[str, Any]] = [
     {
         "id": "google-flow",
+        "external_tool_id": "google_flow",
         "name": "Google Flow",
         "icon_text": "Fl",
         "icon_bg": "#dcfce7",
         "icon_fg": "#14532d",
         "target_url": "https://labs.google/fx/tools/flow",
-        "default_browser_host": "antigravity_browser",
-        "cdp_port": 9231,
+        "url_keywords": ["labs.google/fx/tools/flow", "labs.google"],
+        "site_adapter": "google_flow",
+        "default_browser_host": "chrome_daily_cdp",
+        "cdp_port": SHARED_WEB_BROWSER_PORT,
         "models": ["flow-veo-video", "flow-imagen-scene"],
         "default_model": "flow-veo-video",
         "output_subdir": "flow",
-        "description_cn": "Google 网页版视频与画面创作工具，支持复用 Antigravity 内置浏览器或本机独立浏览器登录并自动取回生成视频与图片",
+        "description_cn": "Google 网页版视频与画面创作工具，归入「外部软件工具」由群主按需调用、后台监视进展并自动取回成品",
     },
 ]
 

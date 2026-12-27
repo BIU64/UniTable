@@ -519,19 +519,33 @@ class PlatformToolGateway:
         )
 
         if scope.authorized_external_tools:
-            tools.append(
-                {
-                    "name": "ext_inbox",
-                    "description": "Read recent inbound messages from authorized external software connectors (e.g. WeChat OpenClaw).",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "limit": {"type": "integer", "default": 10},
-                            "keyword": {"type": "string", "default": ""},
+            if "wechat_openclaw" in scope.authorized_external_tools:
+                tools.append(
+                    {
+                        "name": "ext_inbox",
+                        "description": "Read recent inbound messages from authorized external software connectors (e.g. WeChat OpenClaw).",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "limit": {"type": "integer", "default": 10},
+                                "keyword": {"type": "string", "default": ""},
+                            },
                         },
-                    },
-                }
-            )
+                    }
+                )
+            if any(t != "wechat_openclaw" for t in scope.authorized_external_tools):
+                tools.append(
+                    {
+                        "name": "ext_jobs",
+                        "description": "Inspect live status, progress, and retrieved files of external web tool jobs (e.g. Google Flow) for the current group or scope.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "limit": {"type": "integer", "default": 15},
+                            },
+                        },
+                    }
+                )
 
         if scope.scope_kind == "group_isolated" and scope.workspace_root:
             tools.extend(
@@ -798,6 +812,21 @@ class PlatformToolGateway:
                 or "暂无匹配的外部软件收件箱消息。"
             )
             return {"ok": True, "text": txt, "data": {"items": rows}}
+
+        if name == "ext_jobs":
+            limit = max(1, min(50, int(args.get("limit") or 15)))
+            target_gid = "" if scope.scope_kind == "global_control" else scope.group_id
+            jobs = self.db.list_external_jobs(group_id=target_gid, limit=limit)
+            if not jobs:
+                return {"ok": True, "text": "当前暂无外部网页工具任务记录。", "data": {"jobs": []}}
+            lines = []
+            for j in jobs:
+                files_s = f" | 成品：{', '.join(j['output_files'])}" if j.get("output_files") else ""
+                err_s = f" | 需处理：{j['user_action_reason']}" if j.get("needs_user_action") else (f" | 原因：{j['error_text']}" if j.get("error_text") else "")
+                lines.append(
+                    f"- `{j['id']}` | {j.get('tool_name') or j['tool_id']} | {j.get('title') or '未命名任务'} | 状态：{j.get('status')} | {j.get('progress_text') or ''}{files_s}{err_s}"
+                )
+            return {"ok": True, "text": "\n".join(lines), "data": {"jobs": jobs}}
 
         if name in ("extract_doc", "calc", "calc_col", "snapshot_list"):
             if name == "calc":

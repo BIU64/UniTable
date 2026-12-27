@@ -741,6 +741,9 @@ class V5AppServer:
                 "cards_index": get_effective_cards_index(self.db),
                 "tools_catalog": self._build_tools_catalog(),
                 "wechat_openclaw": self.external_tools.get_wechat_status(),
+                "browser_bridge": self.external_tools.web_tools.get_browser_bridge_status(probe=False),
+                "web_tools": self.external_tools.web_tools.list_web_tools(probe_bridge=False),
+                "external_jobs": self.db.list_external_jobs(limit=60),
                 "user_comm": self.user_comm.get_full_state(notif_limit=50),
                 "local_projects": self.db.discover_local_project_folders(),
                 "model_profiles": self.orch.build_model_profiles_catalog(),
@@ -754,6 +757,8 @@ class V5AppServer:
                 "ok": True,
                 "tools_catalog": self._build_tools_catalog(),
                 "wechat_openclaw": self.external_tools.get_wechat_status(),
+                "browser_bridge": self.external_tools.web_tools.get_browser_bridge_status(probe=False),
+                "web_tools": self.external_tools.web_tools.list_web_tools(probe_bridge=False),
             }
 
         # Unified Scoped Local Platform Tool Gateway & MCP JSON-RPC (`S18-v0.1`)
@@ -946,6 +951,98 @@ class V5AppServer:
         if method == "POST" and path == "/api/external-tools/wechat/poll-once":
             res_p = await self.external_tools.poll_wechat_once()
             return 200, {**res_p, "wechat": self.external_tools.get_wechat_status()}
+
+        # Shared Chrome Browser Bridge & External Web Tools (`google_flow` & extensible browser tools)
+        if method == "GET" and path == "/api/external-tools/browser-bridge":
+            do_probe = str(query.get("probe") or "").strip().lower() in ("1", "true", "yes")
+            loop = asyncio.get_running_loop()
+            bridge = await loop.run_in_executor(
+                None, lambda: self.external_tools.web_tools.get_browser_bridge_status(probe=do_probe, interactive=do_probe)
+            )
+            return 200, {
+                "ok": True,
+                "browser_bridge": bridge,
+                "web_tools": self.external_tools.web_tools.list_web_tools(probe_bridge=False),
+            }
+
+        if method == "POST" and path == "/api/external-tools/browser-bridge":
+            loop = asyncio.get_running_loop()
+            bridge = await loop.run_in_executor(
+                None, lambda: self.external_tools.web_tools.update_browser_bridge_config(body)
+            )
+            return 200, {
+                "ok": True,
+                "browser_bridge": bridge,
+                "web_tools": self.external_tools.web_tools.list_web_tools(probe_bridge=False),
+            }
+
+        if method == "GET" and path == "/api/external-tools/web-tools":
+            return 200, {
+                "ok": True,
+                "browser_bridge": self.external_tools.web_tools.get_browser_bridge_status(probe=False),
+                "web_tools": self.external_tools.web_tools.list_web_tools(probe_bridge=False),
+            }
+
+        if method == "POST" and path == "/api/external-tools/web-tools":
+            try:
+                created = self.external_tools.web_tools.add_custom_web_tool(body)
+                return 200, {
+                    "ok": True,
+                    "tool": created,
+                    "web_tools": self.external_tools.web_tools.list_web_tools(probe_bridge=False),
+                    "tools_catalog": self._build_tools_catalog(),
+                }
+            except ValueError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+
+        if len(segs) == 5 and segs[1] == "external-tools" and segs[2] == "web-tools" and method == "POST":
+            tid = segs[3]
+            act_name = segs[4]
+            if act_name == "config":
+                try:
+                    updated = self.external_tools.web_tools.update_web_tool_config(tid, body)
+                    return 200, {
+                        "ok": True,
+                        "tool": updated,
+                        "web_tools": self.external_tools.web_tools.list_web_tools(probe_bridge=False),
+                        "tools_catalog": self._build_tools_catalog(),
+                    }
+                except ValueError as exc:
+                    return 404, {"ok": False, "error": str(exc)}
+            if act_name == "open":
+                loop = asyncio.get_running_loop()
+                open_res = await loop.run_in_executor(None, lambda: self.external_tools.web_tools.open_web_tool_page(tid))
+                return 200, {
+                    **open_res,
+                    "browser_bridge": self.external_tools.web_tools.get_browser_bridge_status(probe=False),
+                    "web_tools": self.external_tools.web_tools.list_web_tools(probe_bridge=False),
+                }
+
+        if method == "GET" and path == "/api/external-tools/jobs":
+            gid_q = str(query.get("group_id") or "").strip()
+            return 200, {
+                "ok": True,
+                "jobs": self.db.list_external_jobs(group_id=gid_q, limit=60),
+            }
+
+        if len(segs) == 5 and segs[1] == "external-tools" and segs[2] == "jobs" and method == "POST":
+            jid = segs[3]
+            act_name = segs[4]
+            if act_name == "focus":
+                res_j = await self.external_tools.web_tools.focus_job_tab(jid)
+                return 200, res_j
+            if act_name == "refresh":
+                res_j = await self.external_tools.web_tools.refresh_job(jid)
+                return 200, res_j
+            if act_name == "resume":
+                res_j = await self.external_tools.web_tools.resume_job(jid)
+                return 200, res_j
+            if act_name == "retry":
+                res_j = await self.external_tools.web_tools.retry_job(jid)
+                return 200, res_j
+            if act_name == "cancel":
+                res_j = self.external_tools.web_tools.cancel_job(jid)
+                return 200, res_j
 
         # Assets, Skills (`SKILL.md` DeepSeek Harness compatible), External Cleaner & Model Tips (`S19-v0.1`)
         if method == "GET" and path == "/api/assets":
@@ -1363,8 +1460,8 @@ class V5AppServer:
             base_url = str(body.get("base_url") or "").strip()
             api_format = str(body.get("api_format") or "auto").strip()
             target_url = str(body.get("target_url") or "").strip()
-            browser_host = str(body.get("browser_host") or "antigravity_browser").strip()
-            cdp_port = int(body.get("cdp_port") or (9235 if kind == "web_browser" else 9228))
+            browser_host = str(body.get("browser_host") or "chrome_daily_cdp").strip()
+            cdp_port = int(body.get("cdp_port") or (9231 if kind == "web_browser" else 9228))
             api_key = str(body.get("api_key") or "").strip()
             raw_models = body.get("models")
             models: list[str] = []
@@ -1388,7 +1485,7 @@ class V5AppServer:
                     {
                         "target_url": target_url or base_url or "https://labs.google/fx/tools/flow",
                         "browser_host": browser_host,
-                        "available_hosts": ["antigravity_browser", "local_chrome_cdp"],
+                        "available_hosts": ["chrome_daily_cdp", "local_chrome_cdp"],
                         "cdp_port": cdp_port,
                         "output_subdir": sw_id,
                     }

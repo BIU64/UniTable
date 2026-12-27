@@ -4,7 +4,17 @@ from __future__ import annotations
 
 from .api_runner import InferenceApiRunner, probe_api_models, resolve_api_format
 from .artifacts import ARTIFACT_EXTENSIONS, collect_new_artifacts, snapshot_workspace_files
-from .cdp_client import LocalCdpConnection, is_cdp_port_open, list_cdp_targets, pick_best_page_target
+from .cdp_client import (
+    BrowserTabSession,
+    LocalCdpConnection,
+    discover_daily_chrome_devtools,
+    fetch_cdp_version_info,
+    get_default_chrome_user_data_dirs,
+    is_cdp_port_open,
+    list_cdp_targets,
+    pick_best_page_target,
+    probe_browser_cdp_connection,
+)
 from .core_runners import (
     AcpSessionRunner,
     ClaudeCodeRunner,
@@ -38,6 +48,7 @@ from .providers import (
     OPENCLAW_PATHS,
     OPENCODE_PATHS,
     QWEN_PATHS,
+    SHARED_WEB_BROWSER_PORT,
     WEB_TOOL_PRESETS,
     WORKBUDDY_APP_PATHS,
     WORKBUDDY_CLI_PATHS,
@@ -52,10 +63,15 @@ from .providers import (
 from .pty_runner import PtyInteractiveRunner, strip_ansi
 from .registry import BUILTIN_SOFTWARE_LABELS, SoftwareRegistry
 from .web_browser import (
+    CHROME_REMOTE_DEBUG_URL,
     WebToolBrowserRunner,
     build_antigravity_web_tool_prompt,
     get_browser_profile_dir,
+    get_shared_browser_profile_dir,
     launch_standalone_chrome_profile,
+    open_or_focus_web_tab,
+    poll_web_tool_task,
+    submit_web_tool_task,
 )
 
 __all__ = [
@@ -64,7 +80,9 @@ __all__ = [
     "AGY_PATHS",
     "ARTIFACT_EXTENSIONS",
     "AcpSessionRunner",
+    "BrowserTabSession",
     "CHROME_APP_BINARIES",
+    "CHROME_REMOTE_DEBUG_URL",
     "CLAUDE_DESKTOP_APP",
     "CLAUDE_PATHS",
     "CODEX_PATHS",
@@ -87,6 +105,7 @@ __all__ = [
     "OPENCODE_PATHS",
     "PtyInteractiveRunner",
     "QWEN_PATHS",
+    "SHARED_WEB_BROWSER_PORT",
     "SoftwareRegistry",
     "WEB_TOOL_PRESETS",
     "WORKBUDDY_APP_PATHS",
@@ -101,18 +120,26 @@ __all__ = [
     "_summarize_codex_item_event",
     "build_antigravity_web_tool_prompt",
     "collect_new_artifacts",
+    "discover_daily_chrome_devtools",
+    "fetch_cdp_version_info",
     "find_existing_app_bundle",
     "find_local_chrome_binary",
     "get_browser_profile_dir",
+    "get_default_chrome_user_data_dirs",
+    "get_shared_browser_profile_dir",
     "is_cdp_port_open",
     "launch_app_with_cdp",
     "launch_standalone_chrome_profile",
     "list_cdp_targets",
+    "open_or_focus_web_tab",
     "pick_best_page_target",
+    "poll_web_tool_task",
+    "probe_browser_cdp_connection",
     "probe_openai_compatible_models",
     "resolve_macos_app_executable",
     "sanitize_process_environment",
     "sanitize_subprocess_env",
     "snapshot_workspace_files",
     "strip_ansi",
+    "submit_web_tool_task",
 ]
