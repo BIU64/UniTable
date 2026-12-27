@@ -1726,7 +1726,7 @@
         card.appendChild(title);
         const grid = document.createElement("div");
         grid.className = "mhc-grid";
-        list.forEach((it) => {
+        list.forEach((it, idx) => {
           if (!it || !it.src) return;
           const img = document.createElement("img");
           img.className = "mhc-grid-item";
@@ -1734,7 +1734,7 @@
           img.alt = it.name || "图片";
           img.addEventListener("click", () => {
             hideNow();
-            openImageLightbox(it.src, it.name || "图片预览");
+            openImageLightbox(list, idx);
           });
           grid.appendChild(img);
         });
@@ -1773,7 +1773,23 @@
       positionNear(anchor);
     };
 
+    let showTimer = null;
+    const cancelShow = () => {
+      clearTimeout(showTimer);
+      showTimer = null;
+    };
+    const scheduleShow = (anchor) => {
+      cancelShow();
+      clearTimeout(hideTimer);
+      if (anchor === activeAnchor && !card.hidden) return;
+      showTimer = setTimeout(() => {
+        showTimer = null;
+        if (anchor && anchor.isConnected) showFor(anchor);
+      }, 240);
+    };
+
     const scheduleHide = () => {
+      cancelShow();
       clearTimeout(hideTimer);
       hideTimer = setTimeout(() => {
         if (!pointerInCard) hideNow();
@@ -1783,11 +1799,19 @@
     document.addEventListener("pointerover", (e) => {
       const t = e.target && e.target.closest ? e.target.closest("[data-hover-img], [data-hover-imgs]") : null;
       if (t) {
-        showFor(t);
+        scheduleShow(t);
       } else if (activeAnchor && !card.contains(e.target)) {
         scheduleHide();
       }
     });
+    document.addEventListener("pointerdown", () => {
+      cancelShow();
+      if (activeAnchor) hideNow();
+    }, true);
+    document.addEventListener("dragstart", () => {
+      cancelShow();
+      if (activeAnchor) hideNow();
+    }, true);
     document.addEventListener("pointerout", (e) => {
       if (activeAnchor && (e.target === activeAnchor || activeAnchor.contains(e.target))) {
         const rel = e.relatedTarget;
@@ -1820,15 +1844,97 @@
     }, true);
   }
 
-  function openImageLightbox(src, caption = "") {
-    const dlg = $("#image-lightbox-dialog");
+  const LIGHTBOX_STATE = { items: [], index: 0, zoomed: false };
+
+  function renderLightboxCurrent() {
     const img = $("#lightbox-img");
     const cap = $("#lightbox-caption");
-    if (!dlg || !img || !src) return;
-    img.src = src;
-    img.alt = caption || "图片预览";
-    if (cap) cap.textContent = caption || "图片预览";
-    if (!dlg.open) dlg.showModal();
+    const dl = $("#btn-lightbox-download");
+    const prevB = $("#btn-lightbox-prev");
+    const nextB = $("#btn-lightbox-next");
+    const body = $("#lightbox-body");
+    const stEl = $("#lightbox-status");
+    const cur = LIGHTBOX_STATE.items[LIGHTBOX_STATE.index];
+    if (!img || !cur) return;
+    LIGHTBOX_STATE.zoomed = false;
+    if (body) body.classList.remove("is-zoomed");
+    const total = LIGHTBOX_STATE.items.length;
+    const prefix = total > 1 ? `(${LIGHTBOX_STATE.index + 1}/${total}) ` : "";
+    if (cap) cap.textContent = `${prefix}${cur.name || "图片预览"}`;
+    if (dl) {
+      dl.href = cur.src;
+      dl.download = (cur.name || "image").split("/").pop() || "image";
+    }
+    if (prevB) prevB.hidden = total <= 1;
+    if (nextB) nextB.hidden = total <= 1;
+    if (stEl) {
+      stEl.hidden = false;
+      stEl.textContent = "图片加载中…";
+    }
+    img.onload = () => {
+      if (stEl) stEl.hidden = true;
+    };
+    img.onerror = () => {
+      if (stEl) {
+        stEl.hidden = false;
+        stEl.textContent = "图片加载失败，可尝试点击右上角下载原图。";
+      }
+    };
+    img.src = cur.src;
+    img.alt = cur.name || "图片预览";
+  }
+
+  function openImageLightbox(srcOrList, captionOrIndex = "") {
+    const dlg = $("#image-lightbox-dialog");
+    const img = $("#lightbox-img");
+    if (!dlg || !img) return;
+    if (Array.isArray(srcOrList)) {
+      const valid = srcOrList.filter((it) => it && it.src);
+      if (!valid.length) return;
+      LIGHTBOX_STATE.items = valid.map((it) => ({ src: it.src, name: it.name || "图片预览" }));
+      LIGHTBOX_STATE.index = Math.max(0, Math.min(valid.length - 1, Number(captionOrIndex) || 0));
+    } else if (srcOrList) {
+      LIGHTBOX_STATE.items = [{ src: String(srcOrList), name: String(captionOrIndex || "图片预览") }];
+      LIGHTBOX_STATE.index = 0;
+    } else {
+      return;
+    }
+    if (!dlg.dataset.lbBound) {
+      dlg.dataset.lbBound = "1";
+      $("#btn-lightbox-prev")?.addEventListener("click", () => {
+        if (LIGHTBOX_STATE.items.length <= 1) return;
+        LIGHTBOX_STATE.index = (LIGHTBOX_STATE.index - 1 + LIGHTBOX_STATE.items.length) % LIGHTBOX_STATE.items.length;
+        renderLightboxCurrent();
+      });
+      $("#btn-lightbox-next")?.addEventListener("click", () => {
+        if (LIGHTBOX_STATE.items.length <= 1) return;
+        LIGHTBOX_STATE.index = (LIGHTBOX_STATE.index + 1) % LIGHTBOX_STATE.items.length;
+        renderLightboxCurrent();
+      });
+      const toggleZoom = () => {
+        LIGHTBOX_STATE.zoomed = !LIGHTBOX_STATE.zoomed;
+        $("#lightbox-body")?.classList.toggle("is-zoomed", LIGHTBOX_STATE.zoomed);
+      };
+      $("#btn-lightbox-zoom")?.addEventListener("click", toggleZoom);
+      img.addEventListener("click", toggleZoom);
+      dlg.addEventListener("keydown", (ev) => {
+        if (LIGHTBOX_STATE.items.length <= 1) return;
+        if (ev.key === "ArrowLeft") {
+          ev.preventDefault();
+          LIGHTBOX_STATE.index = (LIGHTBOX_STATE.index - 1 + LIGHTBOX_STATE.items.length) % LIGHTBOX_STATE.items.length;
+          renderLightboxCurrent();
+        } else if (ev.key === "ArrowRight") {
+          ev.preventDefault();
+          LIGHTBOX_STATE.index = (LIGHTBOX_STATE.index + 1) % LIGHTBOX_STATE.items.length;
+          renderLightboxCurrent();
+        }
+      });
+    }
+    renderLightboxCurrent();
+    if (!dlg.open) {
+      dlg.showModal();
+      promoteToastStackToTopLayer();
+    }
   }
 
   const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
@@ -4373,9 +4479,10 @@
     btn.setAttribute("data-tip-delay", "550");
     btn.setAttribute("data-tip-side", "right");
     const dotState = g.dot_state || "idle";
+    const unreadNum = Number(g.unread_count || 0);
     const unreadBadge =
-      g.unread_count > 0 && STATE.activeGroupId !== g.id
-        ? `<span class="step-status-badge doing">${g.unread_count}</span>`
+      unreadNum > 0 && STATE.activeGroupId !== g.id
+        ? `<span class="group-nav-unread">${unreadNum > 99 ? "99+" : unreadNum}</span>`
         : "";
     const timeHtml = relTimeText
       ? `<time class="group-nav-time" data-ts="${updatedSec}" data-no-i18n="1" datetime="${esc(updatedIso)}" aria-label="${esc(fullUpdatedLabel)}">${esc(relTimeText)}</time>`
@@ -17695,7 +17802,7 @@
         </select>
       </label>
       <label class="form-field">
-        <span>System Prompt（你可改）</span>
+        <span>职责说明（你可改）</span>
         <textarea id="ms-prompt" rows="3">${esc(m.role_prompt || "")}</textarea>
       </label>
       <div id="ms-v4-extra-slot" class="form-stack"></div>
@@ -17703,7 +17810,10 @@
         <summary>查看平台默认协作规则（只读，成员入群首轮自动发一次）</summary>
         <div style="margin-top:6px;white-space:pre-wrap">${esc(STATE.groupRulesText)}</div>
       </details>
-      <div class="modal-foot">
+    `;
+    const msetFoot = $("#mset-foot");
+    if (msetFoot) {
+      msetFoot.innerHTML = `
         <div class="inline-btns" style="flex-wrap:wrap">
           ${isArchived ? "" : `<button type="button" class="ghost-sm-btn" id="ms-btn-pause">${m.state === "paused" ? "恢复接收消息" : "暂停该成员"}</button>`}
           <button type="button" class="ghost-sm-btn" id="ms-btn-dialogs">查看全部对话记录</button>
@@ -17711,8 +17821,9 @@
           ${m.is_owner || isArchived ? "" : `<button type="button" class="warn-sm-btn" id="ms-btn-remove">移出本协作组</button>`}
         </div>
         ${isArchived ? `<button type="button" class="ghost-sm-btn" data-close-dialog="member-settings-dialog">关闭</button>` : `<button type="button" class="primary-send-btn" id="ms-btn-save">保存设置</button>`}
-      </div>
-    `;
+      `;
+    }
+    const msetDlg = $("#member-settings-dialog");
 
     const syncMsModelAndEffort = (swIdVal, preferredModel, preferredEffort) => {
       const nsw = swById(swIdVal);
@@ -17777,27 +17888,29 @@
       }
     });
 
-    $("#ms-btn-pause", body)?.addEventListener("click", async () => {
-      const nextState = m.state === "paused" ? "idle" : "paused";
-      await api(`/api/members/${m.id}`, {
-        method: "PATCH",
-        body: { state: nextState, action_text: nextState === "paused" ? "已暂停" : "空闲" },
-      });
-      closeModal("member-settings-dialog");
-      toast(nextState === "paused" ? `已暂停 ${m.name}` : `已恢复 ${m.name}`);
-    });
+    $("#ms-btn-pause", msetDlg)?.addEventListener("click", (ev) =>
+      runInlineBtnFeedback(ev.currentTarget, { busyText: "处理中…", doneText: "✓ 已更新" }, async () => {
+        const nextState = m.state === "paused" ? "idle" : "paused";
+        await api(`/api/members/${m.id}`, {
+          method: "PATCH",
+          body: { state: nextState, action_text: nextState === "paused" ? "已暂停" : "空闲" },
+        });
+        closeModal("member-settings-dialog");
+        toast(nextState === "paused" ? `已暂停 ${m.name}` : `已恢复 ${m.name}`);
+      })
+    );
 
-    $("#ms-btn-dialogs", body).addEventListener("click", () => {
+    $("#ms-btn-dialogs", msetDlg)?.addEventListener("click", () => {
       closeModal("member-settings-dialog");
       openMemberDialogsModal(m.id);
     });
 
-    $("#ms-btn-native", body).addEventListener("click", () => {
+    $("#ms-btn-native", msetDlg)?.addEventListener("click", () => {
       closeModal("member-settings-dialog");
       openMemberInNativeApp(m.id);
     });
 
-    const remB = $("#ms-btn-remove", body);
+    const remB = $("#ms-btn-remove", msetDlg);
     if (remB) {
       remB.addEventListener("click", async () => {
         const ans = await showInlineAction({
@@ -17816,10 +17929,9 @@
       $$("input, select, textarea", body).forEach((el) => {
         el.disabled = true;
       });
-      $("[data-close-dialog='member-settings-dialog']", body)?.addEventListener("click", () => closeModal("member-settings-dialog"));
     }
 
-    $("#ms-btn-save", body)?.addEventListener("click", async () => {
+    $("#ms-btn-save", msetDlg)?.addEventListener("click", async () => {
       const nextWsMode = m.is_owner ? "shared" : $("#ms-wsmode", body).value;
       if (m.workspace_mode === "isolated" && nextWsMode === "shared") {
         const copies = (STATE.groupFiles[g.id] && STATE.groupFiles[g.id].isolated_copies) || [];
@@ -17837,7 +17949,7 @@
           if (ans.choice !== "ok") return;
         }
       }
-      const saveBtn = $("#ms-btn-save", body);
+      const saveBtn = $("#ms-btn-save", msetDlg);
       saveBtn.disabled = true;
       try {
         const msResolved = resolveClientModelAndEffort(swById($("#ms-sw", body).value), $("#ms-model", body).value, $("#ms-effort", body).value);
@@ -19656,64 +19768,86 @@
       await api("/api/settings", { method: "POST", body: { sort_activity_top: val } });
     });
 
-    // Global Search input
-    $("#inp-global-search").addEventListener("input", async (e) => {
+    // Global Search input (180ms debounce + sequence race guard + listbox ARIA + hover sync)
+    let globalSearchTimer = null;
+    let globalSearchSeq = 0;
+    $("#inp-global-search").addEventListener("input", (e) => {
       const q = e.target.value.trim();
       const box = $("#search-results-box");
+      clearTimeout(globalSearchTimer);
+      const mySeq = ++globalSearchSeq;
       if (!q) {
         box.innerHTML = `<div class="empty-hint">输入关键词立即搜索</div>`;
         return;
       }
-      const r = await api(`/api/search?q=${encodeURIComponent(q)}`);
-      const res = r.results || {};
-      const items = [];
-      (res.groups || res.group_messages || []).forEach((gm) => {
-        items.push({
-          title: `[${gm.group_name}] #${gm.msg_no} ${gm.sender_name}`,
-          sub: (gm.text || "").slice(0, 90),
-          onClick: async () => {
-            closeModal("search-dialog");
-            await switchToGroup(gm.group_id);
-            setTimeout(() => scrollToMessageNo(gm.msg_no), 120);
-          },
-        });
-      });
-      (res.files || []).forEach((f) => {
-        items.push({
-          title: `[${f.group_name}] · 文件 ${f.rel_path}`,
-          sub: `最近由 ${f.member_name} 修改`,
-          onClick: async () => {
-            closeModal("search-dialog");
-            await switchToGroup(f.group_id);
-            STATE.rightCollapsed = false;
-            switchRightGroupTab("files");
-            loadAndShowFile(f.rel_path, "read");
-          },
-        });
-      });
-      (res.butler || res.butler_messages || []).forEach((bm) => {
-        items.push({
-          title: `[全局管家] ${bm.sender === "user" ? "我" : "管家"}`,
-          sub: (bm.text || "").slice(0, 90),
-          onClick: () => {
-            closeModal("search-dialog");
-            switchToButler();
-          },
-        });
-      });
-      if (items.length === 0) {
-        box.innerHTML = `<div class="empty-hint">未找到与「${esc(q)}」相关的内容</div>`;
-      } else {
-        box.innerHTML = "";
-        items.forEach((it, idx) => {
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = `group-nav-row search-result-row${idx === 0 ? " is-active" : ""}`;
-          b.innerHTML = `<div class="group-nav-info"><div class="group-nav-name">${esc(it.title)}</div><div class="group-nav-sub">${esc(it.sub)}</div></div>`;
-          b.addEventListener("click", it.onClick);
-          box.appendChild(b);
-        });
-      }
+      box.innerHTML = `<div class="ui-state-box"><p>正在搜索「${esc(q)}」…</p></div>`;
+      globalSearchTimer = setTimeout(async () => {
+        try {
+          const r = await api(`/api/search?q=${encodeURIComponent(q)}`, { silentError: true });
+          if (mySeq !== globalSearchSeq) return;
+          const res = (r && r.results) || {};
+          const items = [];
+          (res.groups || res.group_messages || []).forEach((gm) => {
+            items.push({
+              title: `[${gm.group_name}] #${gm.msg_no} ${gm.sender_name}`,
+              sub: (gm.text || "").slice(0, 90),
+              onClick: async () => {
+                closeModal("search-dialog");
+                await switchToGroup(gm.group_id);
+                setTimeout(() => scrollToMessageNo(gm.msg_no), 120);
+              },
+            });
+          });
+          (res.files || []).forEach((f) => {
+            items.push({
+              title: `[${f.group_name}] · 文件 ${f.rel_path}`,
+              sub: `最近由 ${f.member_name} 修改`,
+              onClick: async () => {
+                closeModal("search-dialog");
+                await switchToGroup(f.group_id);
+                STATE.rightCollapsed = false;
+                switchRightGroupTab("files");
+                loadAndShowFile(f.rel_path, "read");
+              },
+            });
+          });
+          (res.butler || res.butler_messages || []).forEach((bm) => {
+            items.push({
+              title: `[全局管家] ${bm.sender === "user" ? "我" : "管家"}`,
+              sub: (bm.text || "").slice(0, 90),
+              onClick: () => {
+                closeModal("search-dialog");
+                switchToButler();
+              },
+            });
+          });
+          if (items.length === 0) {
+            box.innerHTML = `<div class="ui-state-box"><strong>未找到匹配内容</strong><p>未找到与「${esc(q)}」相关的消息或文件，可换个关键词试试。</p></div>`;
+          } else {
+            box.innerHTML = "";
+            items.forEach((it, idx) => {
+              const b = document.createElement("button");
+              b.type = "button";
+              b.setAttribute("role", "option");
+              b.setAttribute("aria-selected", idx === 0 ? "true" : "false");
+              b.className = `group-nav-row search-result-row${idx === 0 ? " is-active" : ""}`;
+              b.innerHTML = `<div class="group-nav-info"><div class="group-nav-name">${esc(it.title)}</div><div class="group-nav-sub">${esc(it.sub)}</div></div>`;
+              b.addEventListener("mouseenter", () => {
+                $$("#search-results-box .search-result-row").forEach((rEl) => {
+                  const act = rEl === b;
+                  rEl.classList.toggle("is-active", act);
+                  rEl.setAttribute("aria-selected", act ? "true" : "false");
+                });
+              });
+              b.addEventListener("click", it.onClick);
+              box.appendChild(b);
+            });
+          }
+        } catch (_err) {
+          if (mySeq !== globalSearchSeq) return;
+          box.innerHTML = `<div class="ui-state-box"><strong>搜索暂未响应</strong><p>请检查本地服务状态后重新输入。</p></div>`;
+        }
+      }, 180);
     });
     $("#inp-global-search").addEventListener("keydown", (e) => {
       if (e.isComposing) return;
@@ -20101,10 +20235,12 @@
       });
     });
 
-    $("#btn-pause-all").addEventListener("click", async () => {
+    $("#btn-pause-all").addEventListener("click", (ev) => {
       const g = currentGroup();
       if (!g) return;
-      await api(`/api/groups/${g.id}/pause-all`, { method: "POST", body: { pause: !g.all_paused } });
+      runInlineBtnFeedback(ev.currentTarget, { busyText: g.all_paused ? "恢复中…" : "暂停中…", doneText: g.all_paused ? "✓ 已恢复" : "✓ 已暂停", holdMs: 800 }, () =>
+        api(`/api/groups/${g.id}/pause-all`, { method: "POST", body: { pause: !g.all_paused } })
+      );
     });
 
     $("#btn-toggle-right-group").addEventListener("click", () => {
@@ -20168,13 +20304,11 @@
         }
       });
     }
-    $("#btn-addm-submit").addEventListener("click", async () => {
+    $("#btn-addm-submit").addEventListener("click", () => {
       const g = currentGroup();
       if (!g) return;
       const subBtn = $("#btn-addm-submit");
-      if (subBtn.disabled) return;
-      subBtn.disabled = true;
-      try {
+      runInlineBtnFeedback(subBtn, { busyText: "试连并加入中…", doneText: "✓ 已发出确认卡", holdMs: 900 }, async () => {
         const addResolved = resolveClientModelAndEffort(swById($("#sel-addm-sw").value), $("#sel-addm-model").value, $("#sel-addm-effort").value);
         await api(`/api/groups/${g.id}/members`, {
           method: "POST",
@@ -20192,9 +20326,7 @@
         });
         closeModal("add-member-dialog");
         toast("新成员已试连并发出确认卡");
-      } finally {
-        subBtn.disabled = false;
-      }
+      });
     });
 
     // Orange Command Approval Bar (`U-17`: persistent inline detail box!)
@@ -20203,19 +20335,23 @@
       p.hidden = !p.hidden;
       $("#btn-ap-toggle-detail").textContent = p.hidden ? "查看详情 ▾" : "收起详情 ▴";
     });
-    $("#btn-ap-allow").addEventListener("click", async () => {
+    $("#btn-ap-allow").addEventListener("click", (ev) => {
       const g = currentGroup();
       if (!g) return;
       const apId = (g.pending_approval && g.pending_approval.id) || "";
-      await api(`/api/groups/${g.id}/approval`, { method: "POST", body: { allow: true, approval_id: apId } });
+      runInlineBtnFeedback(ev.currentTarget, { busyText: "放行中…", doneText: "✓ 已放行", holdMs: 800 }, () =>
+        api(`/api/groups/${g.id}/approval`, { method: "POST", body: { allow: true, approval_id: apId } })
+      );
     });
-    $("#btn-ap-reject").addEventListener("click", async () => {
+    $("#btn-ap-reject").addEventListener("click", (ev) => {
       const g = currentGroup();
       if (!g) return;
       const apId = (g.pending_approval && g.pending_approval.id) || "";
       const note = $("#inp-ap-reject-note").value.trim();
       $("#inp-ap-reject-note").value = "";
-      await api(`/api/groups/${g.id}/approval`, { method: "POST", body: { allow: false, note, approval_id: apId } });
+      runInlineBtnFeedback(ev.currentTarget, { busyText: "拒绝中…", doneText: "已拒绝", holdMs: 800 }, () =>
+        api(`/api/groups/${g.id}/approval`, { method: "POST", body: { allow: false, note, approval_id: apId } })
+      );
     });
 
     $("#btn-unarchive-group").addEventListener("click", async () => {
@@ -20351,6 +20487,11 @@
     });
     $("#btn-toggle-multiselect").addEventListener("click", () => {
       STATE.multiSelectMode = !STATE.multiSelectMode;
+      const msBtn = $("#btn-toggle-multiselect");
+      if (msBtn) {
+        msBtn.classList.toggle("is-active", STATE.multiSelectMode);
+        msBtn.setAttribute("aria-pressed", STATE.multiSelectMode ? "true" : "false");
+      }
       if (!STATE.multiSelectMode) {
         STATE.selectedForwardMsgNos.clear();
         STATE.selectedForwardTargets.clear();
@@ -20734,12 +20875,23 @@
       });
     }
     const wideDocDlg = $("#wide-doc-dialog");
+    const tryCloseWideDoc = async () => {
+      if (STATE.mdLiveDirty && STATE.mdLiveRootEl && !STATE.mdLiveConflict) {
+        await flushLiveMdAutoSave({ force: false, explicit: false });
+      }
+      if (STATE.mdEditing && !(await confirmLeaveMdEditorIfDirty())) return;
+      closeModal("wide-doc-dialog");
+    };
     if ($("#btn-wdoc-close")) {
-      $("#btn-wdoc-close").addEventListener("click", () => {
-        closeModal("wide-doc-dialog");
-      });
+      $("#btn-wdoc-close").addEventListener("click", tryCloseWideDoc);
     }
     if (wideDocDlg) {
+      wideDocDlg.addEventListener("cancel", (ev) => {
+        if (STATE.mdEditing || STATE.mdLiveDirty) {
+          ev.preventDefault();
+          tryCloseWideDoc();
+        }
+      });
       wideDocDlg.addEventListener("close", () => {
         if (STATE.mdEditing) renderFileViewerPane();
       });
@@ -21104,6 +21256,10 @@
     const setMobileNavOpen = (open) => {
       const shell = $("#app-shell");
       const bd = $("#mobile-sidebar-backdrop");
+      if (open && window.innerWidth <= 960 && !STATE.rightCollapsed) {
+        STATE.rightCollapsed = true;
+        shell?.classList.add("right-collapsed");
+      }
       if (shell) shell.classList.toggle("mobile-nav-open", Boolean(open));
       if (bd) bd.hidden = !open;
     };
@@ -21114,6 +21270,19 @@
       });
     });
     $("#mobile-sidebar-backdrop")?.addEventListener("click", () => setMobileNavOpen(false));
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        const fq = $("#floating-quote-btn");
+        if (fq && !fq.hidden) fq.hidden = true;
+        if ($("#app-shell")?.classList.contains("mobile-nav-open")) setMobileNavOpen(false);
+      }
+    });
+    $$(".chat-scroll").forEach((sc) => {
+      sc.addEventListener("scroll", () => {
+        const fq = $("#floating-quote-btn");
+        if (fq && !fq.hidden) fq.hidden = true;
+      }, { passive: true });
+    });
     $(".left-sidebar")?.addEventListener("click", (e) => {
       if (window.innerWidth <= 960 && e.target.closest("button, .group-nav-row")) {
         setMobileNavOpen(false);
