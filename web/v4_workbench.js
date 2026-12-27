@@ -476,6 +476,19 @@
     const cur = visibleDescs[curIdx];
     const isCollapsed = Boolean(CHOICE_DOCK_STATE.collapsedByScope[scopeKey]);
 
+    // Preserve active typing / IME composition if background WS refresh re-renders the exact same choice card
+    const activeEl = document.activeElement;
+    if (
+      activeEl &&
+      dockEl.contains(activeEl) &&
+      activeEl.classList?.contains("cdock-other-input") &&
+      dockEl.dataset.activeUid === cur.uid &&
+      dockEl.dataset.collapsed === String(isCollapsed) &&
+      Number(dockEl.dataset.visibleCount || 0) === visibleDescs.length
+    ) {
+      return;
+    }
+
     // Initialize default selection (pre-select recommended or first option)
     if (!CHOICE_DOCK_STATE.selectedByUid[cur.uid]) {
       const recOpt = cur.options.find((o) => o.recommended) || cur.options[0];
@@ -485,6 +498,9 @@
     const otherVal = CHOICE_DOCK_STATE.otherNoteByUid[cur.uid] || "";
 
     dockEl.hidden = false;
+    dockEl.dataset.activeUid = cur.uid;
+    dockEl.dataset.collapsed = String(isCollapsed);
+    dockEl.dataset.visibleCount = String(visibleDescs.length);
     dockEl.classList.toggle("is-collapsed", isCollapsed);
     dockEl.innerHTML = `
       <div class="cdock-head">
@@ -585,23 +601,34 @@
         activateOther();
         if (ev.target !== otherInputEl) otherInputEl.focus();
       });
+      otherInputEl.addEventListener("mousedown", () => {
+        activateOther();
+      });
       otherInputEl.addEventListener("focus", () => {
+        activateOther();
+      });
+      otherInputEl.addEventListener("compositionstart", () => {
         activateOther();
       });
       otherInputEl.addEventListener("input", (ev) => {
         const txt = ev.target.value;
         CHOICE_DOCK_STATE.otherNoteByUid[cur.uid] = txt;
-        if (txt.trim()) {
-          activateOther();
-        }
+        activateOther();
       });
       optListEl.appendChild(otherRow);
     }
 
     const submitChoice = async () => {
       const submitBtn = $(".cdock-submit-btn", dockEl);
-      const noteTxt = (otherInputEl ? otherInputEl.value : CHOICE_DOCK_STATE.otherNoteByUid[cur.uid] || "").trim();
+      const rawNoteTxt = (otherInputEl ? otherInputEl.value : CHOICE_DOCK_STATE.otherNoteByUid[cur.uid] || "").trim();
+      const otherSelected = selSet.has("__other__");
       const chosenIds = Array.from(selSet).filter((x) => x !== "__other__");
+      const noteTxt = otherSelected ? rawNoteTxt : "";
+      if (otherSelected && !rawNoteTxt && chosenIds.length === 0) {
+        toast("请先在输入框填写你的自定义方向，或改选上方预设方案");
+        if (otherInputEl) otherInputEl.focus();
+        return;
+      }
       if (chosenIds.length === 0 && !noteTxt) {
         toast("请先选择一项方案，或在最后一行填写你的其他想法");
         if (otherInputEl) otherInputEl.focus();

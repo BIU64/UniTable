@@ -7662,7 +7662,11 @@ class V5Orchestrator:
                 )
                 break
         consensus = list(grp.get("consensus") or [])
-        consensus.append(f"【用户拍板 #{msg['msg_no']}】选用 {chosen.get('label', selected_id)}" + (f"（补充要求：{note}）" if note else ""))
+        is_custom = str(selected_id or "").strip() == "自定义方案"
+        if is_custom and note:
+            consensus.append(f"【用户拍板 #{msg['msg_no']}】按用户自选方向推进：{note}")
+        else:
+            consensus.append(f"【用户拍板 #{msg['msg_no']}】选用 {chosen.get('label', selected_id)}" + (f"（补充要求：{note}）" if note else ""))
         self.db.update_group(group_id, {"consensus": consensus})
         upd = self.db.update_message(msg_id, {"card": card, "needs_me": False})
         self.emit("message_updated", {"group_id": group_id, "message": upd})
@@ -7670,7 +7674,11 @@ class V5Orchestrator:
             self.user_comm.mark_handled(ref_id=msg_id, handled_via="desktop")
         self.recompute_group_status(group_id)
         if grp.get("dispatch_mode") != "manual":
-            asyncio.create_task(self._trigger_owner_followup(group_id, f"用户已在对比卡中选择「{chosen.get('label', selected_id)}」{('，补充说明：' + note) if note else ''}，请继续推进。"))
+            if is_custom and note:
+                followup_msg = f"用户没有选预设方案，而是要求按自己的方向推进：{note}。请直接围绕该自选方向继续推进。"
+            else:
+                followup_msg = f"用户已在对比卡中选择「{chosen.get('label', selected_id)}」{('，补充说明：' + note) if note else ''}，请继续推进。"
+            asyncio.create_task(self._trigger_owner_followup(group_id, followup_msg))
         return {"ok": True, "message": upd}
 
     def preview_undo_decision(self, group_id: str, notice_msg_id: str) -> dict[str, Any]:
@@ -8495,6 +8503,8 @@ class V5Orchestrator:
 
         if kind == "choice_card":
             sel_ids = payload.get("selected_ids") or ([payload["selected_id"]] if payload.get("selected_id") else [])
+            if len(sel_ids) == 1 and str(sel_ids[0]) == "自定义方案" and note:
+                return f"已按用户自选方向推进：{note}"
             opt_map = {str(o.get("id")): str(o.get("label") or o.get("id")) for o in (card.get("options") or [])}
             labels = [opt_map.get(str(sid), str(sid)) for sid in sel_ids]
             return f"已选定：{'、'.join(labels) or '默认项'}{note_suf}"
@@ -8516,6 +8526,8 @@ class V5Orchestrator:
 
         if kind == "matrix_card":
             sid = str(payload.get("selected_id") or "")
+            if sid == "自定义方案" and note:
+                return f"已按用户自选方向推进：{note}"
             col_map = {str(c.get("id")): str(c.get("label") or c.get("id")) for c in (card.get("columns") or [])}
             return f"已选用方案：{col_map.get(sid, sid)}{note_suf}"
 

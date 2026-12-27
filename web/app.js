@@ -4640,58 +4640,111 @@
     }
 
     if (c.card_kind === "choice_card") {
-      const opts = c.options || [];
+      const rawOpts = c.options || [];
       const isMulti = Boolean(c.multi);
+      const allowOther = c.allow_other !== false;
+      let opts = rawOpts.slice();
+      let otherLabel = String(c.other_label || "").trim();
+      let otherSummary = String(c.other_summary || "").trim();
+      if (allowOther && opts.length >= 2) {
+        const tail = opts[opts.length - 1];
+        const tailHay = `${tail.label || ""} ${tail.summary || ""}`;
+        if (/(?:请在下方|在下方补充|自定义方向|自定义方案|其他想法|其他方向|按我自己的.*?(?:构思|想法|方向|补充)|custom|specify below|other direction)/i.test(tailHay)) {
+          if (!otherLabel) otherLabel = String(tail.label || "").replace(/[（(]\s*(?:请)?在下方(?:补充|填写|输入).*?[）)]/g, "").trim();
+          if (!otherSummary) otherSummary = String(tail.summary || "").trim();
+          opts = opts.slice(0, -1);
+        }
+      }
       const prevSub = c.submission || {};
       const defaultSelected = prevSub.selected_ids
-        ? new Set(prevSub.selected_ids.map(String))
+        ? new Set(prevSub.selected_ids.map((x) => (String(x) === "自定义方案" ? "__other__" : String(x))))
         : new Set([String((opts.find((o) => o.recommended) || opts[0] || {}).id || "")].filter(Boolean));
+      let otherNoteVal = String(prevSub.note || "");
       wrap.innerHTML = `
         <span class="debug-card-tag">组件1：${isMulti ? "多选" : "单选"}确认卡</span>
         <strong class="card-head-title">${esc(c.title || "请选择方案")}</strong>
         ${c.prompt ? `<div class="mcard-meta">${esc(c.prompt)}</div>` : ""}
         <div class="choice-options-stack cw-opts"></div>
-        ${c.allow_other !== false && isPending ? `<input type="text" class="cw-note pill-input-sm" placeholder="可选：补充额外要求或折中想法…" style="width:100%">` : ""}
         <div class="inline-btns cw-actions"></div>
       `;
       const optBox = $(".cw-opts", wrap);
-      const drawOpts = () => {
-        optBox.innerHTML = "";
-        opts.forEach((o) => {
-          const oid = String(o.id);
+      const syncInlineSelection = () => {
+        $$(".choice-opt-card", optBox).forEach((el) => {
+          const oid = el.dataset.optId;
           const sel = defaultSelected.has(oid);
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = `choice-opt-card${sel ? " selected" : ""}`;
-          btn.disabled = !isPending;
-          btn.setAttribute("aria-pressed", sel ? "true" : "false");
-          btn.innerHTML = `
-            <input type="${isMulti ? "checkbox" : "radio"}" ${sel ? "checked" : ""} tabindex="-1" aria-hidden="true" style="margin-top:3px;pointer-events:none">
-            <div class="choice-opt-body">
-              <div><strong>${esc(o.label || oid)}</strong>${o.recommended ? ` <span class="role-pill">推荐</span>` : ""}</div>
-              ${o.summary ? `<div class="mcard-meta" style="color:var(--text-secondary)">${esc(o.summary)}</div>` : ""}
-              ${
-                o.pros || o.cons
-                  ? `<div class="choice-opt-meta">${o.pros ? `<span>优点：${esc(o.pros)}</span>` : ""}${o.cons ? `<span>注意：${esc(o.cons)}</span>` : ""}</div>`
-                  : ""
-              }
-            </div>
-          `;
-          btn.addEventListener("click", () => {
-            if (!isPending) return;
-            if (isMulti) {
-              if (defaultSelected.has(oid)) defaultSelected.delete(oid);
-              else defaultSelected.add(oid);
-            } else {
-              defaultSelected.clear();
-              defaultSelected.add(oid);
-            }
-            drawOpts();
-          });
-          optBox.appendChild(btn);
+          el.classList.toggle("selected", sel);
+          el.setAttribute("aria-pressed", sel ? "true" : "false");
+          const inp = el.querySelector('input[type="radio"], input[type="checkbox"]');
+          if (inp) inp.checked = sel;
         });
       };
-      drawOpts();
+      opts.forEach((o) => {
+        const oid = String(o.id);
+        const sel = defaultSelected.has(oid);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.optId = oid;
+        btn.className = `choice-opt-card${sel ? " selected" : ""}`;
+        btn.disabled = !isPending;
+        btn.setAttribute("aria-pressed", sel ? "true" : "false");
+        btn.innerHTML = `
+          <input type="${isMulti ? "checkbox" : "radio"}" ${sel ? "checked" : ""} tabindex="-1" aria-hidden="true" style="margin-top:3px;pointer-events:none">
+          <div class="choice-opt-body">
+            <div><strong>${esc(o.label || oid)}</strong>${o.recommended ? ` <span class="role-pill">推荐</span>` : ""}</div>
+            ${o.summary ? `<div class="mcard-meta" style="color:var(--text-secondary)">${esc(o.summary)}</div>` : ""}
+            ${
+              o.pros || o.cons
+                ? `<div class="choice-opt-meta">${o.pros ? `<span>优点：${esc(o.pros)}</span>` : ""}${o.cons ? `<span>注意：${esc(o.cons)}</span>` : ""}</div>`
+                : ""
+            }
+          </div>
+        `;
+        btn.addEventListener("click", () => {
+          if (!isPending) return;
+          if (isMulti) {
+            if (defaultSelected.has(oid)) defaultSelected.delete(oid);
+            else defaultSelected.add(oid);
+          } else {
+            defaultSelected.clear();
+            defaultSelected.add(oid);
+          }
+          syncInlineSelection();
+        });
+        optBox.appendChild(btn);
+      });
+      let cwNoteInput = null;
+      if (allowOther && isPending) {
+        const otherWrap = document.createElement("div");
+        otherWrap.dataset.optId = "__other__";
+        otherWrap.className = `choice-opt-card${defaultSelected.has("__other__") ? " selected" : ""}`;
+        otherWrap.setAttribute("aria-pressed", defaultSelected.has("__other__") ? "true" : "false");
+        otherWrap.innerHTML = `
+          <input type="${isMulti ? "checkbox" : "radio"}" ${defaultSelected.has("__other__") ? "checked" : ""} tabindex="-1" aria-hidden="true" style="margin-top:3px;pointer-events:none">
+          <div class="choice-opt-body" style="flex:1;min-width:0">
+            <div><strong>${esc(otherLabel || "按我自己的方向")}</strong></div>
+            ${otherSummary ? `<div class="mcard-meta" style="color:var(--text-secondary)">${esc(otherSummary)}</div>` : ""}
+            <input type="text" class="cw-note pill-input-sm" placeholder="请输入你觉得需要做的方向或具体想法…" value="${esc(otherNoteVal)}" style="width:100%;margin-top:6px">
+          </div>
+        `;
+        cwNoteInput = $(".cw-note", otherWrap);
+        const activateInlineOther = () => {
+          if (!isMulti) defaultSelected.clear();
+          defaultSelected.add("__other__");
+          syncInlineSelection();
+        };
+        otherWrap.addEventListener("click", (ev) => {
+          activateInlineOther();
+          if (ev.target !== cwNoteInput) cwNoteInput.focus();
+        });
+        cwNoteInput.addEventListener("mousedown", activateInlineOther);
+        cwNoteInput.addEventListener("focus", activateInlineOther);
+        cwNoteInput.addEventListener("compositionstart", activateInlineOther);
+        cwNoteInput.addEventListener("input", (ev) => {
+          otherNoteVal = ev.target.value;
+          activateInlineOther();
+        });
+        optBox.appendChild(otherWrap);
+      }
       const actBox = $(".cw-actions", wrap);
       if (isPending) {
         const okB = document.createElement("button");
@@ -4699,18 +4752,27 @@
         okB.className = "primary-send-btn";
         okB.textContent = "确认选定并继续";
         okB.addEventListener("click", async () => {
-          const arr = Array.from(defaultSelected);
-          if (!arr.length) {
+          const otherSelected = defaultSelected.has("__other__");
+          const chosenIds = Array.from(defaultSelected).filter((x) => x !== "__other__");
+          const noteTxt = otherSelected && cwNoteInput ? cwNoteInput.value.trim() : "";
+          if (otherSelected && !noteTxt && chosenIds.length === 0) {
+            toast("请先填写你的自定义方向，或改选上方方案");
+            if (cwNoteInput) cwNoteInput.focus();
+            return;
+          }
+          if (!chosenIds.length && !noteTxt) {
             toast("请至少选择一项");
             return;
           }
+          const primaryId = chosenIds[0] || "自定义方案";
+          const allIds = chosenIds.length ? chosenIds : [primaryId];
           okB.disabled = true;
           await onSubmit({
             card_kind: "choice_card",
             action: "confirm",
-            selected_id: arr[0],
-            selected_ids: arr,
-            note: ($(".cw-note", wrap) && $(".cw-note", wrap).value.trim()) || "",
+            selected_id: primaryId,
+            selected_ids: allIds,
+            note: noteTxt,
           });
         });
         const cancelB = document.createElement("button");
