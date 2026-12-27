@@ -3464,6 +3464,8 @@
           renderGroupRightPane();
           updateInterruptButtonState();
           syncGroupChatMemberVisuals(prevGroup, ev.group);
+          const wpDlg = $("#wide-plan-dialog");
+          if (wpDlg && wpDlg.open) renderWidePlanModal();
         }
         break;
       }
@@ -4753,6 +4755,24 @@
           lbl.innerHTML = `<span>${esc(f.label)}</span><select class="pill-select" style="max-inline-size:100%" ${isPending ? "" : "disabled"}>${optsHtml}</select>`;
           $("select", lbl).addEventListener("change", (e) => (curVals[f.key] = e.target.value));
           fBox.appendChild(lbl);
+        } else if (f.kind === "range") {
+          const minV = f.min != null ? Number(f.min) : 0;
+          const maxV = f.max != null ? Number(f.max) : 50;
+          const stepV = f.step != null ? Number(f.step) : 1;
+          const unitS = f.unit != null ? String(f.unit) : "%";
+          const initV = curVals[f.key] != null ? Number(curVals[f.key]) : 15;
+          curVals[f.key] = initV;
+          const box = document.createElement("div");
+          box.className = "sw-reserve-floor-row";
+          box.innerHTML = `<div class="sw-metric-top"><span>${esc(f.label)}</span><strong class="fw-range-val">${initV}${esc(unitS)}</strong></div><input type="range" class="sw-reserve-slider" min="${minV}" max="${maxV}" step="${stepV}" value="${initV}" ${isPending ? "" : "disabled"}>`;
+          const sl = $("input", box);
+          const vEl = $(".fw-range-val", box);
+          sl.addEventListener("input", (e) => {
+            const nv = Number(e.target.value);
+            curVals[f.key] = nv;
+            if (vEl) vEl.textContent = `${nv}${unitS}`;
+          });
+          fBox.appendChild(box);
         } else if (f.kind === "textarea") {
           const lbl = document.createElement("label");
           lbl.className = "form-field";
@@ -5163,6 +5183,118 @@
         }
       }
       return wrap;
+    }
+
+    if (c.card_kind === "plan_card") {
+      const lvl = Math.max(1, Math.min(3, Number(c.level || 2)));
+      const mode = c.mode || "plan";
+      const imp = c.importance || "normal";
+      const impLabelMap = { critical: "核心必做", high: "重要", normal: "常规", low: "可缓做" };
+      const stLabelMap = {
+        backlog: "待分配",
+        todo: "待开始",
+        doing: "进行中",
+        waiting_quota: "等待额度恢复",
+        blocked: "阻塞中",
+        review: "待核对",
+        done: "已完成",
+        deferred: "已暂缓",
+      };
+      const tierBadge =
+        mode === "backlog"
+          ? { cls: "is-backlog", label: "需求池条目" }
+          : lvl === 1
+            ? { cls: "is-l1", label: "一级主计划" }
+            : lvl === 3
+              ? { cls: "is-l3", label: "三级细节子计划" }
+              : { cls: "is-l2", label: "二级任务计划" };
+      const isPendingApproval = c.approval_status === "pending_owner" && c.status === "pending";
+      const items = Array.isArray(c.items) ? c.items : [];
+      const delta = c.delta && typeof c.delta === "object" ? c.delta : null;
+      const details = document.createElement("details");
+      details.className = `plan-chat-card is-level-${lvl} is-mode-${mode}`;
+      if (isPendingApproval || c.collapsed === false) details.open = true;
+
+      const metaParts = [];
+      if (c.author) metaParts.push(`制定：${c.author}`);
+      if (c.assignee) metaParts.push(`执行：${c.assignee}`);
+      if (items.length) metaParts.push(`含 ${items.length} 项`);
+      if (isPendingApproval) metaParts.push("待确认变更");
+
+      const itemsHtml = items.length
+        ? `<div class="plan-chat-items-list">${items
+            .map((it) => {
+              const d = Math.max(1, Math.min(3, Number(it.depth || lvl)));
+              const stTxt = stLabelMap[it.status] || it.status || "待开始";
+              return `<div class="plan-chat-item-row is-depth-${d}"><span class="step-status-badge ${esc(it.status || "todo")}">${esc(stTxt)}</span><strong>${esc(it.title || "")}</strong>${it.assignee ? `<span class="mcard-meta">@${esc(it.assignee)}</span>` : ""}</div>`;
+            })
+            .join("")}</div>`
+        : "";
+
+      const deltaHtml = delta
+        ? `<div class="plan-delta-box">
+             ${delta.reason ? `<div><strong>调整原因：</strong>${esc(delta.reason)}</div>` : ""}
+             ${delta.before ? `<div class="mcard-meta">改前：${esc(delta.before.title || "")}${delta.before.status ? `（${esc(stLabelMap[delta.before.status] || delta.before.status)}）` : ""}</div>` : ""}
+             ${delta.after ? `<div class="mcard-meta">改后：${esc(delta.after.title || (delta.after.deleted ? "移除该项" : delta.before?.title || ""))}${delta.after.status ? `（${esc(stLabelMap[delta.after.status] || delta.after.status)}）` : ""}</div>` : ""}
+           </div>`
+        : "";
+
+      details.innerHTML = `
+        <summary>
+          <div class="plan-chat-card-head">
+            <div class="plan-chat-card-title-row">
+              <span class="debug-card-tag">组件：分层计划折叠卡</span>
+              <span class="plan-tier-badge ${tierBadge.cls}">${esc(tierBadge.label)}</span>
+              <span class="plan-imp-pill is-${esc(imp)}">${esc(impLabelMap[imp] || "常规")}</span>
+              <strong>${esc(c.title || "任务计划")}</strong>
+            </div>
+            <div class="inline-btns" style="gap:4px">
+              <button type="button" class="ghost-xs-btn pc-locate-btn">定位计划</button>
+              <span class="mcard-meta">展开 ▾</span>
+            </div>
+          </div>
+          ${metaParts.length || c.summary ? `<div class="mcard-meta">${esc([metaParts.join(" · "), c.summary].filter(Boolean).join(" — "))}</div>` : ""}
+        </summary>
+        <div class="plan-chat-card-body">
+          ${c.summary ? `<div>${esc(c.summary)}</div>` : ""}
+          ${deltaHtml}
+          ${itemsHtml}
+          <div class="inline-btns pc-actions"></div>
+        </div>
+      `;
+
+      $(".pc-locate-btn", details)?.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openWidePlanModal({
+          view: mode === "backlog" ? "backlog" : "tree",
+          focusItemId: c.item_id || "",
+        });
+      });
+
+      const actBox = $(".pc-actions", details);
+      if (isPendingApproval) {
+        const okB = document.createElement("button");
+        okB.type = "button";
+        okB.className = "primary-xs-btn";
+        okB.textContent = "同意变更";
+        okB.addEventListener("click", async () => {
+          okB.disabled = true;
+          await onSubmit({ card_kind: "plan_card", action: "confirm" });
+        });
+        const rejB = document.createElement("button");
+        rejB.type = "button";
+        rejB.className = "ghost-xs-btn";
+        rejB.textContent = "退回变更";
+        rejB.addEventListener("click", async () => {
+          rejB.disabled = true;
+          await onSubmit({ card_kind: "plan_card", action: "cancel" });
+        });
+        actBox.append(okB, rejB);
+      } else if (c.user_summary) {
+        actBox.innerHTML = `<span class="verify-badge-ok">${esc(c.user_summary)}</span>`;
+      }
+      return details;
     }
 
     if (c.card_kind === "action_confirm_card") {
@@ -14569,10 +14701,25 @@
       $("#plan-step-editor").hidden = true;
     }
 
-    // Plan steps CRUD & status toggle (U-16 + D-37 AI Drafter)
+    // Plan steps CRUD & status toggle (Phase 2: 3-Level Shared Plan + Unassigned Backlog + Legacy Fallback)
     const pBox = $("#plan-steps-list");
     pBox.innerHTML = "";
     const plan = g.plan || [];
+    const planTree = Array.isArray(g.plan_tree) ? g.plan_tree : [];
+    const planBacklog = Array.isArray(g.plan_backlog) ? g.plan_backlog : [];
+    const planSumm = g.plan_summary || { total: plan.length, done: plan.filter((s) => s.status === "done").length, backlog_count: planBacklog.length };
+
+    const sideProgEl = $("#plan-side-prog-pill");
+    if (sideProgEl) {
+      sideProgEl.textContent = planSumm.total > 0 ? `${planSumm.done}/${planSumm.total}` : "";
+    }
+    const sideBlEl = $("#plan-side-backlog-cnt");
+    if (sideBlEl) {
+      sideBlEl.textContent = `(${planSumm.backlog_count || 0})`;
+    }
+    if ($("#inp-quick-backlog")) $("#inp-quick-backlog").disabled = isArch;
+    if ($("#btn-quick-backlog-add")) $("#btn-quick-backlog-add").disabled = isArch;
+
     const ownerSel = $("#sel-step-owner");
     ownerSel.innerHTML = (g.members || [])
       .map((m) => `<option value="${esc(m.name)}">@${esc(m.name)}（${esc(m.role_title || "成员")} · ${esc(formatModelShortLabel(m.model))}）</option>`)
@@ -14596,8 +14743,112 @@
         plan.map((s, idx) => `<option value="${idx}">插在第 ${idx + 1} 步「${esc((s.title || "").slice(0, 14))}」后</option>`).join("");
     }
 
-    if (plan.length === 0) {
-      pBox.innerHTML = `<div class="empty-hint">待确认开场规划或点击右上角「+ 新增步骤」</div>`;
+    const sideFilter = STATE.planSideFilter || "active";
+    $$("[data-plan-side-filter]").forEach((b) => b.classList.toggle("active", b.dataset.planSideFilter === sideFilter));
+
+    const impLabelMap = { critical: "核心必做", high: "重要", normal: "常规", low: "可缓做" };
+    const stLabelMap = {
+      backlog: "待分配",
+      todo: "待开始",
+      doing: "进行中",
+      waiting_quota: "等待额度恢复",
+      blocked: "阻塞中",
+      review: "待核对",
+      done: "已完成",
+      deferred: "已暂缓",
+    };
+
+    if (sideFilter === "backlog") {
+      if (planBacklog.length === 0) {
+        pBox.innerHTML = `<div class="empty-hint">待分配需求池目前为空，可在下方随时记下新想法。</div>`;
+      } else {
+        planBacklog.forEach((b) => {
+          const card = document.createElement("div");
+          card.className = "plan-side-task-row";
+          card.style.borderLeftColor = "var(--warn-border)";
+          card.innerHTML = `
+            <div class="mcard-top">
+              <span class="plan-imp-pill is-${esc(b.importance || "normal")}">${esc(impLabelMap[b.importance] || "常规")}</span>
+              <span class="mcard-meta">提出：${esc(b.created_by_name || "我")}</span>
+              ${isArch ? "" : `<button type="button" class="primary-xs-btn st-promote">转入计划</button>`}
+            </div>
+            <div style="font-weight:600">${esc(b.title)}</div>
+            ${b.description ? `<div class="mcard-meta">${esc(b.description.slice(0, 80))}</div>` : ""}
+          `;
+          card.addEventListener("click", (ev) => {
+            if (ev.target.closest("button")) return;
+            openWidePlanModal({ view: "backlog", focusItemId: b.id });
+          });
+          $(".st-promote", card)?.addEventListener("click", async () => {
+            const firstMember = (g.members || []).find((m) => !m.is_owner) || (g.members || [])[0];
+            await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(b.id)}/promote`, {
+              method: "POST",
+              body: { assignee_name: firstMember ? firstMember.name : "" },
+            });
+            toast(`已将「${b.title}」转入正式计划`);
+          });
+          pBox.appendChild(card);
+        });
+      }
+    } else if (planTree.length > 0) {
+      let shownThemes = 0;
+      planTree.forEach((th) => {
+        const l2All = Array.isArray(th.children) && th.children.length ? th.children : [th];
+        const l2Visible =
+          sideFilter === "active"
+            ? l2All.filter((t) => t.status !== "done" && t.status !== "deferred")
+            : l2All;
+        if (sideFilter === "active" && l2Visible.length === 0) return;
+        shownThemes += 1;
+        const det = document.createElement("details");
+        det.className = "plan-side-theme";
+        const allDone = th.progress_total > 0 && th.progress_done >= th.progress_total;
+        if (!allDone) det.open = true;
+        det.innerHTML = `
+          <summary>
+            <span>${esc(th.title)}</span>
+            <span class="mcard-meta">${th.progress_done || 0}/${th.progress_total || l2All.length}</span>
+          </summary>
+          <div class="plan-side-tasks"></div>
+        `;
+        const tBox = $(".plan-side-tasks", det);
+        l2Visible.forEach((t) => {
+          const row = document.createElement("div");
+          row.className = "plan-side-task-row";
+          const l3Cnt = Array.isArray(t.children) ? t.children.length : 0;
+          const stKey = t.status || "todo";
+          const stCls = stKey === "done" ? "done" : stKey === "doing" || stKey === "review" ? "doing" : "todo";
+          row.innerHTML = `
+            <div class="mcard-top">
+              <button type="button" class="step-status-badge ${stCls} st-cycle" ${isArch ? "disabled" : ""}>${esc(stLabelMap[stKey] || stKey)}</button>
+              <span class="plan-imp-pill is-${esc(t.importance || "normal")}">${esc(impLabelMap[t.importance] || "常规")}</span>
+              ${t.pending_change ? `<span class="sw-quota-pill is-warn">待审变更</span>` : ""}
+            </div>
+            <div style="font-weight:600">${esc(t.title)}</div>
+            <div class="mcard-meta">执行：@${esc(t.assignee_name || "未指派")}${l3Cnt ? ` · ${l3Cnt} 项细节` : ""}</div>
+          `;
+          $(".st-cycle", row)?.addEventListener("click", async (ev) => {
+            ev.stopPropagation();
+            const order = ["todo", "doing", "done"];
+            const nextSt = order[(order.indexOf(stKey) + 1) % order.length];
+            await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(t.id)}`, {
+              method: "PATCH",
+              body: { status: nextSt, reason: "用户在右侧栏切换任务状态" },
+            });
+          });
+          row.addEventListener("click", (ev) => {
+            if (ev.target.closest("button")) return;
+            openWidePlanModal({ view: "tree", focusItemId: t.id });
+          });
+          tBox.appendChild(row);
+        });
+        pBox.appendChild(det);
+      });
+      if (shownThemes === 0) {
+        pBox.innerHTML = `<div class="empty-hint">当前所有任务均已完成，切换「全部」或点「展开完整计划」查看历史。</div>`;
+      }
+    } else if (plan.length === 0) {
+      pBox.innerHTML = `<div class="empty-hint">暂无正式计划：可在群里让群主起草首版计划，或点「展开完整计划」新建主题，也可以直接在下方往需求池记想法。</div>`;
     } else {
       plan.forEach((s, idx) => {
         const card = document.createElement("div");
@@ -14657,6 +14908,578 @@
       });
     }
     window.UniTableWorkbench?.renderGroupPlanEnhancements();
+  }
+
+  // ==================== Phase 2: Wide-Screen Project Plan & Unassigned Backlog Panel ====================
+  const WIDE_PLAN_STATE = {
+    view: "tree",
+    impFilter: "all",
+    hideDone: false,
+    selectedItemId: "",
+    revisions: [],
+    creatingParentId: null, // "" for L1 theme, itemId for L2/L3 child
+  };
+
+  async function openWidePlanModal(opts = {}) {
+    const g = currentGroup();
+    if (!g) return;
+    if (opts.view) WIDE_PLAN_STATE.view = opts.view;
+    if (opts.focusItemId !== undefined) WIDE_PLAN_STATE.selectedItemId = opts.focusItemId;
+    WIDE_PLAN_STATE.creatingParentId = null;
+    try {
+      const r = await api(`/api/groups/${g.id}/plan`);
+      if (r && r.ok) {
+        if (r.group) {
+          const gi = STATE.groups.findIndex((x) => x.id === g.id);
+          if (gi >= 0) STATE.groups[gi] = r.group;
+        }
+        WIDE_PLAN_STATE.revisions = Array.isArray(r.revisions) ? r.revisions : [];
+      }
+    } catch (_e) {}
+    renderWidePlanModal();
+    openModal("wide-plan-dialog");
+  }
+
+  async function refreshWidePlanData() {
+    const g = currentGroup();
+    if (!g) return;
+    try {
+      const r = await api(`/api/groups/${g.id}/plan`);
+      if (r && r.ok) {
+        if (r.group) {
+          const gi = STATE.groups.findIndex((x) => x.id === g.id);
+          if (gi >= 0) STATE.groups[gi] = r.group;
+        }
+        WIDE_PLAN_STATE.revisions = Array.isArray(r.revisions) ? r.revisions : [];
+      }
+    } catch (_e) {}
+    renderPlanTab();
+    renderWidePlanModal();
+  }
+
+  function renderWidePlanModal() {
+    const g = currentGroup();
+    const main = $("#wide-plan-main");
+    const detail = $("#wide-plan-detail");
+    if (!g || !main || !detail) return;
+
+    const isArch = Boolean(g.archived);
+    const items = Array.isArray(g.plan_items) ? g.plan_items : [];
+    const themes = Array.isArray(g.plan_tree) ? g.plan_tree : [];
+    const backlog = Array.isArray(g.plan_backlog) ? g.plan_backlog : [];
+    const summ = g.plan_summary || { total: 0, done: 0, backlog_count: backlog.length };
+    const members = g.members || [];
+
+    const impLabelMap = { critical: "核心必做", high: "重要", normal: "常规", low: "可缓做" };
+    const stLabelMap = {
+      backlog: "待分配",
+      todo: "待开始",
+      doing: "进行中",
+      waiting_quota: "等待额度恢复",
+      blocked: "阻塞中",
+      review: "待核对",
+      done: "已完成",
+      deferred: "已暂缓",
+    };
+
+    $("#wide-plan-title").textContent = `${g.name} · 项目任务计划`;
+    $("#wide-plan-prog-badge").textContent = `已完成 ${summ.done || 0}/${summ.total || 0}`;
+    $("#wplan-backlog-badge").textContent = `(${summ.backlog_count || 0})`;
+    $$("[data-wplan-view]").forEach((b) => b.classList.toggle("active", b.dataset.wplanView === WIDE_PLAN_STATE.view));
+    if ($("#btn-wplan-new-theme")) $("#btn-wplan-new-theme").disabled = isArch;
+
+    const matchesFilter = (it) => {
+      if (WIDE_PLAN_STATE.impFilter !== "all" && (it.importance || "normal") !== WIDE_PLAN_STATE.impFilter) return false;
+      if (WIDE_PLAN_STATE.hideDone && (it.status === "done" || it.status === "deferred")) return false;
+      return true;
+    };
+
+    main.innerHTML = "";
+
+    // Inline creation form when triggered
+    if (WIDE_PLAN_STATE.creatingParentId !== null && !isArch) {
+      const pObj = items.find((x) => x.id === WIDE_PLAN_STATE.creatingParentId);
+      const lvlNum = pObj ? pObj.depth + 1 : 1;
+      const lvlName = lvlNum === 1 ? "一级任务主题" : lvlNum === 2 ? `二级执行任务（归属：${pObj.title}）` : `三级关键细节（归属：${pObj.title}）`;
+      const formBox = document.createElement("div");
+      formBox.className = "inline-edit-card";
+      formBox.innerHTML = `
+        <strong>+ 新建${esc(lvlName)}</strong>
+        <label class="form-field"><span>标题</span><input type="text" class="wp-new-title" placeholder="一句话写清要完成的目标…"></label>
+        <div class="grid-2col">
+          <label class="form-field"><span>重要度</span>
+            <select class="wp-new-imp">
+              <option value="critical">核心必做</option>
+              <option value="high" ${lvlNum === 1 ? "selected" : ""}>重要</option>
+              <option value="normal" ${lvlNum !== 1 ? "selected" : ""}>常规</option>
+              <option value="low">可缓做</option>
+            </select>
+          </label>
+          <label class="form-field"><span>指派执行人</span>
+            <select class="wp-new-ass">
+              <option value="">暂不指派</option>
+              ${members.map((m) => `<option value="${esc(m.name)}" ${pObj && pObj.assignee_name === m.name ? "selected" : ""}>@${esc(m.name)}（${esc(m.role_title || "成员")}）</option>`).join("")}
+            </select>
+          </label>
+        </div>
+        ${lvlNum >= 2 ? `<label class="form-field"><span>验收标准（怎样算做完）</span><input type="text" class="wp-new-criteria" placeholder="可核对的具体完成条件…"></label>` : ""}
+        <div class="inline-btns">
+          <button type="button" class="primary-xs-btn wp-new-save">确认创建</button>
+          <button type="button" class="ghost-xs-btn wp-new-cancel">取消</button>
+        </div>
+      `;
+      $(".wp-new-cancel", formBox).addEventListener("click", () => {
+        WIDE_PLAN_STATE.creatingParentId = null;
+        renderWidePlanModal();
+      });
+      $(".wp-new-save", formBox).addEventListener("click", async () => {
+        const title = ($(".wp-new-title", formBox).value || "").trim();
+        if (!title) return toast("请填写计划标题");
+        const r = await api(`/api/groups/${g.id}/plan/items`, {
+          method: "POST",
+          body: {
+            bucket: "plan",
+            parent_id: WIDE_PLAN_STATE.creatingParentId || "",
+            title,
+            importance: $(".wp-new-imp", formBox).value,
+            assignee_name: $(".wp-new-ass", formBox).value,
+            criteria: ($(".wp-new-criteria", formBox)?.value || "").trim(),
+          },
+        });
+        if (r && r.ok) {
+          WIDE_PLAN_STATE.creatingParentId = null;
+          if (r.item) WIDE_PLAN_STATE.selectedItemId = r.item.id;
+          await refreshWidePlanData();
+          toast("已加入共享任务计划");
+        }
+      });
+      main.appendChild(formBox);
+    }
+
+    if (WIDE_PLAN_STATE.view === "backlog") {
+      if (!isArch) {
+        const addBar = document.createElement("div");
+        addBar.className = "inline-edit-card";
+        addBar.innerHTML = `
+          <div class="grid-2col">
+            <label class="form-field"><span>新想法 / 待安排需求</span><input type="text" class="wp-bl-title" placeholder="突然想到的优化点或以后再做的事项…"></label>
+            <label class="form-field"><span>建议重要度</span>
+              <select class="wp-bl-imp">
+                <option value="critical">核心必做</option>
+                <option value="high">重要</option>
+                <option value="normal" selected>常规</option>
+                <option value="low">可缓做</option>
+              </select>
+            </label>
+          </div>
+          <label class="form-field"><span>补充说明（可选）</span><input type="text" class="wp-bl-desc" placeholder="背景或触发场景说明…"></label>
+          <div class="inline-btns"><button type="button" class="primary-xs-btn wp-bl-add">+ 记入待分配需求池</button></div>
+        `;
+        $(".wp-bl-add", addBar).addEventListener("click", async () => {
+          const title = ($(".wp-bl-title", addBar).value || "").trim();
+          if (!title) return toast("请输入想法标题");
+          await api(`/api/groups/${g.id}/plan/items`, {
+            method: "POST",
+            body: {
+              bucket: "backlog",
+              title,
+              importance: $(".wp-bl-imp", addBar).value,
+              description: ($(".wp-bl-desc", addBar).value || "").trim(),
+            },
+          });
+          await refreshWidePlanData();
+          toast("已记入待分配需求池");
+        });
+        main.appendChild(addBar);
+      }
+      const visBl = backlog.filter(matchesFilter);
+      if (visBl.length === 0) {
+        main.insertAdjacentHTML("beforeend", `<div class="empty-hint">待分配需求池里暂无条目。你在群聊或这里随时记下的点子都会集中存放在此处，所有成员均可按需查阅。</div>`);
+      } else {
+        visBl.forEach((b) => {
+          const card = document.createElement("div");
+          card.className = `wplan-backlog-card${WIDE_PLAN_STATE.selectedItemId === b.id ? " is-selected" : ""}`;
+          card.innerHTML = `
+            <div class="side-card-head-flex">
+              <div class="inline-btns" style="gap:6px">
+                <span class="plan-imp-pill is-${esc(b.importance || "normal")}">${esc(impLabelMap[b.importance] || "常规")}</span>
+                <strong>${esc(b.title)}</strong>
+              </div>
+              <span class="mcard-meta">提出人：${esc(b.created_by_name || "我")}${b.source_msg_no ? ` · #${b.source_msg_no}` : ""}</span>
+            </div>
+            ${b.description ? `<div class="mcard-meta">${esc(b.description)}</div>` : ""}
+            ${
+              isArch
+                ? ""
+                : `<div class="inline-btns" style="flex-wrap:wrap;gap:6px">
+                     <select class="wp-pr-theme" style="font-size:0.75rem;padding:2px 6px">
+                       <option value="">归属：默认主题</option>
+                       ${themes.map((th) => `<option value="${esc(th.id)}">归属：${esc(th.title)}</option>`).join("")}
+                     </select>
+                     <select class="wp-pr-ass" style="font-size:0.75rem;padding:2px 6px">
+                       <option value="">暂不指派</option>
+                       ${members.map((m) => `<option value="${esc(m.name)}">@${esc(m.name)}</option>`).join("")}
+                     </select>
+                     <button type="button" class="primary-xs-btn wp-pr-go">转入正式计划</button>
+                     <button type="button" class="ghost-xs-btn wp-pr-del">移除</button>
+                   </div>`
+            }
+          `;
+          card.addEventListener("click", (ev) => {
+            if (ev.target.closest("button,select")) return;
+            WIDE_PLAN_STATE.selectedItemId = b.id;
+            renderWidePlanModal();
+          });
+          $(".wp-pr-go", card)?.addEventListener("click", async () => {
+            await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(b.id)}/promote`, {
+              method: "POST",
+              body: {
+                parent_id: $(".wp-pr-theme", card).value,
+                assignee_name: $(".wp-pr-ass", card).value,
+              },
+            });
+            WIDE_PLAN_STATE.view = "tree";
+            WIDE_PLAN_STATE.selectedItemId = b.id;
+            await refreshWidePlanData();
+            toast(`已将「${b.title}」转入正式计划`);
+          });
+          $(".wp-pr-del", card)?.addEventListener("click", async () => {
+            await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(b.id)}`, { method: "DELETE" });
+            if (WIDE_PLAN_STATE.selectedItemId === b.id) WIDE_PLAN_STATE.selectedItemId = "";
+            await refreshWidePlanData();
+          });
+          main.appendChild(card);
+        });
+      }
+    } else if (WIDE_PLAN_STATE.view === "members") {
+      const byAss = (summ && summ.by_assignee) || {};
+      const allNames = [...members.map((m) => m.name), ...Object.keys(byAss).filter((nm) => !members.some((m) => m.name === nm))];
+      if (allNames.length === 0) {
+        main.innerHTML = `<div class="empty-hint">暂无成员分工数据</div>`;
+      } else {
+        allNames.forEach((who) => {
+          const mObj = members.find((m) => m.name === who);
+          const list = (byAss[who] || []).filter((t) => matchesFilter(t));
+          const col = document.createElement("div");
+          col.className = "wplan-member-col";
+          const runningBadge = mObj && mObj.state === "running" ? `<span class="sw-quota-pill is-ok">运行中</span>` : "";
+          col.innerHTML = `
+            <div class="side-card-head-flex">
+              <div class="inline-btns" style="gap:6px">
+                <strong>${mObj && mObj.is_owner ? "👑 " : ""}${esc(who)}</strong>
+                ${mObj && mObj.role_title ? `<span class="mcard-meta">${esc(mObj.role_title)}</span>` : ""}
+                ${runningBadge}
+              </div>
+              <span class="mcard-meta">${list.length} 项任务</span>
+            </div>
+            <div class="form-stack wp-m-tasks"></div>
+          `;
+          const box = $(".wp-m-tasks", col);
+          if (list.length === 0) {
+            box.innerHTML = `<div class="mcard-meta">当前无符合筛选条件的指派任务</div>`;
+          } else {
+            list.forEach((t, idx) => {
+              const row = document.createElement("div");
+              row.className = `wplan-task-row${WIDE_PLAN_STATE.selectedItemId === t.id ? " is-selected" : ""}`;
+              row.innerHTML = `
+                <div class="side-card-head-flex">
+                  <div class="inline-btns" style="gap:6px">
+                    <span class="mcard-meta">#${idx + 1}</span>
+                    <span class="plan-imp-pill is-${esc(t.importance || "normal")}">${esc(impLabelMap[t.importance] || "常规")}</span>
+                    <strong>${esc(t.title)}</strong>
+                  </div>
+                  <span class="step-status-badge ${t.status === "done" ? "done" : t.status === "doing" ? "doing" : "todo"}">${esc(stLabelMap[t.status] || t.status)}</span>
+                </div>
+                ${t.theme_title ? `<div class="mcard-meta">所属主题：${esc(t.theme_title)}</div>` : ""}
+              `;
+              row.addEventListener("click", () => {
+                WIDE_PLAN_STATE.selectedItemId = t.id;
+                renderWidePlanModal();
+              });
+              box.appendChild(row);
+            });
+          }
+          main.appendChild(col);
+        });
+      }
+    } else {
+      // Formal 3-Level Tree View
+      if (themes.length === 0) {
+        main.insertAdjacentHTML(
+          "beforeend",
+          `<div class="empty-hint">当前还没有正式任务计划。<br>你可以点击右上角「+ 新建主题」手动起草，或在群聊中告诉群主主目标让它自动拆解，也可以先切到「待分配需求池」记下想法。</div>`
+        );
+      } else {
+        themes.forEach((th) => {
+          const l2Raw = Array.isArray(th.children) ? th.children : [];
+          const l2Vis = l2Raw.filter(matchesFilter);
+          if (WIDE_PLAN_STATE.impFilter !== "all" && !matchesFilter(th) && l2Vis.length === 0) return;
+          if (WIDE_PLAN_STATE.hideDone && th.progress_total > 0 && th.progress_done >= th.progress_total && l2Vis.length === 0) return;
+
+          const card = document.createElement("div");
+          card.className = "wplan-theme-card";
+          card.innerHTML = `
+            <div class="wplan-theme-head">
+              <div class="inline-btns" style="gap:6px">
+                <span class="plan-tier-badge is-l1">一级主题</span>
+                <span class="plan-imp-pill is-${esc(th.importance || "high")}">${esc(impLabelMap[th.importance] || "重要")}</span>
+                <strong>${esc(th.title)}</strong>
+                <span class="mcard-meta">${th.progress_done || 0}/${th.progress_total || l2Raw.length}</span>
+              </div>
+              <div class="inline-btns" style="gap:4px">
+                ${isArch ? "" : `<button type="button" class="secondary-xs-btn wp-add-l2">+ 添加任务</button>`}
+                <button type="button" class="ghost-xs-btn wp-sel-theme">详情</button>
+              </div>
+            </div>
+            <div class="wplan-theme-body"></div>
+          `;
+          $(".wp-add-l2", card)?.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            WIDE_PLAN_STATE.creatingParentId = th.id;
+            renderWidePlanModal();
+          });
+          $(".wp-sel-theme", card)?.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            WIDE_PLAN_STATE.selectedItemId = th.id;
+            renderWidePlanModal();
+          });
+
+          const tBody = $(".wplan-theme-body", card);
+          if (l2Vis.length === 0) {
+            tBody.innerHTML = `<div class="mcard-meta">暂无符合条件的二级任务</div>`;
+          } else {
+            l2Vis.forEach((t, tIdx) => {
+              const row = document.createElement("div");
+              row.className = `wplan-task-row${WIDE_PLAN_STATE.selectedItemId === t.id ? " is-selected" : ""}`;
+              const l3List = Array.isArray(t.children) ? t.children : [];
+              const assMember = members.find((m) => m.name === t.assignee_name);
+              const runningDot = assMember && assMember.state === "running" ? `<span class="status-dot running" title="该成员正在执行中"></span>` : "";
+              row.innerHTML = `
+                <div class="side-card-head-flex">
+                  <div class="inline-btns" style="gap:6px;flex-wrap:wrap">
+                    <span class="plan-tier-badge is-l2">二级 #${tIdx + 1}</span>
+                    <span class="plan-imp-pill is-${esc(t.importance || "normal")}">${esc(impLabelMap[t.importance] || "常规")}</span>
+                    <strong>${esc(t.title)}</strong>
+                    ${t.pending_change ? `<span class="sw-quota-pill is-warn">待审变更</span>` : ""}
+                  </div>
+                  <div class="inline-btns" style="gap:4px">
+                    <select class="wp-row-st" style="font-size:0.74rem;padding:2px 5px" ${isArch ? "disabled" : ""}>
+                      ${Object.entries(stLabelMap)
+                        .filter(([k]) => k !== "backlog")
+                        .map(([k, v]) => `<option value="${k}" ${t.status === k ? "selected" : ""}>${esc(v)}</option>`)
+                        .join("")}
+                    </select>
+                    ${isArch ? "" : `<button type="button" class="ghost-xs-btn wp-add-l3" title="添加三级关键细节">+ 细节</button>`}
+                  </div>
+                </div>
+                <div class="mcard-meta">
+                  制定：${esc(t.created_by_name || "群主")} → 执行：${runningDot}<strong>${esc(t.assignee_name || "未指派")}</strong>
+                  ${t.criteria ? ` · 验收：${esc(t.criteria.slice(0, 60))}` : ""}
+                  ${t.blocker_reason ? ` · 阻塞：${esc(t.blocker_reason.slice(0, 50))}` : ""}
+                </div>
+                ${
+                  l3List.length > 0
+                    ? `<details class="thought-fold" style="margin:2px 0 0"><summary>展开 ${l3List.length} 项三级关键细节</summary><div class="wplan-sub-list">${l3List
+                        .map(
+                          (sub, si) => `<div class="wplan-sub-row" data-sub-id="${esc(sub.id)}">
+                            <div class="inline-btns" style="gap:6px">
+                              <span class="plan-tier-badge is-l3">三级 ${si + 1}</span>
+                              <button type="button" class="step-status-badge ${sub.status === "done" ? "done" : sub.status === "doing" ? "doing" : "todo"} wp-sub-cycle" data-sub-id="${esc(sub.id)}" ${isArch ? "disabled" : ""}>${esc(stLabelMap[sub.status] || sub.status)}</button>
+                              <span>${esc(sub.title)}</span>
+                            </div>
+                            <button type="button" class="ghost-xs-btn wp-sub-sel" data-sub-id="${esc(sub.id)}">详情</button>
+                          </div>`
+                        )
+                        .join("")}</div></details>`
+                    : ""
+                }
+              `;
+              $(".wp-row-st", row)?.addEventListener("change", async (ev) => {
+                ev.stopPropagation();
+                await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(t.id)}`, {
+                  method: "PATCH",
+                  body: { status: ev.target.value, reason: "在项目计划面板更新状态" },
+                });
+                await refreshWidePlanData();
+              });
+              $(".wp-add-l3", row)?.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                WIDE_PLAN_STATE.creatingParentId = t.id;
+                renderWidePlanModal();
+              });
+              $$(".wp-sub-cycle", row).forEach((sb) => {
+                sb.addEventListener("click", async (ev) => {
+                  ev.stopPropagation();
+                  const subObj = l3List.find((x) => x.id === sb.dataset.subId);
+                  if (!subObj) return;
+                  const order = ["todo", "doing", "done"];
+                  const nextSt = order[(order.indexOf(subObj.status || "todo") + 1) % order.length];
+                  await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(subObj.id)}`, {
+                    method: "PATCH",
+                    body: { status: nextSt, reason: "更新三级细节状态" },
+                  });
+                  await refreshWidePlanData();
+                });
+              });
+              $$(".wp-sub-sel", row).forEach((sb) => {
+                sb.addEventListener("click", (ev) => {
+                  ev.stopPropagation();
+                  WIDE_PLAN_STATE.selectedItemId = sb.dataset.subId;
+                  renderWidePlanModal();
+                });
+              });
+              row.addEventListener("click", (ev) => {
+                if (ev.target.closest("button,select,summary")) return;
+                WIDE_PLAN_STATE.selectedItemId = t.id;
+                renderWidePlanModal();
+              });
+              tBody.appendChild(row);
+            });
+          }
+          main.appendChild(card);
+        });
+      }
+    }
+
+    // Right Inspector Drawer (Item Details + Pending Change Approval + Revision Timeline)
+    const sel = items.find((x) => x.id === WIDE_PLAN_STATE.selectedItemId);
+    if (!sel) {
+      detail.innerHTML = `<div class="empty-hint">点击左侧任意主题、任务或需求池条目，查看详情、调整重要度/执行人，以及所有修改留痕与一键回退。</div>`;
+      return;
+    }
+    const itemRevs = (WIDE_PLAN_STATE.revisions || []).filter((r) => r.item_id === sel.id);
+    const pendingHtml = sel.pending_change
+      ? `<div class="wplan-pending-alert">
+           <strong>待确认的计划调整（由 ${esc(sel.pending_change.actor_name || "成员")} 提出）</strong>
+           <div>原因：${esc(sel.pending_change.reason || sel.pending_change.scope_reason || "")}</div>
+           <div class="mcard-meta">建议改动：${esc(JSON.stringify(sel.pending_change.patch || {}))}</div>
+           ${
+             isArch
+               ? ""
+               : `<div class="inline-btns">
+                    <button type="button" class="primary-xs-btn wp-rev-approve">同意变更</button>
+                    <button type="button" class="ghost-xs-btn wp-rev-reject">退回变更</button>
+                  </div>`
+           }
+         </div>`
+      : "";
+
+    detail.innerHTML = `
+      <div class="side-card-head-flex">
+        <strong>${sel.bucket === "backlog" ? "需求池详情" : `第 ${sel.depth} 层计划详情`}</strong>
+        <span class="mcard-meta">制定人：${esc(sel.created_by_name || "我")}</span>
+      </div>
+      ${pendingHtml}
+      <label class="form-field"><span>标题</span><input type="text" class="wp-ed-title" value="${esc(sel.title || "")}" ${isArch ? "disabled" : ""}></label>
+      <div class="grid-2col">
+        <label class="form-field"><span>重要度</span>
+          <select class="wp-ed-imp" ${isArch ? "disabled" : ""}>
+            ${Object.entries(impLabelMap)
+              .map(([k, v]) => `<option value="${k}" ${sel.importance === k ? "selected" : ""}>${esc(v)}</option>`)
+              .join("")}
+          </select>
+        </label>
+        <label class="form-field"><span>优先级序号</span><input type="number" class="wp-ed-sort" min="0" value="${Number(sel.sort_order || 0)}" ${isArch ? "disabled" : ""}></label>
+      </div>
+      <div class="grid-2col">
+        <label class="form-field"><span>执行人</span>
+          <select class="wp-ed-ass" ${isArch ? "disabled" : ""}>
+            <option value="">未指派</option>
+            ${members.map((m) => `<option value="${esc(m.name)}" ${sel.assignee_name === m.name ? "selected" : ""}>@${esc(m.name)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="form-field"><span>当前状态</span>
+          <select class="wp-ed-st" ${isArch ? "disabled" : ""}>
+            ${Object.entries(stLabelMap)
+              .filter(([k]) => (sel.bucket === "backlog" ? k === "backlog" || k === "deferred" : k !== "backlog"))
+              .map(([k, v]) => `<option value="${k}" ${sel.status === k ? "selected" : ""}>${esc(v)}</option>`)
+              .join("")}
+          </select>
+        </label>
+      </div>
+      <label class="form-field"><span>验收标准</span><textarea rows="2" class="wp-ed-criteria" ${isArch ? "disabled" : ""}>${esc(sel.criteria || "")}</textarea></label>
+      <label class="form-field"><span>补充说明</span><textarea rows="2" class="wp-ed-desc" ${isArch ? "disabled" : ""}>${esc(sel.description || "")}</textarea></label>
+      <label class="form-field"><span>阻塞 / 风险备注</span><input type="text" class="wp-ed-blocker" value="${esc(sel.blocker_reason || "")}" ${isArch ? "disabled" : ""}></label>
+      ${
+        isArch
+          ? ""
+          : `<div class="inline-btns">
+               <button type="button" class="primary-xs-btn wp-ed-save">保存修改</button>
+               <button type="button" class="warn-xs-btn wp-ed-del">删除此项</button>
+             </div>`
+      }
+      <hr class="subtle-hr">
+      <strong>修改留痕（${itemRevs.length} 条）</strong>
+      <div class="form-stack wp-revs-list">
+        ${
+          itemRevs.length === 0
+            ? `<div class="mcard-meta">暂无修改记录</div>`
+            : itemRevs
+                .map(
+                  (rv) => `<div class="wplan-rev-item">
+                    <div class="side-card-head-flex">
+                      <strong>${esc(rv.actor_name || "系统")} · ${esc(rv.change_kind || "")}</strong>
+                      <span class="mcard-meta">${esc(rv.created_at || "")}</span>
+                    </div>
+                    <div class="mcard-meta">${esc(rv.reason || "无备注")}（${esc(rv.approval_status || "")}）</div>
+                    ${rv.before && !isArch ? `<button type="button" class="ghost-xs-btn wp-rev-rollback" data-rev-id="${esc(rv.id)}" style="align-self:flex-start;margin-top:2px">回退此版本</button>` : ""}
+                  </div>`
+                )
+                .join("")
+        }
+      </div>
+    `;
+
+    $(".wp-rev-approve", detail)?.addEventListener("click", async () => {
+      await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}/review-change`, {
+        method: "POST",
+        body: { decision: "approve" },
+      });
+      await refreshWidePlanData();
+      toast("已同意该计划变更");
+    });
+    $(".wp-rev-reject", detail)?.addEventListener("click", async () => {
+      await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}/review-change`, {
+        method: "POST",
+        body: { decision: "reject" },
+      });
+      await refreshWidePlanData();
+      toast("已退回该计划变更");
+    });
+    $(".wp-ed-save", detail)?.addEventListener("click", async () => {
+      await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}`, {
+        method: "PATCH",
+        body: {
+          title: ($(".wp-ed-title", detail).value || "").trim(),
+          importance: $(".wp-ed-imp", detail).value,
+          sort_order: Number($(".wp-ed-sort", detail).value || 0),
+          assignee_name: $(".wp-ed-ass", detail).value,
+          status: $(".wp-ed-st", detail).value,
+          criteria: ($(".wp-ed-criteria", detail).value || "").trim(),
+          description: ($(".wp-ed-desc", detail).value || "").trim(),
+          blocker_reason: ($(".wp-ed-blocker", detail).value || "").trim(),
+          reason: "用户在项目计划面板更新详情",
+        },
+      });
+      await refreshWidePlanData();
+      toast("已保存计划修改");
+    });
+    $(".wp-ed-del", detail)?.addEventListener("click", async () => {
+      await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}`, { method: "DELETE" });
+      WIDE_PLAN_STATE.selectedItemId = "";
+      await refreshWidePlanData();
+      toast("已删除该计划项");
+    });
+    $$(".wp-rev-rollback", detail).forEach((rb) => {
+      rb.addEventListener("click", async () => {
+        await api(`/api/groups/${g.id}/plan/revisions/${encodeURIComponent(rb.dataset.revId)}/rollback`, {
+          method: "POST",
+          body: {},
+        });
+        await refreshWidePlanData();
+        toast("已回退到修改前内容");
+      });
+    });
   }
 
   function renderGroupSettingsTab() {
@@ -19029,6 +19852,60 @@
         method: "PATCH",
         body: { consensus: next, _change_note: `你新增了一条本组共识：「${val}」` },
       });
+    });
+
+    $("#btn-open-wide-plan-hdr")?.addEventListener("click", () => openWidePlanModal());
+    $("#btn-open-wide-plan")?.addEventListener("click", () => openWidePlanModal());
+    $$("[data-plan-side-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        STATE.planSideFilter = btn.dataset.planSideFilter || "active";
+        renderPlanTab();
+      });
+    });
+    const submitQuickBacklog = async () => {
+      const g = currentGroup();
+      const inp = $("#inp-quick-backlog");
+      if (!g || !inp) return;
+      const title = (inp.value || "").trim();
+      if (!title) return;
+      inp.disabled = true;
+      try {
+        await api(`/api/groups/${g.id}/plan/items`, {
+          method: "POST",
+          body: { bucket: "backlog", title, importance: "normal" },
+        });
+        inp.value = "";
+        toast("已记入待分配需求池");
+      } finally {
+        inp.disabled = false;
+      }
+    };
+    $("#btn-quick-backlog-add")?.addEventListener("click", submitQuickBacklog);
+    $("#inp-quick-backlog")?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        submitQuickBacklog();
+      }
+    });
+    $$("[data-wplan-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        WIDE_PLAN_STATE.view = btn.dataset.wplanView || "tree";
+        WIDE_PLAN_STATE.creatingParentId = null;
+        renderWidePlanModal();
+      });
+    });
+    $("#sel-wplan-imp-filter")?.addEventListener("change", (ev) => {
+      WIDE_PLAN_STATE.impFilter = ev.target.value || "all";
+      renderWidePlanModal();
+    });
+    $("#chk-wplan-hide-done")?.addEventListener("change", (ev) => {
+      WIDE_PLAN_STATE.hideDone = Boolean(ev.target.checked);
+      renderWidePlanModal();
+    });
+    $("#btn-wplan-new-theme")?.addEventListener("click", () => {
+      WIDE_PLAN_STATE.view = "tree";
+      WIDE_PLAN_STATE.creatingParentId = "";
+      renderWidePlanModal();
     });
 
     $("#btn-add-plan-step").addEventListener("click", () => {

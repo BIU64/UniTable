@@ -338,6 +338,27 @@ COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
 ```unitable-action
 {"type":"propose_plan_step","title":"补充边界场景回归核验（tests/test_lock.py）","afterStepIndex":-1,"owner":"codex-1","recommendedModel":"","criteria":"核验 20 次并发请求仅成功 1 次且检查命令返回码为 0","reason":"交付前核对关键边界，不改动业务源码"}
 ```
+
+## 4. Shared 3-Level Plan & Unassigned Backlog (`plan_upsert_items` / `plan_adjust` / `plan_backlog_add` / `plan_backlog_promote` / `plan_reprioritize`)
+- **Plan entry gate**: Skip planning for quick Q&A or single-step minor fixes; use the shared plan for multi-step, multi-agent, core-logic, or long-running tasks (max 3 levels: L1 Theme -> L2 Deliverable Task [default] -> L3 Critical Detail [optional]).
+- **Two-track planning**: Owner/PM frames critical/high tasks and periodically tags importance (`critical`/`high`/`normal`/`low`); Workers self-plan assigned normal/low tasks (L2-L3) or add L3 key details with priority order (`sortOrder`).
+- **Controlled adjustment**: If an executing member discovers factors that impact results, emit `plan_adjust` with a clear `reason`: minor execution tweaks apply immediately and notify the Owner via a collapsed `plan_card`; major structural edits (L1/L2 title, criteria, importance, assignee) create a confirmation card for Owner/user review.
+- **Unassigned Backlog Pool**: Put deferred user ideas or non-blocking improvements into the unassigned pool via `plan_backlog_add`; Owner promotes ready items via `plan_backlog_promote`.
+```unitable-action
+{"type":"plan_upsert_items","summary":"拆分账号额度监测核心任务","items":[{"title":"账号额度与恢复监测","depth":1,"importance":"critical","children":[{"title":"接入官方额度拉取","importance":"critical","assignee":"后端开发","sortOrder":0,"criteria":"跑通 Codex/Antigravity/API 解析单测"}]}]}
+```
+```unitable-action
+{"type":"plan_adjust","itemId":"pl-xxxxxxxx","patch":{"status":"blocked","blockerReason":"上游接口需要额外分页处理"},"reason":"联调发现分页上限导致数据不全，需补充处理"}
+```
+```unitable-action
+{"type":"plan_backlog_add","title":"后续支持导出每周计划复盘报告","importance":"low","description":"用户随口提到的后续增强项，当前不阻塞主线"}
+```
+```unitable-action
+{"type":"plan_backlog_promote","itemId":"pl-xxxxxxxx","parentId":"pl-theme01","assignee":"前端开发","importance":"normal"}
+```
+```unitable-action
+{"type":"plan_reprioritize","updates":[{"itemId":"pl-xxxxxxxx","importance":"critical","sortOrder":0}],"reason":"临近交付，将核心边界校验提至首位"}
+```
 """,
     },
     {
@@ -880,6 +901,30 @@ PHASE2_UI_WIDGET_SPECS: list[dict[str, Any]] = [
 ## Minimal Example
 ```unitable-ui
 {"type":"data_view_card","title":"各方案耗时与费用统计","summary":"点击列头可排序，支持一键导出 CSV","columns":[{"key":"name","label":"方案"},{"key":"cost","label":"预估费用(元)","type":"number"},{"key":"days","label":"预计工期(天)","type":"number"}],"rows":[{"name":"方案 A（纯本地）","cost":0,"days":3},{"name":"方案 B（托管接口）","cost":280,"days":1.5},{"name":"方案 C（混合部署）","cost":120,"days":2}],"selectable":true,"exportable":true,"chart":{"kind":"bar","labelKey":"name","valueKey":"cost","title":"预估费用对比","unit":"元"}}
+```
+""",
+    },
+    {
+        "id": "plan_card",
+        "category": "frontend_ui",
+        "file": "ui/plan-card.md",
+        "title": "Collapsible hierarchical task plan card",
+        "title_zh": "分层任务计划折叠卡（全员可用）",
+        "summary": "Render a compact, default-collapsed L1/L2/L3 task plan or adjustment card in group chat with clear visual tier styling.",
+        "capability_zh": "在群聊中以默认折叠的精致卡片展示一级主题、二级任务或三级细节子计划及调整说明，按层级色条直观区分，不刷屏且可一键展开或定位到计划面板。",
+        "capability_en": "Display a default-collapsed L1/L2/L3 task plan or adjustment summary card in group chat with clear visual tier stripes and one-click jump to the plan board.",
+        "applicability_zh": "适用性参考（非强制）：群主发布项目大盘计划、执行成员提交针对自己任务的细化子计划、或执行中途调整计划向群主汇报时使用。",
+        "applicability_en": "Advisory (not mandatory): Use when publishing a project plan, sharing a worker's sub-plan, or reporting an execution-time plan adjustment.",
+        "hard_constraints_zh": "无外部副作用，全体角色可用；计划层级最多 3 层，默认折叠仅露主标题与核心摘要。",
+        "hard_constraints_en": "Zero side effects; all roles; max 3 levels; defaults to collapsed header + summary.",
+        "roles": ["owner", "pm", "worker", "butler"],
+        "doc": """# Frontend UI Tool: Collapsible Hierarchical Plan Card (`plan_card`)
+
+- **Category**: Frontend Interactive UI Tool (`frontend_ui`, all roles).
+- **Capability**: Display a default-collapsed plan or adjustment card in chat with Level 1 / Level 2 / Level 3 visual tier distinction.
+- **Example**:
+```unitable-ui
+{"type":"plan_card","level":2,"mode":"plan","title":"接口防重改造子计划","assignee":"后端开发","importance":"high","summary":"拆出 3 项关键细节并按依赖排序","items":[{"title":"补齐幂等键校验","depth":3,"status":"todo"},{"title":"补充并发单测","depth":3,"status":"todo"}]}
 ```
 """,
     },
@@ -1498,6 +1543,13 @@ WIDGET_REQUIRED = {
     "opening_card": ["plan"],
     "dispatch_step": ["targetMember", "brief"],
     "update_plan": ["stepIndex", "status"],
+    "plan_upsert_items": ["items"],
+    "plan_adjust": ["itemId", "reason"],
+    "plan_backlog_add": ["title"],
+    "plan_backlog_promote": ["itemId"],
+    "plan_reprioritize": ["updates"],
+    "plan_review_change": ["itemId", "decision"],
+    "plan_card": ["title"],
     "update_member": ["targetMember"],
     "propose_add_member": ["swId", "roleTitle"],
     "propose_plan_step": ["title"],
@@ -2445,6 +2497,7 @@ UI_WIDGET_TYPES = {
     "diff_review_card",
     "resource_picker_card",
     "data_view_card",
+    "plan_card",
 }
 
 
@@ -2490,16 +2543,20 @@ def build_normalized_widget_card(raw: dict[str, Any], sender_name: str = "") -> 
                 continue
             key = str(f.get("key") or f"field_{idx+1}")
             kind = str(f.get("kind") or f.get("type") or "text")
-            if kind not in ("text", "select", "checkbox", "textarea"):
+            if kind not in ("text", "select", "checkbox", "textarea", "range"):
                 kind = "text"
             fields.append(
                 {
                     "key": key,
                     "label": str(f.get("label") or key),
                     "kind": kind,
-                    "value": f.get("value", "" if kind != "checkbox" else False),
+                    "value": f.get("value", "" if kind not in ("checkbox", "range") else (False if kind == "checkbox" else 15)),
                     "options": [str(x) for x in (f.get("options") or [])],
                     "placeholder": str(f.get("placeholder") or ""),
+                    "min": f.get("min", 0),
+                    "max": f.get("max", 50),
+                    "step": f.get("step", 1),
+                    "unit": str(f.get("unit") or "%"),
                 }
             )
         if not fields:
@@ -2707,6 +2764,25 @@ def build_normalized_widget_card(raw: dict[str, Any], sender_name: str = "") -> 
             "proposer": sender_name,
         }
 
+    if wtype == "plan_card":
+        from .plan_engine import build_plan_card_payload
+
+        return build_plan_card_payload(
+            title=str(raw.get("title") or "任务计划"),
+            level=int(raw.get("level") or raw.get("depth") or 2),
+            mode=str(raw.get("mode") or "plan"),
+            author=str(raw.get("author") or sender_name or ""),
+            assignee=str(raw.get("assignee") or ""),
+            importance=str(raw.get("importance") or "normal"),
+            summary=str(raw.get("summary") or ""),
+            items=raw.get("items") if isinstance(raw.get("items"), list) else [],
+            delta=raw.get("delta") if isinstance(raw.get("delta"), dict) else None,
+            item_id=str(raw.get("itemId") or raw.get("item_id") or ""),
+            revision_id=str(raw.get("revisionId") or raw.get("revision_id") or ""),
+            approval_status=str(raw.get("approvalStatus") or raw.get("approval_status") or "auto_applied"),
+            collapsed=bool(raw.get("collapsed", True)),
+        )
+
     if wtype == "data_view_card":
         raw_cols = raw.get("columns") or []
         cols = []
@@ -2785,6 +2861,13 @@ ACTION_REQUIRED_FIELDS: dict[str, list[str]] = {
     "dispatch_step": ["targetMember", "brief"],
     "stop_member": ["targetMember"],
     "update_plan": ["stepIndex", "status"],
+    "plan_upsert_items": ["items"],
+    "plan_adjust": ["itemId", "reason"],
+    "plan_backlog_add": ["title"],
+    "plan_backlog_promote": ["itemId"],
+    "plan_reprioritize": ["updates"],
+    "plan_review_change": ["itemId", "decision"],
+    "plan_card": ["title"],
     "update_member": ["targetMember"],
     "propose_add_member": ["swId", "roleTitle"],
     "propose_plan_step": ["title"],
@@ -2827,10 +2910,24 @@ _OWNER_ONLY_ACTIONS = {
     "stop_member",
     "create_temp_member",
 }
-_COORD_ONLY_ACTIONS = {"dispatch_step", "update_plan", "pm_board", "opening_card"}
+_COORD_ONLY_ACTIONS = {
+    "dispatch_step",
+    "update_plan",
+    "pm_board",
+    "opening_card",
+    "plan_backlog_promote",
+    "plan_reprioritize",
+    "plan_review_change",
+}
 
 _ACTION_TO_SPEC_ALIAS: dict[str, str] = {
     "update_plan": "plan_and_board",
+    "plan_upsert_items": "plan_and_board",
+    "plan_adjust": "plan_and_board",
+    "plan_backlog_add": "plan_and_board",
+    "plan_backlog_promote": "plan_and_board",
+    "plan_reprioritize": "plan_and_board",
+    "plan_review_change": "plan_and_board",
     "pm_board": "plan_and_board",
     "propose_plan_step": "plan_and_board",
     "propose_add_member": "team_roster",

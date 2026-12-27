@@ -2038,6 +2038,7 @@ class V5AppServer:
                     "diff_review_card",
                     "resource_picker_card",
                     "data_view_card",
+                    "plan_card",
                 ):
                     return 200, await self.orch.submit_widget_card(gid, msg_id, body)
 
@@ -2079,6 +2080,44 @@ class V5AppServer:
                     note=str(body.get("note") or ""),
                 )
                 return (200 if res_dlv.get("ok") else 400), res_dlv
+
+            # Shared 3-Level Task Plan & Unassigned Backlog (`Phase 2`)
+            if len(segs) == 4 and segs[3] == "plan" and method == "GET":
+                return 200, self.orch.get_group_plan_payload(gid)
+
+            if len(segs) == 5 and segs[3] == "plan" and segs[4] == "items" and method == "POST":
+                res_pi = self.orch.create_plan_item_api(gid, body)
+                return (200 if res_pi.get("ok") else 400), res_pi
+
+            if len(segs) == 6 and segs[3] == "plan" and segs[4] == "items":
+                iid = segs[5]
+                if method == "PATCH":
+                    res_pu = self.orch.update_plan_item_api(gid, iid, body, reason=str(body.get("reason") or ""))
+                    return (200 if res_pu.get("ok") else 400), res_pu
+                if method == "DELETE":
+                    res_pd = self.orch.delete_plan_item_api(gid, iid)
+                    return (200 if res_pd.get("ok") else 400), res_pd
+
+            if len(segs) == 7 and segs[3] == "plan" and segs[4] == "items" and segs[6] == "promote" and method == "POST":
+                res_pr = self.orch.promote_backlog_item_api(gid, segs[5], body)
+                return (200 if res_pr.get("ok") else 400), res_pr
+
+            if len(segs) == 7 and segs[3] == "plan" and segs[4] == "items" and segs[6] == "review-change" and method == "POST":
+                res_rv = self.orch.review_plan_change_api(
+                    gid,
+                    segs[5],
+                    decision=str(body.get("decision") or "approve"),
+                    note=str(body.get("note") or ""),
+                )
+                return (200 if res_rv.get("ok") else 400), res_rv
+
+            if len(segs) == 5 and segs[3] == "plan" and segs[4] == "revisions" and method == "GET":
+                iid_f = str(query.get("item_id") or "").strip()
+                return 200, {"ok": True, "revisions": self.db.list_plan_revisions(gid, item_id=iid_f, limit=80)}
+
+            if len(segs) == 7 and segs[3] == "plan" and segs[4] == "revisions" and segs[6] == "rollback" and method == "POST":
+                res_rb = self.orch.rollback_plan_revision_api(gid, segs[5])
+                return (200 if res_rb.get("ok") else 400), res_rb
 
             # Continuous Follow-ups (`S03-v1.1` Ch 12)
             if len(segs) == 4 and segs[3] == "followups" and method == "GET":

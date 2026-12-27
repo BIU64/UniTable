@@ -178,10 +178,13 @@
 
           <!-- 第二行（常态）：左侧任务状态（点开右侧规划与共识） | 右侧忙碌成员简短动态 + 成员(N)▾ 浮层 -->
           <div id="header-row-2-normal" class="header-row-2">
-            <button type="button" id="btn-task-status-jump" class="task-status-pill" title="点击在右侧栏打开「规划与共识」详情">
-              <span id="grp-status-dot" class="status-dot running"></span>
-              <span id="grp-status-text">等待开工</span>
-            </button>
+            <div class="inline-btns" style="gap:6px">
+              <button type="button" id="btn-task-status-jump" class="task-status-pill" title="点击在右侧栏打开「进度与规划」详情">
+                <span id="grp-status-dot" class="status-dot running"></span>
+                <span id="grp-status-text">等待开工</span>
+              </button>
+              <button type="button" id="btn-open-wide-plan-hdr" class="ghost-xs-btn" title="展开宽屏项目计划与待分配需求池">完整计划</button>
+            </div>
 
             <div class="member-ticker-wrap">
               <div id="grp-member-ticker" class="member-ticker"></div>
@@ -634,11 +637,25 @@
           <div class="rtab-scroll-inner">
             <div class="plan-sec-box">
               <div class="side-card-head-flex">
-                <h3>当前任务规划</h3>
-                <button type="button" id="btn-add-plan-step" class="secondary-xs-btn">+ 新增步骤</button>
+                <div class="inline-btns" style="gap:6px">
+                  <h3 style="margin:0">当前任务规划</h3>
+                  <span id="plan-side-prog-pill" class="mcard-meta"></span>
+                </div>
+                <div class="inline-btns" style="gap:4px">
+                  <button type="button" id="btn-open-wide-plan" class="primary-xs-btn">展开完整计划</button>
+                  <button type="button" id="btn-add-plan-step" class="secondary-xs-btn">+ 新增步骤</button>
+                </div>
               </div>
-              <p class="muted-note">点击状态标签可切换状态；点步骤右侧编辑可直接修改名称、负责人与验收标准。</p>
+              <div class="plan-mini-filter-bar" role="tablist" aria-label="计划快捷筛选">
+                <button type="button" class="seg-btn active" data-plan-side-filter="active">进行中</button>
+                <button type="button" class="seg-btn" data-plan-side-filter="all">全部</button>
+                <button type="button" class="seg-btn" data-plan-side-filter="backlog">需求池 <span id="plan-side-backlog-cnt">(0)</span></button>
+              </div>
               <div id="plan-steps-list" class="plan-steps-list"></div>
+              <div class="plan-quick-backlog-bar">
+                <input type="text" id="inp-quick-backlog" placeholder="+ 随手记入待分配需求池（回车保存）…">
+                <button type="button" id="btn-quick-backlog-add" class="ghost-xs-btn">入池</button>
+              </div>
               <div id="plan-step-editor" class="inline-edit-card" hidden>
                 <input type="hidden" id="inp-step-edit-idx" value="-1">
                 <div class="ai-drafter-bar">
@@ -1094,6 +1111,42 @@
       <div class="wide-reader-grid">
         <nav id="wide-doc-toc" class="wide-doc-toc" aria-label="文档章节目录"></nav>
         <div id="wide-doc-body" class="wide-doc-body"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 12.5 宽屏项目计划与待分配需求池面板（Phase 2） -->
+  <dialog id="wide-plan-dialog" closedby="any" aria-labelledby="wide-plan-title" class="modal-dialog modal-wide-reader">
+    <div class="modal-inner wide-reader-inner">
+      <div class="modal-head">
+        <div class="inline-btns" style="flex-wrap:wrap;gap:8px">
+          <h2 id="wide-plan-title">项目任务计划</h2>
+          <span id="wide-plan-prog-badge" class="sw-quota-pill is-muted">0/0</span>
+          <div class="seg-switch" id="wide-plan-view-switch" role="tablist" aria-label="计划视图切换">
+            <button type="button" class="seg-btn active" data-wplan-view="tree">正式计划</button>
+            <button type="button" class="seg-btn" data-wplan-view="backlog">待分配需求池 <span id="wplan-backlog-badge">(0)</span></button>
+            <button type="button" class="seg-btn" data-wplan-view="members">按成员分工</button>
+          </div>
+        </div>
+        <div class="inline-btns" style="flex-wrap:wrap;gap:6px">
+          <select id="sel-wplan-imp-filter" aria-label="按重要度筛选" style="font-size:0.78rem;padding:3px 6px">
+            <option value="all">全部重要度</option>
+            <option value="critical">核心必做</option>
+            <option value="high">重要</option>
+            <option value="normal">常规</option>
+            <option value="low">可缓做</option>
+          </select>
+          <label class="check-field" style="font-size:0.78rem;margin:0">
+            <input type="checkbox" id="chk-wplan-hide-done">
+            <span>只看未完成</span>
+          </label>
+          <button type="button" id="btn-wplan-new-theme" class="primary-xs-btn">+ 新建主题</button>
+          <button type="button" id="btn-wplan-close" class="ghost-xs-btn" data-close-dialog="wide-plan-dialog">关闭</button>
+        </div>
+      </div>
+      <div class="wide-plan-layout">
+        <div id="wide-plan-main" class="wide-plan-main"></div>
+        <aside id="wide-plan-detail" class="wide-plan-detail" aria-label="计划详情与修改留痕"></aside>
       </div>
     </div>
   </dialog>

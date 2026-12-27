@@ -389,9 +389,25 @@ def build_delivery_package(
             cons_upd = f"### Group Consensus Updated\n{cons_full}"
         _sync_slot("group_consensus", "本组已定共识", _sha(cur_cons), f"### Confirmed Group Consensus\n{cons_full}", cons_upd)
 
-    # Slot 6: Plan Progress
+    # Slot 6: Shared 3-Level Task Plan & Unassigned Backlog Overview (All Roles See Team Division!)
+    plan_items = group.get("plan_items") or []
     plan = group.get("plan") or []
-    if plan or "group_plan" in prev_slots:
+    if plan_items:
+        from .plan_engine import build_compact_plan_context_for_member
+
+        p_txt, p_sig = build_compact_plan_context_for_member(
+            plan_items,
+            str(member.get("name") or ""),
+            is_coord=is_coord,
+        )
+        _sync_slot(
+            "group_plan",
+            "项目共享任务计划与需求池",
+            _sha(p_sig),
+            f"### Shared Task Plan & Backlog Overview (Max 3 Levels)\n{p_txt}",
+            f"### Shared Task Plan Updated\n{p_txt}",
+        )
+    elif plan or "group_plan" in prev_slots:
         if is_coord:
             plan_lines = [
                 f"- Step {i} [{s.get('status','todo')}]: {s.get('title','')} (Owner: {s.get('owner') or 'TBD'}, Criteria: {s.get('criteria') or 'None'}, Evidence: {s.get('evidence') or 'None'})"
@@ -1083,6 +1099,12 @@ KNOWN_ACTION_TYPES = {
     "dispatch_step",
     "stop_member",
     "update_plan",
+    "plan_upsert_items",
+    "plan_adjust",
+    "plan_backlog_add",
+    "plan_backlog_promote",
+    "plan_reprioritize",
+    "plan_review_change",
     "update_member",
     "propose_add_member",
     "propose_plan_step",

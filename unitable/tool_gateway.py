@@ -520,6 +520,26 @@ class PlatformToolGateway:
 
         tools.append(
             {
+                "name": "plan_get",
+                "description": "Read the shared 3-level project task plan, teammates' assignments, unassigned backlog pool, or plan revision history for a group (read-only).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "view": {
+                            "type": "string",
+                            "enum": ["summary", "tree", "mine", "backlog", "revisions"],
+                            "default": "tree",
+                        },
+                        "item_id": {"type": "string", "description": "Optional specific plan item ID"},
+                        "assignee": {"type": "string", "description": "Optional member name filter"},
+                        "group_ref": {"type": "string", "description": "Group name or ID (optional inside a group; required for Global Butler)"},
+                    },
+                },
+            }
+        )
+
+        tools.append(
+            {
                 "name": "account_quota_status",
                 "description": "Read-only summary of connected AI accounts' current quota, 5-hour/7-day reset windows, wallet balance, and reserve floor (never exposes credentials).",
                 "inputSchema": {
@@ -668,6 +688,40 @@ class PlatformToolGateway:
     def call_tool(self, scope: PlatformScope, tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         args = dict(arguments or {})
         name = (tool_name or "").strip().replace("-", "_")
+
+        if name == "plan_get":
+            from .plan_engine import build_plan_tree, format_plan_markdown
+
+            ref = str(args.get("group_ref") or args.get("group") or scope.group_id or "").strip()
+            if scope.scope_kind == "group_isolated" and not ref:
+                ref = scope.group_id
+            grp = self._resolve_group_by_ref(ref, include_archived=True)
+            self._assert_can_read_group(scope, grp["id"], need_messages=False)
+            items = self.db.list_plan_items(grp["id"])
+            revs = self.db.list_plan_revisions(grp["id"], item_id=str(args.get("item_id") or "").strip(), limit=40)
+            view = str(args.get("view") or "tree").strip().lower()
+            assignee = str(args.get("assignee") or "").strip()
+            if view == "mine" and not assignee:
+                assignee = scope.actor_name
+            md = format_plan_markdown(
+                items,
+                revs,
+                view="tree" if view == "mine" else view,
+                item_id=str(args.get("item_id") or "").strip(),
+                assignee=assignee,
+            )
+            tree = build_plan_tree(items)
+            return {
+                "ok": True,
+                "text": md,
+                "data": {
+                    "group_id": grp["id"],
+                    "themes": tree["themes"],
+                    "backlog": tree["backlog"],
+                    "summary": tree["summary"],
+                    "revisions": revs[:20],
+                },
+            }
 
         if name == "account_quota_status":
             from .quota_tracker import summarize_softwares_quota_for_agent

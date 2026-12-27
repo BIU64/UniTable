@@ -393,6 +393,16 @@ class V5Orchestrator:
         out["workspace_lock"] = ws_lock
         out["followups"] = self.db.list_followups(g["id"], active_only=False)
         out["wiki_enabled"] = should_enable_project_wiki(g)
+        from .plan_engine import build_plan_tree
+
+        p_items = g.get("plan_items")
+        if p_items is None:
+            p_items = self.db.list_plan_items(g["id"])
+        p_tree = build_plan_tree(p_items)
+        out["plan_items"] = p_items
+        out["plan_tree"] = p_tree["themes"]
+        out["plan_backlog"] = p_tree["backlog"]
+        out["plan_summary"] = p_tree["summary"]
         return out
 
     def _compute_denied_blind_subpaths(self, group: dict[str, Any], member: dict[str, Any]) -> list[str]:
@@ -4640,6 +4650,9 @@ class V5Orchestrator:
                 elif role_kind == "worker":
                     worker_allowed_types = {
                         "propose_plan_step",
+                        "plan_upsert_items",
+                        "plan_adjust",
+                        "plan_backlog_add",
                         "schedule_followup",
                         "resolve_followup",
                         "declare_deliverables",
@@ -5994,6 +6007,321 @@ class V5Orchestrator:
                     upd_s = self.db.update_message(owner_msg["id"], {"card": s_card, "needs_me": True})
                     self.emit("message_updated", {"group_id": group_id, "message": upd_s})
                     self.recompute_group_status(group_id)
+
+            # 8.5 Unified 3-Level Shared Plan & Backlog Actions (`Phase 2`)
+            elif atype == "plan_upsert_items":
+                raw_items = act.get("items") if isinstance(act.get("items"), list) else []
+                actor_role = "owner" if owner.get("is_owner") else str(owner.get("role_kind") or "worker")
+                created_summary: list[dict[str, Any]] = []
+                err_notes: list[str] = []
+                members_by_name = {m["name"]: m for m in (grp.get("members") or [])}
+
+                def _upsert_recursive(node: dict[str, Any], parent_id: str, depth_hint: int) -> None:
+                    title_v = str(node.get("title") or "").strip()
+                    if not title_v:
+                        return
+                    nid = str(node.get("id") or node.get("itemId") or "").strip()
+                    raw_ass = str(node.get("assignee") or node.get("assigneeName") or node.get("owner") or "").lstrip("@").strip()
+                    if not raw_ass and actor_role == "worker":
+                        raw_ass = owner["name"]
+                    ass_m = members_by_name.get(raw_ass)
+                    # Enforce two-track permission: workers can only attach sub-items under their own assigned tasks (or L2 under normal/low assigned themes)
+                    if actor_role == "worker":
+                        if not parent_id:
+                            err_notes.append(f"「{title_v}」：执行成员不能新建顶层主题（一级计划），请挂在已指派的任务项下")
+                            return
+                        p_obj = self.db.get_plan_item(parent_id)
+                        if not p_obj or p_obj["group_id"] != group_id:
+                            err_notes.append(f"「{title_v}」：未找到父级任务项 `{parent_id}`")
+                            return
+                        if p_obj["depth"] == 1 and str(p_obj.get("importance") or "normal") in ("critical", "high") and str(p_obj.get("assignee_name") or "") != owner["name"]:
+                            err_notes.append(f"「{title_v}」：重要主题由群主拆分二级任务，执行成员可拆第三层细节")
+                            return
+                        if p_obj["depth"] >= 2 and str(p_obj.get("assignee_name") or "") != owner["name"]:
+                            err_notes.append(f"「{title_v}」：只能为本人负责的任务拆分子计划")
+                            return
+                    try:
+                        if nid and self.db.get_plan_item(nid):
+                            upd_it = self.db.update_plan_item(
+                                nid,
+                                {
+                                    "title": title_v,
+                                    "description": str(node.get("description") or ""),
+                                    "criteria": str(node.get("criteria") or ""),
+                                    "importance": node.get("importance") or "normal",
+                                    "status": node.get("status") or "todo",
+                                    "sort_order": node.get("sortOrder", node.get("sort_order")),
+                                    "assignee_id": ass_m["id"] if ass_m else "",
+                                    "assignee_name": raw_ass,
+                                },
+                            )
+                            saved = upd_it
+                            ck = "update"
+                        else:
+                            saved = self.db.create_plan_item(
+                                {
+                                    "group_id": group_id,
+                                    "bucket": "plan",
+                                    "parent_id": parent_id,
+                                    "sort_order": node.get("sortOrder", node.get("sort_order")),
+                                    "title": title_v,
+                                    "description": str(node.get("description") or ""),
+                                    "criteria": str(node.get("criteria") or ""),
+                                    "importance": node.get("importance") or ("high" if depth_hint == 1 else "normal"),
+                                    "status": node.get("status") or "todo",
+                                    "created_by_id": owner["id"],
+                                    "created_by_name": owner["name"],
+                                    "assignee_id": ass_m["id"] if ass_m else "",
+                                    "assignee_name": raw_ass,
+                                    "source_msg_no": int(owner_msg.get("msg_no") or 0),
+                                }
+                            )
+                            ck = "create"
+                        if saved:
+                            self.db.add_plan_revision(
+                                {
+                                    "group_id": group_id,
+                                    "item_id": saved["id"],
+                                    "actor_id": owner["id"],
+                                    "actor_name": owner["name"],
+                                    "change_kind": ck,
+                                    "after": {"title": saved["title"], "depth": saved["depth"], "importance": saved["importance"], "assignee_name": saved["assignee_name"]},
+                                    "reason": str(act.get("summary") or f"由 {owner['name']} 制定计划"),
+                                    "approval_status": "auto_applied",
+                                    "notice_msg_no": int(owner_msg.get("msg_no") or 0),
+                                }
+                            )
+                            created_summary.append(saved)
+                            for ch in (node.get("children") or []):
+                                if isinstance(ch, dict):
+                                    _upsert_recursive(ch, saved["id"], saved["depth"] + 1)
+                    except Exception as exc:
+                        err_notes.append(f"「{title_v}」：{exc}")
+
+                root_parent = str(act.get("parentId") or act.get("parent_id") or "").strip()
+                for item_node in raw_items:
+                    if isinstance(item_node, dict):
+                        node_parent = str(item_node.get("parentId") or item_node.get("parent_id") or root_parent).strip()
+                        _upsert_recursive(item_node, node_parent, int(item_node.get("depth") or (2 if node_parent else 1)))
+
+                if created_summary:
+                    from .plan_engine import build_plan_card_payload
+
+                    top_lvl = min(int(x.get("depth") or 2) for x in created_summary)
+                    p_card = build_plan_card_payload(
+                        title=str(act.get("title") or act.get("summary") or f"{owner['name']} 更新了任务计划（{len(created_summary)} 项）"),
+                        level=top_lvl,
+                        mode="plan",
+                        author=owner["name"],
+                        assignee=created_summary[0].get("assignee_name") or "",
+                        importance=created_summary[0].get("importance") or "normal",
+                        summary=str(act.get("summary") or f"共更新 {len(created_summary)} 项计划，已同步至全组共享计划"),
+                        items=[
+                            {
+                                "id": x["id"],
+                                "title": x["title"],
+                                "depth": x["depth"],
+                                "status": x["status"],
+                                "importance": x["importance"],
+                                "assignee": x["assignee_name"],
+                                "criteria": x["criteria"],
+                            }
+                            for x in created_summary
+                        ],
+                        item_id=created_summary[0]["id"],
+                        approval_status="auto_applied",
+                        collapsed=True,
+                    )
+                    upd_pm = self.db.update_message(owner_msg["id"], {"card": p_card})
+                    self.emit("message_updated", {"group_id": group_id, "message": upd_pm})
+                    self.recompute_group_status(group_id)
+                if err_notes:
+                    err_m = self.db.add_message(
+                        {
+                            "group_id": group_id,
+                            "sender_id": "system",
+                            "sender_name": "计划规则提醒",
+                            "kind": "notice",
+                            "text": "部分计划项未通过规则校验：" + "；".join(err_notes[:4]),
+                            "card": {"card_kind": "notice", "level": "warn", "summary": "部分计划项未通过规则校验", "detail": "\n".join(err_notes[:6])},
+                        }
+                    )
+                    self._append_and_emit_message(grp, err_m)
+
+            elif atype == "plan_adjust":
+                adj_iid = str(act.get("itemId") or act.get("item_id") or "").strip()
+                adj_reason = str(act.get("reason") or "执行过程中发现需要调整计划").strip()
+                raw_patch = act.get("patch") if isinstance(act.get("patch"), dict) else {}
+                norm_patch: dict[str, Any] = {}
+                key_map = {
+                    "title": "title",
+                    "description": "description",
+                    "criteria": "criteria",
+                    "importance": "importance",
+                    "status": "status",
+                    "sortOrder": "sort_order",
+                    "sort_order": "sort_order",
+                    "assignee": "assignee_name",
+                    "assigneeName": "assignee_name",
+                    "assignee_name": "assignee_name",
+                    "blockerReason": "blocker_reason",
+                    "blocker_reason": "blocker_reason",
+                    "parentId": "parent_id",
+                    "parent_id": "parent_id",
+                    "delete": "delete",
+                }
+                for rk, nk in key_map.items():
+                    if rk in raw_patch:
+                        norm_patch[nk] = raw_patch[rk]
+                    elif rk in act and rk not in ("type", "itemId", "item_id", "reason", "patch"):
+                        norm_patch[nk] = act[rk]
+                actor_role = "owner" if owner.get("is_owner") else str(owner.get("role_kind") or "worker")
+                adj_res = self.update_plan_item_api(
+                    group_id,
+                    adj_iid,
+                    norm_patch,
+                    actor_id=owner["id"],
+                    actor_name=owner["name"],
+                    actor_role=actor_role,
+                    reason=adj_reason,
+                    source_msg_no=int(owner_msg.get("msg_no") or 0),
+                    attach_to_msg_id=owner_msg["id"],
+                )
+                if not adj_res.get("ok"):
+                    w_n = self.db.add_message(
+                        {
+                            "group_id": group_id,
+                            "sender_id": "system",
+                            "sender_name": "计划调整提醒",
+                            "kind": "notice",
+                            "text": str(adj_res.get("error") or "计划调整失败"),
+                            "card": {"card_kind": "notice", "level": "warn", "summary": str(adj_res.get("error") or "计划调整失败"), "detail": ""},
+                        }
+                    )
+                    self._append_and_emit_message(grp, w_n)
+
+            elif atype == "plan_backlog_add":
+                b_title = str(act.get("title") or "").strip()
+                if b_title:
+                    b_res = self.create_plan_item_api(
+                        group_id,
+                        {
+                            "bucket": "backlog",
+                            "title": b_title,
+                            "description": str(act.get("description") or act.get("reason") or ""),
+                            "importance": str(act.get("importance") or "normal"),
+                        },
+                        actor_id=owner["id"],
+                        actor_name=owner["name"],
+                        actor_role="owner" if owner.get("is_owner") else str(owner.get("role_kind") or "worker"),
+                        source_msg_no=int(owner_msg.get("msg_no") or 0),
+                    )
+                    if b_res.get("ok") and b_res.get("item"):
+                        from .plan_engine import build_plan_card_payload
+
+                        bit = b_res["item"]
+                        b_card = build_plan_card_payload(
+                            title=f"已记入待分配需求池：{bit['title']}",
+                            level=2,
+                            mode="backlog",
+                            author=owner["name"],
+                            importance=bit.get("importance") or "normal",
+                            summary=bit.get("description") or "暂未分配执行人，后续可在项目计划面板一键转入正式计划",
+                            items=[{"id": bit["id"], "title": bit["title"], "depth": 1, "status": "backlog", "importance": bit["importance"]}],
+                            item_id=bit["id"],
+                            approval_status="auto_applied",
+                            collapsed=True,
+                        )
+                        upd_bm = self.db.update_message(owner_msg["id"], {"card": b_card})
+                        self.emit("message_updated", {"group_id": group_id, "message": upd_bm})
+
+            elif atype == "plan_backlog_promote" and (owner.get("is_owner") or owner.get("role_kind") == "pm"):
+                pr_iid = str(act.get("itemId") or act.get("item_id") or "").strip()
+                if pr_iid:
+                    self.promote_backlog_item_api(
+                        group_id,
+                        pr_iid,
+                        {
+                            "parent_id": str(act.get("parentId") or act.get("parent_id") or ""),
+                            "assignee_name": str(act.get("assignee") or act.get("assigneeName") or "").lstrip("@").strip(),
+                            "importance": act.get("importance"),
+                            "criteria": act.get("criteria"),
+                        },
+                        actor_id=owner["id"],
+                        actor_name=owner["name"],
+                    )
+
+            elif atype == "plan_reprioritize" and (owner.get("is_owner") or owner.get("role_kind") == "pm"):
+                upds = act.get("updates") if isinstance(act.get("updates"), list) else []
+                rep_reason = str(act.get("reason") or "群主整理任务重要度与优先级排序").strip()
+                changed_rep: list[dict[str, Any]] = []
+                for u in upds:
+                    if not isinstance(u, dict):
+                        continue
+                    uid = str(u.get("itemId") or u.get("item_id") or "").strip()
+                    if not uid:
+                        continue
+                    r_patch: dict[str, Any] = {}
+                    if "importance" in u:
+                        r_patch["importance"] = u["importance"]
+                    if "sortOrder" in u or "sort_order" in u:
+                        r_patch["sort_order"] = u.get("sortOrder", u.get("sort_order"))
+                    if "assignee" in u or "assigneeName" in u:
+                        r_patch["assignee_name"] = str(u.get("assignee") or u.get("assigneeName") or "").lstrip("@").strip()
+                    if r_patch:
+                        r_out = self.update_plan_item_api(
+                            group_id,
+                            uid,
+                            r_patch,
+                            actor_id=owner["id"],
+                            actor_name=owner["name"],
+                            actor_role="owner",
+                            reason=rep_reason,
+                            source_msg_no=int(owner_msg.get("msg_no") or 0),
+                            emit_chat_card=False,
+                        )
+                        if r_out.get("ok") and r_out.get("item"):
+                            changed_rep.append(r_out["item"])
+                if changed_rep:
+                    from .plan_engine import build_plan_card_payload
+
+                    rep_card = build_plan_card_payload(
+                        title=f"{owner['name']} 整理了任务重要度与优先级（{len(changed_rep)} 项）",
+                        level=1,
+                        mode="adjust",
+                        author=owner["name"],
+                        importance=changed_rep[0].get("importance") or "high",
+                        summary=rep_reason,
+                        items=[
+                            {
+                                "id": x["id"],
+                                "title": x["title"],
+                                "depth": x["depth"],
+                                "status": x["status"],
+                                "importance": x["importance"],
+                                "assignee": x["assignee_name"],
+                            }
+                            for x in changed_rep
+                        ],
+                        item_id=changed_rep[0]["id"],
+                        approval_status="auto_applied",
+                        collapsed=True,
+                    )
+                    upd_rp = self.db.update_message(owner_msg["id"], {"card": rep_card})
+                    self.emit("message_updated", {"group_id": group_id, "message": upd_rp})
+
+            elif atype == "plan_review_change" and (owner.get("is_owner") or owner.get("role_kind") == "pm"):
+                rv_iid = str(act.get("itemId") or act.get("item_id") or "").strip()
+                rv_dec = str(act.get("decision") or "approve").strip().lower()
+                if rv_iid:
+                    self.review_plan_change_api(
+                        group_id,
+                        rv_iid,
+                        decision=rv_dec,
+                        actor_id=owner["id"],
+                        actor_name=owner["name"],
+                        note=str(act.get("reason") or act.get("note") or ""),
+                    )
 
             # 9. Universal Declarative UI Widgets (`S08-v0.1` — available to Owner, PM, and Worker!)
             elif (atype or act.get("card_kind")) in UI_WIDGET_TYPES:
@@ -8299,6 +8627,29 @@ class V5Orchestrator:
             self.recompute_group_status(group_id)
             return {"ok": True, "message": upd}
 
+        if card.get("card_kind") == "plan_card":
+            item_id = str(card.get("item_id") or "").strip()
+            act_choice = str(payload.get("action") or "confirm").strip().lower()
+            decision = "reject" if act_choice in ("cancel", "reject") else "approve"
+            if item_id and card.get("approval_status") == "pending_owner":
+                rev_res = self.review_plan_change_api(
+                    group_id,
+                    item_id,
+                    decision=decision,
+                    actor_id="user",
+                    actor_name="我",
+                    note=str(payload.get("note") or ""),
+                )
+                if not rev_res.get("ok"):
+                    return rev_res
+            card["status"] = "confirmed" if decision == "approve" else "cancelled"
+            card["approval_status"] = "approved" if decision == "approve" else "rejected"
+            card["user_summary"] = "已同意计划变更并更新共享计划" if decision == "approve" else "已退回该计划变更提议"
+            upd = self.db.update_message(msg_id, {"card": card, "needs_me": False})
+            self.emit("message_updated", {"group_id": group_id, "message": upd})
+            self.recompute_group_status(group_id)
+            return {"ok": True, "message": upd, "plan": self.get_group_plan_payload(group_id)}
+
         if card.get("card_kind") == "external_send_card":
             edited_text = str(payload.get("text") if "text" in payload else (card.get("text") or "")).strip()
             if self.external_tools:
@@ -9194,6 +9545,447 @@ class V5Orchestrator:
         updated = self.db.update_group(group_id, {"deliverables": dlvs}) or grp
         recomp = self.recompute_group_status(group_id) or updated
         return {"ok": True, "group": self._enrich_group_for_client(recomp)}
+
+    # -------------------- Shared 3-Level Plan & Unassigned Backlog API Helpers (`Phase 2`) --------------------
+
+    def get_group_plan_payload(self, group_id: str) -> dict[str, Any]:
+        from .plan_engine import build_plan_tree
+
+        items = self.db.list_plan_items(group_id)
+        revs = self.db.list_plan_revisions(group_id, limit=60)
+        tree = build_plan_tree(items)
+        grp = self.db.get_group(group_id)
+        return {
+            "ok": True,
+            "group_id": group_id,
+            "themes": tree["themes"],
+            "backlog": tree["backlog"],
+            "summary": tree["summary"],
+            "items": items,
+            "revisions": revs,
+            "group": self._enrich_group_for_client(grp) if grp else None,
+        }
+
+    def create_plan_item_api(
+        self,
+        group_id: str,
+        body: dict[str, Any],
+        *,
+        actor_id: str = "user",
+        actor_name: str = "我",
+        actor_role: str = "user",
+        source_msg_no: int = 0,
+    ) -> dict[str, Any]:
+        grp = self.db.get_group(group_id)
+        if not grp:
+            return {"ok": False, "error": "未找到对应协作组"}
+        members_by_name = {m["name"]: m for m in (grp.get("members") or [])}
+        ass_name = str(body.get("assignee_name") or body.get("assignee") or body.get("owner") or "").lstrip("@").strip()
+        ass_m = members_by_name.get(ass_name)
+        try:
+            item = self.db.create_plan_item(
+                {
+                    "group_id": group_id,
+                    "bucket": str(body.get("bucket") or "plan"),
+                    "parent_id": str(body.get("parent_id") or ""),
+                    "sort_order": body.get("sort_order"),
+                    "title": str(body.get("title") or "").strip(),
+                    "description": str(body.get("description") or ""),
+                    "criteria": str(body.get("criteria") or ""),
+                    "importance": str(body.get("importance") or "normal"),
+                    "status": body.get("status"),
+                    "created_by_id": actor_id,
+                    "created_by_name": actor_name,
+                    "assignee_id": ass_m["id"] if ass_m else "",
+                    "assignee_name": ass_name,
+                    "source_msg_no": source_msg_no,
+                }
+            )
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        self.db.add_plan_revision(
+            {
+                "group_id": group_id,
+                "item_id": item["id"],
+                "actor_id": actor_id,
+                "actor_name": actor_name,
+                "change_kind": "create",
+                "after": {"title": item["title"], "bucket": item["bucket"], "depth": item["depth"], "importance": item["importance"], "assignee_name": item["assignee_name"]},
+                "reason": str(body.get("reason") or f"{actor_name} 新增{'待分配需求池条目' if item['bucket'] == 'backlog' else '计划项'}"),
+                "approval_status": "auto_applied",
+                "notice_msg_no": source_msg_no,
+            }
+        )
+        self.recompute_group_status(group_id)
+        return {"ok": True, "item": item, **self.get_group_plan_payload(group_id)}
+
+    def update_plan_item_api(
+        self,
+        group_id: str,
+        item_id: str,
+        patch: dict[str, Any],
+        *,
+        actor_id: str = "user",
+        actor_name: str = "我",
+        actor_role: str = "user",
+        reason: str = "",
+        source_msg_no: int = 0,
+        attach_to_msg_id: str = "",
+        emit_chat_card: bool = True,
+    ) -> dict[str, Any]:
+        from .plan_engine import build_plan_card_payload, classify_worker_adjustment
+
+        grp = self.db.get_group(group_id)
+        item = self.db.get_plan_item(item_id)
+        if not grp or not item or item["group_id"] != group_id:
+            return {"ok": False, "error": "未找到对应的计划项"}
+
+        clean_patch = dict(patch or {})
+        if "assignee" in clean_patch and "assignee_name" not in clean_patch:
+            clean_patch["assignee_name"] = str(clean_patch.pop("assignee") or "").lstrip("@").strip()
+        if "assignee_name" in clean_patch:
+            ass_name = str(clean_patch["assignee_name"] or "").lstrip("@").strip()
+            clean_patch["assignee_name"] = ass_name
+            m_match = next((m for m in (grp.get("members") or []) if m["name"] == ass_name), None)
+            clean_patch["assignee_id"] = m_match["id"] if m_match else ""
+
+        scope, scope_reason = classify_worker_adjustment(
+            actor_role=actor_role,
+            actor_name=actor_name,
+            item=item,
+            patch=clean_patch,
+        )
+        before_snap = {
+            "title": item["title"],
+            "criteria": item["criteria"],
+            "importance": item["importance"],
+            "status": item["status"],
+            "sort_order": item["sort_order"],
+            "assignee_name": item["assignee_name"],
+            "blocker_reason": item["blocker_reason"],
+            "parent_id": item["parent_id"],
+        }
+
+        if scope == "major":
+            pending_obj = {
+                "actor_id": actor_id,
+                "actor_name": actor_name,
+                "patch": clean_patch,
+                "reason": reason or scope_reason,
+                "scope_reason": scope_reason,
+                "source_msg_no": source_msg_no,
+                "requested_at": now_iso(),
+            }
+            updated = self.db.update_plan_item(item_id, {"pending_change": pending_obj})
+            rev = self.db.add_plan_revision(
+                {
+                    "group_id": group_id,
+                    "item_id": item_id,
+                    "actor_id": actor_id,
+                    "actor_name": actor_name,
+                    "change_kind": "propose_major",
+                    "before": before_snap,
+                    "after": clean_patch,
+                    "reason": reason or scope_reason,
+                    "approval_status": "pending_owner",
+                    "notice_msg_no": source_msg_no,
+                }
+            )
+            if emit_chat_card:
+                p_card = build_plan_card_payload(
+                    title=f"计划变更待确认：{item['title']}",
+                    level=item["depth"],
+                    mode="adjust",
+                    author=actor_name,
+                    assignee=item.get("assignee_name") or "",
+                    importance=str(clean_patch.get("importance") or item["importance"]),
+                    summary=f"{actor_name} 申请调整该计划（{scope_reason}）：{reason or '请群主核对后决定是否采纳'}",
+                    delta={"before": before_snap, "after": clean_patch, "reason": reason or scope_reason},
+                    item_id=item_id,
+                    revision_id=rev.get("id", ""),
+                    approval_status="pending_owner",
+                    collapsed=False,
+                )
+                if attach_to_msg_id:
+                    upd_m = self.db.update_message(attach_to_msg_id, {"card": p_card, "needs_me": True})
+                    self.emit("message_updated", {"group_id": group_id, "message": upd_m})
+                else:
+                    n_msg = self.db.add_message(
+                        {
+                            "group_id": group_id,
+                            "sender_id": actor_id,
+                            "sender_name": actor_name,
+                            "kind": "chat",
+                            "text": f"我建议调整计划「{item['title']}」（原因：{reason or scope_reason}），请群主确认。",
+                            "card": p_card,
+                            "needs_me": True,
+                        }
+                    )
+                    self._append_and_emit_message(grp, n_msg)
+            self.recompute_group_status(group_id)
+            return {"ok": True, "approval_status": "pending_owner", "item": updated, "revision": rev, **self.get_group_plan_payload(group_id)}
+
+        if clean_patch.get("delete"):
+            self.db.delete_plan_item(item_id)
+            updated = None
+            ck = "delete"
+        else:
+            try:
+                updated = self.db.update_plan_item(item_id, clean_patch)
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+            ck = "status" if set(clean_patch.keys()) <= {"status", "evidence_msg_no", "blocker_reason"} else "update"
+
+        after_snap = (
+            {
+                "title": updated["title"],
+                "criteria": updated["criteria"],
+                "importance": updated["importance"],
+                "status": updated["status"],
+                "sort_order": updated["sort_order"],
+                "assignee_name": updated["assignee_name"],
+                "blocker_reason": updated["blocker_reason"],
+                "parent_id": updated["parent_id"],
+            }
+            if updated
+            else {"deleted": True}
+        )
+        rev = self.db.add_plan_revision(
+            {
+                "group_id": group_id,
+                "item_id": item_id,
+                "actor_id": actor_id,
+                "actor_name": actor_name,
+                "change_kind": ck,
+                "before": before_snap,
+                "after": after_snap,
+                "reason": reason or f"{actor_name} 调整了计划项",
+                "approval_status": "auto_applied",
+                "notice_msg_no": source_msg_no,
+            }
+        )
+        if scope == "minor" and emit_chat_card:
+            p_card = build_plan_card_payload(
+                title=f"计划已微调（通知群主）：{item['title']}",
+                level=item["depth"],
+                mode="adjust",
+                author=actor_name,
+                assignee=(updated or item).get("assignee_name") or "",
+                importance=(updated or item).get("importance") or "normal",
+                summary=reason or "执行层细节已同步更新，群主可在计划面板随时查看或回退",
+                delta={"before": before_snap, "after": after_snap, "reason": reason},
+                item_id=item_id,
+                revision_id=rev.get("id", ""),
+                approval_status="auto_applied",
+                collapsed=True,
+            )
+            if attach_to_msg_id:
+                upd_m = self.db.update_message(attach_to_msg_id, {"card": p_card})
+                self.emit("message_updated", {"group_id": group_id, "message": upd_m})
+            else:
+                n_msg = self.db.add_message(
+                    {
+                        "group_id": group_id,
+                        "sender_id": actor_id,
+                        "sender_name": actor_name,
+                        "kind": "notice",
+                        "text": f"已微调计划「{item['title']}」并同步给群主：{reason or '执行层细化更新'}",
+                        "card": p_card,
+                    }
+                )
+                self._append_and_emit_message(grp, n_msg)
+
+        self.recompute_group_status(group_id)
+        return {"ok": True, "approval_status": "auto_applied", "item": updated, "revision": rev, **self.get_group_plan_payload(group_id)}
+
+    def delete_plan_item_api(
+        self,
+        group_id: str,
+        item_id: str,
+        *,
+        actor_id: str = "user",
+        actor_name: str = "我",
+        actor_role: str = "user",
+        reason: str = "",
+    ) -> dict[str, Any]:
+        return self.update_plan_item_api(
+            group_id,
+            item_id,
+            {"delete": True},
+            actor_id=actor_id,
+            actor_name=actor_name,
+            actor_role=actor_role,
+            reason=reason or f"{actor_name} 移除了计划项",
+            emit_chat_card=False,
+        )
+
+    def promote_backlog_item_api(
+        self,
+        group_id: str,
+        item_id: str,
+        body: dict[str, Any],
+        *,
+        actor_id: str = "user",
+        actor_name: str = "我",
+    ) -> dict[str, Any]:
+        grp = self.db.get_group(group_id)
+        item = self.db.get_plan_item(item_id)
+        if not grp or not item or item["group_id"] != group_id:
+            return {"ok": False, "error": "未找到对应的需求池条目"}
+        if item["bucket"] != "backlog":
+            return {"ok": False, "error": "该条目已在正式计划中"}
+
+        parent_id = str(body.get("parent_id") or "").strip()
+        if not parent_id:
+            # Ensure a default Level-1 theme exists so promoted tasks cleanly enter Level-2
+            existing = self.db.list_plan_items(group_id)
+            first_theme = next((x for x in existing if x["bucket"] == "plan" and x["depth"] == 1), None)
+            if first_theme:
+                parent_id = first_theme["id"]
+            else:
+                new_th = self.db.create_plan_item(
+                    {
+                        "group_id": group_id,
+                        "bucket": "plan",
+                        "parent_id": "",
+                        "title": "主线推进计划",
+                        "importance": "high",
+                        "status": "todo",
+                        "created_by_id": actor_id,
+                        "created_by_name": actor_name,
+                    }
+                )
+                parent_id = new_th["id"]
+
+        ass_name = str(body.get("assignee_name") or body.get("assignee") or "").lstrip("@").strip()
+        ass_m = next((m for m in (grp.get("members") or []) if m["name"] == ass_name), None)
+        patch = {
+            "bucket": "plan",
+            "parent_id": parent_id,
+            "status": "todo",
+            "assignee_id": ass_m["id"] if ass_m else "",
+            "assignee_name": ass_name,
+        }
+        if body.get("importance"):
+            patch["importance"] = body["importance"]
+        if body.get("criteria") is not None:
+            patch["criteria"] = str(body["criteria"])
+        try:
+            updated = self.db.update_plan_item(item_id, patch)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        self.db.add_plan_revision(
+            {
+                "group_id": group_id,
+                "item_id": item_id,
+                "actor_id": actor_id,
+                "actor_name": actor_name,
+                "change_kind": "promote_backlog",
+                "before": {"bucket": "backlog", "status": item["status"]},
+                "after": {"bucket": "plan", "parent_id": parent_id, "assignee_name": ass_name, "status": "todo"},
+                "reason": str(body.get("reason") or f"{actor_name} 将需求池条目转入正式计划"),
+                "approval_status": "auto_applied",
+            }
+        )
+        self.recompute_group_status(group_id)
+        return {"ok": True, "item": updated, **self.get_group_plan_payload(group_id)}
+
+    def review_plan_change_api(
+        self,
+        group_id: str,
+        item_id: str,
+        decision: str,
+        *,
+        actor_id: str = "user",
+        actor_name: str = "我",
+        note: str = "",
+    ) -> dict[str, Any]:
+        grp = self.db.get_group(group_id)
+        item = self.db.get_plan_item(item_id)
+        if not grp or not item or item["group_id"] != group_id:
+            return {"ok": False, "error": "未找到对应的计划项"}
+        pending = item.get("pending_change")
+        if not isinstance(pending, dict):
+            return {"ok": True, "item": item, **self.get_group_plan_payload(group_id)}
+
+        dec = "reject" if str(decision or "").strip().lower() in ("reject", "cancel", "deny") else "approve"
+        before_snap = {"title": item["title"], "criteria": item["criteria"], "importance": item["importance"], "assignee_name": item["assignee_name"]}
+        if dec == "approve":
+            p_patch = dict(pending.get("patch") or {})
+            if p_patch.get("delete"):
+                self.db.delete_plan_item(item_id)
+                updated = None
+            else:
+                p_patch["pending_change"] = None
+                updated = self.db.update_plan_item(item_id, p_patch)
+            self.db.add_plan_revision(
+                {
+                    "group_id": group_id,
+                    "item_id": item_id,
+                    "actor_id": actor_id,
+                    "actor_name": actor_name,
+                    "change_kind": "approve_major",
+                    "before": before_snap,
+                    "after": p_patch,
+                    "reason": note or f"{actor_name} 同意了 {pending.get('actor_name', '成员')} 的计划调整",
+                    "approval_status": "approved",
+                }
+            )
+        else:
+            updated = self.db.update_plan_item(item_id, {"pending_change": None})
+            self.db.add_plan_revision(
+                {
+                    "group_id": group_id,
+                    "item_id": item_id,
+                    "actor_id": actor_id,
+                    "actor_name": actor_name,
+                    "change_kind": "reject_major",
+                    "before": pending.get("patch"),
+                    "after": before_snap,
+                    "reason": note or f"{actor_name} 退回了 {pending.get('actor_name', '成员')} 的计划调整",
+                    "approval_status": "rejected",
+                }
+            )
+        self.recompute_group_status(group_id)
+        return {"ok": True, "decision": dec, "item": updated, **self.get_group_plan_payload(group_id)}
+
+    def rollback_plan_revision_api(
+        self,
+        group_id: str,
+        rev_id: str,
+        *,
+        actor_id: str = "user",
+        actor_name: str = "我",
+    ) -> dict[str, Any]:
+        revs = self.db.list_plan_revisions(group_id, limit=200)
+        target = next((r for r in revs if r["id"] == rev_id), None)
+        if not target:
+            return {"ok": False, "error": "未找到对应的计划修改记录"}
+        item_id = target.get("item_id") or ""
+        before_obj = target.get("before")
+        if not item_id or not isinstance(before_obj, dict):
+            return {"ok": False, "error": "该条记录没有可恢复的改前快照"}
+        cur = self.db.get_plan_item(item_id)
+        if not cur or cur["group_id"] != group_id:
+            return {"ok": False, "error": "对应计划项已不存在，无法回退"}
+        allowed_fields = ("title", "criteria", "importance", "status", "sort_order", "assignee_name", "blocker_reason", "parent_id")
+        restore_patch = {k: before_obj[k] for k in allowed_fields if k in before_obj}
+        updated = self.db.update_plan_item(item_id, restore_patch)
+        self.db.add_plan_revision(
+            {
+                "group_id": group_id,
+                "item_id": item_id,
+                "actor_id": actor_id,
+                "actor_name": actor_name,
+                "change_kind": "rollback",
+                "before": {"title": cur["title"], "status": cur["status"], "importance": cur["importance"]},
+                "after": restore_patch,
+                "reason": f"{actor_name} 回退了记录 {rev_id}",
+                "approval_status": "auto_applied",
+            }
+        )
+        self.recompute_group_status(group_id)
+        return {"ok": True, "item": updated, **self.get_group_plan_payload(group_id)}
 
     def manage_followup_item(self, group_id: str, fid: str, action: str) -> dict[str, Any]:
         f = self.db.get_followup(fid)

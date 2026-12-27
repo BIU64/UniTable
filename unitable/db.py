@@ -933,6 +933,47 @@ class UniTableDB:
                 prev_text TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL DEFAULT ''
             );
+
+            CREATE TABLE IF NOT EXISTS plan_items (
+                id TEXT PRIMARY KEY,
+                group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                bucket TEXT NOT NULL DEFAULT 'plan',
+                parent_id TEXT NOT NULL DEFAULT '',
+                depth INTEGER NOT NULL DEFAULT 2,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                criteria TEXT NOT NULL DEFAULT '',
+                importance TEXT NOT NULL DEFAULT 'normal',
+                status TEXT NOT NULL DEFAULT 'todo',
+                created_by_id TEXT NOT NULL DEFAULT '',
+                created_by_name TEXT NOT NULL DEFAULT '',
+                assignee_id TEXT NOT NULL DEFAULT '',
+                assignee_name TEXT NOT NULL DEFAULT '',
+                evidence_msg_no INTEGER NOT NULL DEFAULT 0,
+                source_msg_no INTEGER NOT NULL DEFAULT 0,
+                blocker_reason TEXT NOT NULL DEFAULT '',
+                pending_change_json TEXT NOT NULL DEFAULT 'null',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_plan_items_group ON plan_items(group_id, bucket, parent_id, sort_order);
+
+            CREATE TABLE IF NOT EXISTS plan_revisions (
+                id TEXT PRIMARY KEY,
+                group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                item_id TEXT NOT NULL DEFAULT '',
+                actor_id TEXT NOT NULL DEFAULT '',
+                actor_name TEXT NOT NULL DEFAULT '',
+                change_kind TEXT NOT NULL DEFAULT 'update',
+                before_json TEXT NOT NULL DEFAULT 'null',
+                after_json TEXT NOT NULL DEFAULT 'null',
+                reason TEXT NOT NULL DEFAULT '',
+                approval_status TEXT NOT NULL DEFAULT 'auto_applied',
+                notice_msg_no INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_plan_revisions_group ON plan_revisions(group_id, created_at DESC);
             """
         )
         self._conn.commit()
@@ -1881,7 +1922,11 @@ class UniTableDB:
     def get_group(self, group_id: str) -> dict[str, Any] | None:
         with self._lock:
             r = self._conn.execute("SELECT * FROM groups WHERE id=?", (group_id,)).fetchone()
-            return self._row_to_group(r) if r else None
+            if not r:
+                return None
+            g = self._row_to_group(r)
+            g["plan_items"] = self.list_plan_items(group_id)
+            return g
 
     def list_groups(self, include_archived: bool = True) -> list[dict[str, Any]]:
         with self._lock:
@@ -3110,6 +3155,377 @@ class UniTableDB:
             ]
             out.reverse()
             return out
+
+    # -------------------- Hierarchical Task Plan & Unassigned Backlog (`Phase 2`) --------------------
+
+    def _row_to_plan_item(self, r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": r["id"],
+            "group_id": r["group_id"],
+            "bucket": r["bucket"],
+            "parent_id": r["parent_id"],
+            "depth": int(r["depth"]),
+            "sort_order": int(r["sort_order"]),
+            "title": r["title"],
+            "description": r["description"],
+            "criteria": r["criteria"],
+            "importance": r["importance"],
+            "status": r["status"],
+            "created_by_id": r["created_by_id"],
+            "created_by_name": r["created_by_name"],
+            "assignee_id": r["assignee_id"],
+            "assignee_name": r["assignee_name"],
+            "evidence_msg_no": int(r["evidence_msg_no"] or 0),
+            "source_msg_no": int(r["source_msg_no"] or 0),
+            "blocker_reason": r["blocker_reason"],
+            "pending_change": jload(r["pending_change_json"], None),
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+
+    def _row_to_plan_revision(self, r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": r["id"],
+            "group_id": r["group_id"],
+            "item_id": r["item_id"],
+            "actor_id": r["actor_id"],
+            "actor_name": r["actor_name"],
+            "change_kind": r["change_kind"],
+            "before": jload(r["before_json"], None),
+            "after": jload(r["after_json"], None),
+            "reason": r["reason"],
+            "approval_status": r["approval_status"],
+            "notice_msg_no": int(r["notice_msg_no"] or 0),
+            "created_at": r["created_at"],
+        }
+
+    def _migrate_legacy_plan_if_needed(self, group_id: str) -> None:
+        """Auto-migrate legacy flat `groups.plan_json` rows into `plan_items` once when `plan_items` is empty."""
+        cnt_row = self._conn.execute(
+            "SELECT COUNT(*) AS c FROM plan_items WHERE group_id=?", (group_id,)
+        ).fetchone()
+        if cnt_row and int(cnt_row["c"]) > 0:
+            return
+        g_row = self._conn.execute("SELECT plan_json FROM groups WHERE id=?", (group_id,)).fetchone()
+        if not g_row:
+            return
+        legacy_steps = jload(g_row["plan_json"], []) or []
+        if not legacy_steps:
+            return
+        from .plan_engine import normalize_importance, normalize_status
+
+        ts = now_iso()
+        theme_id = f"pl-{uuid.uuid4().hex[:8]}"
+        self._conn.execute(
+            """
+            INSERT INTO plan_items(
+                id, group_id, bucket, parent_id, depth, sort_order, title, description, criteria,
+                importance, status, created_by_id, created_by_name, assignee_id, assignee_name,
+                evidence_msg_no, source_msg_no, blocker_reason, pending_change_json, created_at, updated_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                theme_id, group_id, "plan", "", 1, 0, "当前任务规划", "", "",
+                "high", "doing" if any(s.get("status") == "doing" for s in legacy_steps if isinstance(s, dict)) else "todo",
+                "owner", "群主", "", "", 0, 0, "", "null", ts, ts,
+            ),
+        )
+        for idx, st in enumerate(legacy_steps):
+            if not isinstance(st, dict):
+                continue
+            title = str(st.get("title") or "").strip()
+            if not title:
+                continue
+            ev_raw = str(st.get("evidence") or "").lstrip("#").strip()
+            ev_no = int(ev_raw) if ev_raw.isdigit() else 0
+            item_id = str(st.get("item_id") or "").strip() or f"pl-{uuid.uuid4().hex[:8]}"
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO plan_items(
+                    id, group_id, bucket, parent_id, depth, sort_order, title, description, criteria,
+                    importance, status, created_by_id, created_by_name, assignee_id, assignee_name,
+                    evidence_msg_no, source_msg_no, blocker_reason, pending_change_json, created_at, updated_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    item_id,
+                    group_id,
+                    "plan",
+                    theme_id,
+                    2,
+                    idx,
+                    title,
+                    "",
+                    str(st.get("criteria") or ""),
+                    normalize_importance(st.get("importance"), default="normal"),
+                    normalize_status(st.get("plan_status") or st.get("status"), bucket="plan", default="todo"),
+                    "",
+                    str(st.get("created_by") or "群主"),
+                    "",
+                    str(st.get("owner") or ""),
+                    ev_no,
+                    0,
+                    "",
+                    "null",
+                    ts,
+                    ts,
+                ),
+            )
+        self._conn.commit()
+        self.sync_legacy_plan_projection(group_id)
+
+    def sync_legacy_plan_projection(self, group_id: str) -> list[dict[str, Any]]:
+        """Project formal `plan_items` back to `groups.plan_json` for seamless legacy compatibility."""
+        from .plan_engine import project_flat_plan
+
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM plan_items WHERE group_id=? ORDER BY bucket ASC, depth ASC, sort_order ASC, created_at ASC",
+                (group_id,),
+            ).fetchall()
+            items = [self._row_to_plan_item(r) for r in rows]
+            flat = project_flat_plan(items)
+            self._conn.execute(
+                "UPDATE groups SET plan_json=?, plan_revision=plan_revision+1 WHERE id=?",
+                (jdump(flat), group_id),
+            )
+            self._conn.commit()
+            return flat
+
+    def list_plan_items(self, group_id: str, *, auto_migrate: bool = True) -> list[dict[str, Any]]:
+        with self._lock:
+            if auto_migrate:
+                self._migrate_legacy_plan_if_needed(group_id)
+            rows = self._conn.execute(
+                "SELECT * FROM plan_items WHERE group_id=? ORDER BY bucket ASC, depth ASC, sort_order ASC, created_at ASC",
+                (group_id,),
+            ).fetchall()
+            return [self._row_to_plan_item(r) for r in rows]
+
+    def get_plan_item(self, item_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            r = self._conn.execute("SELECT * FROM plan_items WHERE id=?", (item_id,)).fetchone()
+            return self._row_to_plan_item(r) if r else None
+
+    def create_plan_item(self, data: dict[str, Any], *, sync_projection: bool = True) -> dict[str, Any]:
+        from .plan_engine import normalize_importance, normalize_status, validate_item_depth
+
+        with self._lock:
+            gid = str(data.get("group_id") or "").strip()
+            if not gid:
+                raise ValueError("缺少 group_id")
+            self._migrate_legacy_plan_if_needed(gid)
+            bucket = "backlog" if str(data.get("bucket") or "plan").strip().lower() == "backlog" else "plan"
+            parent_id = str(data.get("parent_id") or "").strip()
+            parent_item = self.get_plan_item(parent_id) if parent_id else None
+            if parent_id and (not parent_item or parent_item["group_id"] != gid):
+                raise ValueError("未找到所属父级计划项")
+            ok_d, depth, err_d = validate_item_depth(parent_item, bucket=bucket)
+            if not ok_d:
+                raise ValueError(err_d)
+
+            title = str(data.get("title") or "").strip()
+            if not title:
+                raise ValueError("计划标题不能为空")
+
+            if data.get("sort_order") is not None:
+                sort_order = int(data["sort_order"])
+            else:
+                sib_cnt = self._conn.execute(
+                    "SELECT COUNT(*) AS c FROM plan_items WHERE group_id=? AND bucket=? AND parent_id=?",
+                    (gid, bucket, parent_id),
+                ).fetchone()
+                sort_order = int(sib_cnt["c"]) if sib_cnt else 0
+
+            iid = str(data.get("id") or "").strip() or f"pl-{uuid.uuid4().hex[:8]}"
+            ts = now_iso()
+            status_val = normalize_status(
+                data.get("status"),
+                bucket=bucket,
+                default="backlog" if bucket == "backlog" else "todo",
+            )
+            imp_val = normalize_importance(data.get("importance"), default="normal")
+            self._conn.execute(
+                """
+                INSERT INTO plan_items(
+                    id, group_id, bucket, parent_id, depth, sort_order, title, description, criteria,
+                    importance, status, created_by_id, created_by_name, assignee_id, assignee_name,
+                    evidence_msg_no, source_msg_no, blocker_reason, pending_change_json, created_at, updated_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    iid,
+                    gid,
+                    bucket,
+                    parent_id,
+                    depth,
+                    sort_order,
+                    title[:160],
+                    str(data.get("description") or "")[:1000],
+                    str(data.get("criteria") or "")[:500],
+                    imp_val,
+                    status_val,
+                    str(data.get("created_by_id") or ""),
+                    str(data.get("created_by_name") or ""),
+                    str(data.get("assignee_id") or ""),
+                    str(data.get("assignee_name") or ""),
+                    int(data.get("evidence_msg_no") or 0),
+                    int(data.get("source_msg_no") or 0),
+                    str(data.get("blocker_reason") or "")[:400],
+                    jdump(data.get("pending_change")),
+                    ts,
+                    ts,
+                ),
+            )
+            self._conn.commit()
+            if sync_projection:
+                self.sync_legacy_plan_projection(gid)
+            return self.get_plan_item(iid) or {}
+
+    def update_plan_item(self, item_id: str, patch: dict[str, Any], *, sync_projection: bool = True) -> dict[str, Any] | None:
+        from .plan_engine import normalize_importance, normalize_status, validate_item_depth
+
+        with self._lock:
+            cur = self.get_plan_item(item_id)
+            if not cur:
+                return None
+            gid = cur["group_id"]
+            next_bucket = "backlog" if str(patch.get("bucket", cur["bucket"])).strip().lower() == "backlog" else "plan"
+            next_parent_id = str(patch["parent_id"]).strip() if "parent_id" in patch else cur["parent_id"]
+            if next_parent_id == item_id:
+                raise ValueError("计划项不能以自身为父级")
+            if "parent_id" in patch or "bucket" in patch:
+                parent_item = self.get_plan_item(next_parent_id) if next_parent_id else None
+                if next_parent_id and (not parent_item or parent_item["group_id"] != gid):
+                    raise ValueError("未找到目标父级计划项")
+                ok_d, next_depth, err_d = validate_item_depth(parent_item, bucket=next_bucket)
+                if not ok_d:
+                    raise ValueError(err_d)
+            else:
+                next_depth = cur["depth"]
+
+            title = str(patch.get("title", cur["title"]) or "").strip() or cur["title"]
+            description = str(patch.get("description", cur["description"]) or "")[:1000]
+            criteria = str(patch.get("criteria", cur["criteria"]) or "")[:500]
+            importance = normalize_importance(patch.get("importance", cur["importance"]), default=cur["importance"])
+            status = normalize_status(patch.get("status", cur["status"]), bucket=next_bucket, default=cur["status"])
+            sort_order = int(patch["sort_order"]) if "sort_order" in patch and patch["sort_order"] is not None else cur["sort_order"]
+            assignee_id = str(patch.get("assignee_id", cur["assignee_id"]) or "")
+            assignee_name = str(patch.get("assignee_name", cur["assignee_name"]) or "")
+            evidence_msg_no = int(patch["evidence_msg_no"]) if "evidence_msg_no" in patch and patch["evidence_msg_no"] is not None else cur["evidence_msg_no"]
+            blocker_reason = str(patch.get("blocker_reason", cur["blocker_reason"]) or "")[:400]
+            pending_change = patch["pending_change"] if "pending_change" in patch else cur["pending_change"]
+
+            self._conn.execute(
+                """
+                UPDATE plan_items SET
+                    bucket=?, parent_id=?, depth=?, sort_order=?, title=?, description=?, criteria=?,
+                    importance=?, status=?, assignee_id=?, assignee_name=?, evidence_msg_no=?,
+                    blocker_reason=?, pending_change_json=?, updated_at=?
+                WHERE id=?
+                """,
+                (
+                    next_bucket,
+                    next_parent_id,
+                    next_depth,
+                    sort_order,
+                    title[:160],
+                    description,
+                    criteria,
+                    importance,
+                    status,
+                    assignee_id,
+                    assignee_name,
+                    evidence_msg_no,
+                    blocker_reason,
+                    jdump(pending_change),
+                    now_iso(),
+                    item_id,
+                ),
+            )
+            self._conn.commit()
+            if sync_projection:
+                self.sync_legacy_plan_projection(gid)
+            return self.get_plan_item(item_id)
+
+    def delete_plan_item(self, item_id: str, *, sync_projection: bool = True) -> bool:
+        with self._lock:
+            cur = self.get_plan_item(item_id)
+            if not cur:
+                return False
+            gid = cur["group_id"]
+            # Collect item + descendants
+            to_del = [item_id]
+            frontier = [item_id]
+            while frontier:
+                pid = frontier.pop(0)
+                kids = self._conn.execute("SELECT id FROM plan_items WHERE parent_id=?", (pid,)).fetchall()
+                for k in kids:
+                    kid = k["id"]
+                    if kid not in to_del:
+                        to_del.append(kid)
+                        frontier.append(kid)
+            for did in to_del:
+                self._conn.execute("DELETE FROM plan_items WHERE id=?", (did,))
+            self._conn.commit()
+            if sync_projection:
+                self.sync_legacy_plan_projection(gid)
+            return True
+
+    def add_plan_revision(self, rev: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            rid = str(rev.get("id") or "").strip() or f"prev-{uuid.uuid4().hex[:8]}"
+            ts = now_iso()
+            self._conn.execute(
+                """
+                INSERT INTO plan_revisions(
+                    id, group_id, item_id, actor_id, actor_name, change_kind,
+                    before_json, after_json, reason, approval_status, notice_msg_no, created_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    rid,
+                    str(rev.get("group_id") or ""),
+                    str(rev.get("item_id") or ""),
+                    str(rev.get("actor_id") or ""),
+                    str(rev.get("actor_name") or ""),
+                    str(rev.get("change_kind") or "update"),
+                    jdump(rev.get("before")),
+                    jdump(rev.get("after")),
+                    str(rev.get("reason") or "")[:400],
+                    str(rev.get("approval_status") or "auto_applied"),
+                    int(rev.get("notice_msg_no") or 0),
+                    ts,
+                ),
+            )
+            self._conn.commit()
+            r = self._conn.execute("SELECT * FROM plan_revisions WHERE id=?", (rid,)).fetchone()
+            return self._row_to_plan_revision(r) if r else {}
+
+    def update_plan_revision_status(self, rev_id: str, approval_status: str) -> dict[str, Any] | None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE plan_revisions SET approval_status=? WHERE id=?",
+                (str(approval_status), rev_id),
+            )
+            self._conn.commit()
+            r = self._conn.execute("SELECT * FROM plan_revisions WHERE id=?", (rev_id,)).fetchone()
+            return self._row_to_plan_revision(r) if r else None
+
+    def list_plan_revisions(self, group_id: str, *, item_id: str = "", limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            lim = max(1, min(200, int(limit or 50)))
+            if item_id:
+                rows = self._conn.execute(
+                    "SELECT * FROM plan_revisions WHERE group_id=? AND item_id=? ORDER BY created_at DESC LIMIT ?",
+                    (group_id, item_id, lim),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM plan_revisions WHERE group_id=? ORDER BY created_at DESC LIMIT ?",
+                    (group_id, lim),
+                ).fetchall()
+            return [self._row_to_plan_revision(r) for r in rows]
 
     def _row_to_followup(self, r: sqlite3.Row) -> dict[str, Any]:
         return {
