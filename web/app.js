@@ -16032,24 +16032,78 @@
       }
     }
 
-    // Right Inspector Drawer (Item Details + Dependency Selector + Pending Approval + Revision Timeline)
+    // Right Inspector Drawer (Modern Auto-Save Inspector + Expand-on-Demand Fields + Plain-Chinese Revision Timeline)
     const sel = items.find((x) => x.id === WIDE_PLAN_STATE.selectedItemId);
     if (!sel) {
-      detail.innerHTML = `<div class="empty-hint">点击左侧任意主题、任务或需求池条目，查看详情、勾选前置依赖、调整执行人，以及查看修改留痕与一键回退。<br><br>小提示：鼠标移到任意行前方点「+」即可在下方快速插入空白计划，双击标题可直接行内改名。</div>`;
+      detail.innerHTML = `<div class="ui-state-box"><strong>选择左侧任意计划项查看详情</strong><p>点击任意一级主题、二级任务、三级细节或需求池条目，即可直接调整状态、执行人与前置依赖。<br>鼠标移到任意行前方点「+」可快速插入空白行，双击标题可直接行内改名。</p></div>`;
       return;
     }
     const itemRevs = (WIDE_PLAN_STATE.revisions || []).filter((r) => r.item_id === sel.id);
     const depCandidates = items.filter((x) => x.bucket === "plan" && x.id !== sel.id && x.depth === sel.depth);
     const curDeps = new Set(Array.isArray(sel.depends_on) ? sel.depends_on : []);
+    const tierMeta =
+      sel.bucket === "backlog"
+        ? { cls: "is-backlog", label: "需求池" }
+        : sel.depth === 1
+          ? { cls: "is-l1", label: "一级主题" }
+          : sel.depth === 3
+            ? { cls: "is-l3", label: "三级细节" }
+            : { cls: "is-l2", label: "二级任务" };
+
+    const changeKindMap = {
+      create: "新建",
+      update: "更新内容",
+      status: "更新状态",
+      promote: "转入正式计划",
+      propose_major: "提议重大调整",
+      rollback: "回退版本",
+      delete: "删除",
+      approve: "同意变更",
+      reject: "退回变更",
+    };
+    const approvalMap = {
+      auto_applied: { label: "已自动生效", cls: "is-ok" },
+      approved: { label: "已同意", cls: "is-ok" },
+      pending_owner: { label: "待确认", cls: "is-warn" },
+      rejected: { label: "已退回", cls: "is-muted" },
+    };
+    const patchFieldMap = {
+      title: "标题",
+      importance: "重要度",
+      assignee_name: "执行人",
+      status: "状态",
+      criteria: "验收标准",
+      description: "补充说明",
+      blocker_reason: "阻塞备注",
+      depends_on: "前置依赖",
+      sort_order: "排序号",
+    };
+    const formatPatchPreview = (patchObj) => {
+      if (!patchObj || typeof patchObj !== "object") return "";
+      const entries = Object.entries(patchObj);
+      if (!entries.length) return "";
+      return `<ul class="wplan-patch-list">${entries
+        .map(([k, v]) => {
+          const kLbl = patchFieldMap[k] || k;
+          let vLbl = "";
+          if (k === "status") vLbl = stLabelMap[v] || String(v);
+          else if (k === "importance") vLbl = impLabelMap[v] || String(v);
+          else if (Array.isArray(v)) vLbl = v.length ? `${v.length} 项` : "无";
+          else vLbl = String(v ?? "无");
+          return `<li><span>${esc(kLbl)}：</span><strong>${esc(vLbl)}</strong></li>`;
+        })
+        .join("")}</ul>`;
+    };
+
     const pendingHtml = sel.pending_change
       ? `<div class="wplan-pending-alert">
            <strong>待确认的计划调整（由 ${esc(sel.pending_change.actor_name || "成员")} 提出）</strong>
-           <div>原因：${esc(sel.pending_change.reason || sel.pending_change.scope_reason || "")}</div>
-           <div class="mcard-meta">建议改动：${esc(JSON.stringify(sel.pending_change.patch || {}))}</div>
+           <div>原因：${esc(sel.pending_change.reason || sel.pending_change.scope_reason || "需要确认变更范围")}</div>
+           ${formatPatchPreview(sel.pending_change.patch)}
            ${
              isArch
                ? ""
-               : `<div class="inline-btns">
+               : `<div class="inline-btns wp-pending-acts">
                     <button type="button" class="primary-xs-btn wp-rev-approve">同意变更</button>
                     <button type="button" class="ghost-xs-btn wp-rev-reject">退回变更</button>
                   </div>`
@@ -16057,48 +16111,44 @@
          </div>`
       : "";
 
-    const depPickerHtml =
-      sel.bucket === "plan" && depCandidates.length > 0
-        ? `<details class="thought-fold" style="margin:2px 0">
-             <summary>前置依赖任务（已选 ${curDeps.size} 项）</summary>
-             <div class="form-stack wp-dep-checks" style="margin-top:6px;max-height:140px;overflow-y:auto">
-               ${depCandidates
-                 .map(
-                   (dc) => `<label class="check-field" style="font-size:0.75rem">
-                     <input type="checkbox" class="wp-dep-chk" value="${esc(dc.id)}" ${curDeps.has(dc.id) ? "checked" : ""} ${isArch ? "disabled" : ""}>
-                     <span>${esc(dc.title)}（${esc(stLabelMap[dc.status] || dc.status)}）</span>
-                   </label>`
-                 )
-                 .join("")}
-             </div>
-           </details>`
-        : "";
+    const hasCriteria = Boolean((sel.criteria || "").trim());
+    const hasDesc = Boolean((sel.description || "").trim());
+    const hasBlocker = Boolean((sel.blocker_reason || "").trim());
+    const showDepsSection = sel.bucket === "plan" && depCandidates.length > 0;
+
+    const depPickerHtml = showDepsSection
+      ? `<div class="wp-opt-box" data-opt-box="deps" ${curDeps.size > 0 ? "" : "hidden"}>
+           <div class="side-card-head-flex" style="margin-bottom:4px">
+             <span class="mcard-meta" style="font-weight:600;color:var(--text-secondary)">前置依赖任务（已选 ${curDeps.size} 项）</span>
+           </div>
+           ${depCandidates.length >= 5 ? `<input type="text" class="wplan-dep-filter" placeholder="搜索同级任务…">` : ""}
+           <div class="form-stack wp-dep-checks" style="margin-top:4px;max-height:140px;overflow-y:auto">
+             ${depCandidates
+               .map(
+                 (dc) => `<label class="check-field wp-dep-row" data-dep-title="${esc((dc.title || "").toLowerCase())}" style="font-size:0.75rem">
+                   <input type="checkbox" class="wp-dep-chk" value="${esc(dc.id)}" ${curDeps.has(dc.id) ? "checked" : ""} ${isArch ? "disabled" : ""}>
+                   <span>${esc(dc.title)}（${esc(stLabelMap[dc.status] || "进行中")}）</span>
+                 </label>`
+               )
+               .join("")}
+           </div>
+         </div>`
+      : "";
 
     detail.innerHTML = `
-      <div class="side-card-head-flex">
-        <strong>${sel.bucket === "backlog" ? "需求池详情" : `第 ${sel.depth} 层计划详情`}</strong>
-        <span class="mcard-meta">制定人：${esc(sel.created_by_name || "我")}</span>
+      <div class="wplan-insp-head">
+        <div class="inline-btns" style="gap:6px;min-width:0">
+          <span class="plan-tier-badge ${tierMeta.cls}">${tierMeta.label}</span>
+          <span class="mcard-meta">制定：${esc(sel.created_by_name || "我")}</span>
+          <span class="wplan-save-ping" id="wp-save-ping">✓ 已自动保存</span>
+        </div>
+        ${isArch ? "" : `<button type="button" class="ghost-xs-btn wp-ed-del" style="color:var(--danger)">删除</button>`}
       </div>
       ${pendingHtml}
-      <label class="form-field"><span>标题</span><input type="text" class="wp-ed-title" value="${esc(sel.title || "")}" ${isArch ? "disabled" : ""}></label>
-      <div class="grid-2col">
-        <label class="form-field"><span>重要度</span>
-          <select class="wp-ed-imp" ${isArch ? "disabled" : ""}>
-            ${Object.entries(impLabelMap)
-              .map(([k, v]) => `<option value="${k}" ${sel.importance === k ? "selected" : ""}>${esc(v)}</option>`)
-              .join("")}
-          </select>
-        </label>
-        <label class="form-field"><span>优先级序号</span><input type="number" class="wp-ed-sort" min="0" value="${Number(sel.sort_order || 0)}" ${isArch ? "disabled" : ""}></label>
-      </div>
-      <div class="grid-2col">
-        <label class="form-field"><span>执行人</span>
-          <select class="wp-ed-ass" ${isArch ? "disabled" : ""}>
-            <option value="">未指派</option>
-            ${members.map((m) => `<option value="${esc(m.name)}" ${sel.assignee_name === m.name ? "selected" : ""}>@${esc(m.name)}</option>`).join("")}
-          </select>
-        </label>
-        <label class="form-field"><span>当前状态</span>
+      <input type="text" class="wplan-insp-title wp-ed-title" value="${esc(sel.title || "")}" aria-label="计划标题" placeholder="输入标题…" ${isArch ? "disabled" : ""}>
+      <div class="wplan-prop-strip">
+        <label class="wplan-prop-pill">
+          <span>当前状态</span>
           <select class="wp-ed-st" ${isArch ? "disabled" : ""}>
             ${Object.entries(stLabelMap)
               .filter(([k]) => (sel.bucket === "backlog" ? k === "backlog" || k === "deferred" : k !== "backlog"))
@@ -16106,95 +16156,230 @@
               .join("")}
           </select>
         </label>
+        <label class="wplan-prop-pill">
+          <span>执行人</span>
+          <select class="wp-ed-ass" ${isArch ? "disabled" : ""}>
+            <option value="">未指派</option>
+            ${members.map((m) => `<option value="${esc(m.name)}" ${sel.assignee_name === m.name ? "selected" : ""}>@${esc(m.name)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="wplan-prop-pill">
+          <span>重要度</span>
+          <select class="wp-ed-imp" ${isArch ? "disabled" : ""}>
+            ${Object.entries(impLabelMap)
+              .map(([k, v]) => `<option value="${k}" ${sel.importance === k ? "selected" : ""}>${esc(v)}</option>`)
+              .join("")}
+          </select>
+        </label>
+      </div>
+
+      <div class="wp-opt-box" data-opt-box="criteria" ${hasCriteria ? "" : "hidden"}>
+        <label class="form-field"><span>验收标准</span><textarea rows="2" class="wp-ed-criteria" placeholder="写明怎样算做完，移开自动保存…" ${isArch ? "disabled" : ""}>${esc(sel.criteria || "")}</textarea></label>
+      </div>
+      <div class="wp-opt-box" data-opt-box="desc" ${hasDesc ? "" : "hidden"}>
+        <label class="form-field"><span>补充说明</span><textarea rows="2" class="wp-ed-desc" placeholder="写下补充背景或注意事项，移开自动保存…" ${isArch ? "disabled" : ""}>${esc(sel.description || "")}</textarea></label>
+      </div>
+      <div class="wp-opt-box" data-opt-box="blocker" ${hasBlocker ? "" : "hidden"}>
+        <label class="form-field"><span>阻塞 / 风险备注</span><input type="text" class="wp-ed-blocker" value="${esc(sel.blocker_reason || "")}" placeholder="说明卡点或潜在风险，移开自动保存…" ${isArch ? "disabled" : ""}></label>
       </div>
       ${depPickerHtml}
-      <label class="form-field"><span>验收标准</span><textarea rows="2" class="wp-ed-criteria" ${isArch ? "disabled" : ""}>${esc(sel.criteria || "")}</textarea></label>
-      <label class="form-field"><span>补充说明</span><textarea rows="2" class="wp-ed-desc" ${isArch ? "disabled" : ""}>${esc(sel.description || "")}</textarea></label>
-      <label class="form-field"><span>阻塞 / 风险备注</span><input type="text" class="wp-ed-blocker" value="${esc(sel.blocker_reason || "")}" ${isArch ? "disabled" : ""}></label>
+
       ${
         isArch
           ? ""
-          : `<div class="inline-btns">
-               <button type="button" class="primary-xs-btn wp-ed-save">保存修改</button>
-               <button type="button" class="warn-xs-btn wp-ed-del">删除此项</button>
+          : `<div class="wplan-opt-chips">
+               ${hasCriteria ? "" : `<button type="button" class="wplan-opt-chip" data-open-opt="criteria">+ 添加验收标准</button>`}
+               ${hasDesc ? "" : `<button type="button" class="wplan-opt-chip" data-open-opt="desc">+ 添加补充说明</button>`}
+               ${hasBlocker ? "" : `<button type="button" class="wplan-opt-chip" data-open-opt="blocker">+ 添加阻塞/风险</button>`}
+               ${showDepsSection && curDeps.size === 0 ? `<button type="button" class="wplan-opt-chip" data-open-opt="deps">前置依赖 (0)</button>` : ""}
              </div>`
       }
+
+      <details class="thought-fold" style="margin:2px 0">
+        <summary>更多设置（排序号：${Number(sel.sort_order || 0)}）</summary>
+        <div class="form-stack" style="margin-top:6px">
+          <label class="form-field"><span>同级排序号（越小越靠前）</span><input type="number" class="wp-ed-sort" min="0" value="${Number(sel.sort_order || 0)}" ${isArch ? "disabled" : ""}></label>
+        </div>
+      </details>
+
       <hr class="subtle-hr">
-      <strong>修改留痕（${itemRevs.length} 条）</strong>
+      <div class="side-card-head-flex">
+        <strong style="font-size:0.8rem">修改记录（${itemRevs.length} 条）</strong>
+      </div>
       <div class="form-stack wp-revs-list">
         ${
           itemRevs.length === 0
             ? `<div class="mcard-meta">暂无修改记录</div>`
             : itemRevs
-                .map(
-                  (rv) => `<div class="wplan-rev-item">
-                    <div class="side-card-head-flex">
-                      <strong>${esc(rv.actor_name || "系统")} · ${esc(rv.change_kind || "")}</strong>
-                      <span class="mcard-meta">${esc(rv.created_at || "")}</span>
+                .map((rv) => {
+                  const kLabel = changeKindMap[rv.change_kind] || "调整计划";
+                  const appInfo = approvalMap[rv.approval_status] || { label: "已记录", cls: "is-muted" };
+                  const cleanReason = String(rv.reason || "")
+                    .replace(/\s*\((?:auto_applied|approved|pending_owner|rejected)\)\s*/gi, "")
+                    .trim();
+                  return `<div class="wplan-rev-item">
+                    <div class="side-card-head-flex" style="gap:4px">
+                      <span><strong>${esc(rv.actor_name || "系统")}</strong> ${esc(kLabel)}</span>
+                      <span class="wplan-rev-pill ${appInfo.cls}">${esc(appInfo.label)}</span>
                     </div>
-                    <div class="mcard-meta">${esc(rv.reason || "无备注")}（${esc(rv.approval_status || "")}）</div>
+                    <div class="mcard-meta">${esc(cleanReason || "无备注")}${rv.created_at ? ` · ${esc(rv.created_at)}` : ""}</div>
                     ${rv.before && !isArch ? `<button type="button" class="ghost-xs-btn wp-rev-rollback" data-rev-id="${esc(rv.id)}" style="align-self:flex-start;margin-top:2px">回退此版本</button>` : ""}
-                  </div>`
-                )
+                  </div>`;
+                })
                 .join("")
         }
       </div>
     `;
 
-    $(".wp-rev-approve", detail)?.addEventListener("click", async () => {
-      await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}/review-change`, {
-        method: "POST",
-        body: { decision: "approve" },
-      });
-      await refreshWidePlanData();
-      toast("已同意该计划变更");
-    });
-    $(".wp-rev-reject", detail)?.addEventListener("click", async () => {
-      await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}/review-change`, {
-        method: "POST",
-        body: { decision: "reject" },
-      });
-      await refreshWidePlanData();
-      toast("已退回该计划变更");
-    });
-    $(".wp-ed-save", detail)?.addEventListener("click", async () => {
-      const checkedDeps = $$(".wp-dep-chk:checked", detail).map((el) => el.value);
+    const flashSavePing = () => {
+      const ping = $("#wp-save-ping", detail);
+      if (!ping) return;
+      ping.classList.add("show");
+      clearTimeout(ping._t);
+      ping._t = setTimeout(() => ping.classList.remove("show"), 1600);
+    };
+
+    const commitInspectorPatch = async (patchBody, opts = {}) => {
+      if (isArch) return;
       try {
-        await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}`, {
+        const res = await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}`, {
           method: "PATCH",
-          body: {
-            title: ($(".wp-ed-title", detail).value || "").trim(),
-            importance: $(".wp-ed-imp", detail).value,
-            sort_order: Number($(".wp-ed-sort", detail).value || 0),
-            assignee_name: $(".wp-ed-ass", detail).value,
-            status: $(".wp-ed-st", detail).value,
-            depends_on: checkedDeps,
-            criteria: ($(".wp-ed-criteria", detail).value || "").trim(),
-            description: ($(".wp-ed-desc", detail).value || "").trim(),
-            blocker_reason: ($(".wp-ed-blocker", detail).value || "").trim(),
-            reason: "用户在项目计划面板更新详情",
-          },
+          body: { ...patchBody, reason: opts.reason || "用户在项目计划面板更新详情" },
+        });
+        if (res && res.ok === false) {
+          toast(res.error || "保存失败");
+          return;
+        }
+        flashSavePing();
+        await refreshWidePlanData();
+      } catch (err) {
+        toast((err && err.message) || "保存失败");
+      }
+    };
+
+    $$("[data-open-opt]", detail).forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const key = chip.dataset.openOpt;
+        const box = $(`[data-opt-box="${key}"]`, detail);
+        if (box) {
+          box.hidden = false;
+          chip.remove();
+          const inp = $("input,textarea", box);
+          if (inp) inp.focus();
+        }
+      });
+    });
+
+    $(".wplan-dep-filter", detail)?.addEventListener("input", (ev) => {
+      const q = (ev.target.value || "").trim().toLowerCase();
+      $$(".wp-dep-row", detail).forEach((row) => {
+        row.hidden = Boolean(q && !(row.dataset.depTitle || "").includes(q));
+      });
+    });
+
+    const titleEl = $(".wp-ed-title", detail);
+    if (titleEl && !isArch) {
+      const saveTitle = () => {
+        const nv = (titleEl.value || "").trim();
+        if (nv && nv !== (sel.title || "")) commitInspectorPatch({ title: nv }, { reason: "修改计划标题" });
+      };
+      titleEl.addEventListener("blur", saveTitle);
+      titleEl.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && !ev.isComposing) {
+          ev.preventDefault();
+          titleEl.blur();
+        }
+      });
+    }
+    $(".wp-ed-st", detail)?.addEventListener("change", (ev) =>
+      commitInspectorPatch({ status: ev.target.value }, { reason: "更新任务状态" })
+    );
+    $(".wp-ed-ass", detail)?.addEventListener("change", (ev) =>
+      commitInspectorPatch({ assignee_name: ev.target.value }, { reason: "调整执行人" })
+    );
+    $(".wp-ed-imp", detail)?.addEventListener("change", (ev) =>
+      commitInspectorPatch({ importance: ev.target.value }, { reason: "调整重要度" })
+    );
+    $(".wp-ed-sort", detail)?.addEventListener("change", (ev) =>
+      commitInspectorPatch({ sort_order: Number(ev.target.value || 0) }, { reason: "调整同级排序号" })
+    );
+    $(".wp-ed-criteria", detail)?.addEventListener("blur", (ev) => {
+      const nv = (ev.target.value || "").trim();
+      if (nv !== (sel.criteria || "").trim()) commitInspectorPatch({ criteria: nv }, { reason: "更新验收标准" });
+    });
+    $(".wp-ed-desc", detail)?.addEventListener("blur", (ev) => {
+      const nv = (ev.target.value || "").trim();
+      if (nv !== (sel.description || "").trim()) commitInspectorPatch({ description: nv }, { reason: "更新补充说明" });
+    });
+    $(".wp-ed-blocker", detail)?.addEventListener("blur", (ev) => {
+      const nv = (ev.target.value || "").trim();
+      if (nv !== (sel.blocker_reason || "").trim()) commitInspectorPatch({ blocker_reason: nv }, { reason: "更新阻塞备注" });
+    });
+    $$(".wp-dep-chk", detail).forEach((chk) => {
+      chk.addEventListener("change", () => {
+        const checkedDeps = $$(".wp-dep-chk:checked", detail).map((el) => el.value);
+        commitInspectorPatch({ depends_on: checkedDeps }, { reason: "调整前置依赖任务" });
+      });
+    });
+
+    const pendingActs = $(".wp-pending-acts", detail);
+    $(".wp-rev-approve", detail)?.addEventListener("click", (ev) =>
+      runCardAction(pendingActs, ev.currentTarget, { busyText: "处理中…", doneText: "✓ 已同意" }, async () => {
+        await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}/review-change`, {
+          method: "POST",
+          body: { decision: "approve" },
         });
         await refreshWidePlanData();
-        toast("已保存计划修改");
-      } catch (err) {
-        toast(err.message || "保存失败");
-      }
-    });
-    $(".wp-ed-del", detail)?.addEventListener("click", async () => {
-      await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}`, { method: "DELETE" });
-      WIDE_PLAN_STATE.selectedItemId = "";
-      await refreshWidePlanData();
-      toast("已删除该计划项");
+        toast("已同意该计划变更");
+      })
+    );
+    $(".wp-rev-reject", detail)?.addEventListener("click", (ev) =>
+      runCardAction(pendingActs, ev.currentTarget, { busyText: "退回中…", doneText: "已退回" }, async () => {
+        await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}/review-change`, {
+          method: "POST",
+          body: { decision: "reject" },
+        });
+        await refreshWidePlanData();
+        toast("已退回该计划变更");
+      })
+    );
+    $(".wp-ed-del", detail)?.addEventListener("click", async (ev) => {
+      const delBtn = ev.currentTarget;
+      const ans = await showInlineAction({
+        title: `确认删除「${sel.title || "此计划项"}」？`,
+        description: sel.depth < 3 ? "删除后该条目及其下属子项将从计划中移除，无法直接撤回。" : "删除后该条目将从计划中移除。",
+        buttons: [
+          { id: "cancel", label: "取消", cls: "ghost-sm-btn" },
+          { id: "confirm", label: "确认删除", cls: "danger-sm-btn" },
+        ],
+      });
+      if (ans.choice !== "confirm") return;
+      await runInlineBtnFeedback(delBtn, { busyText: "删除中…", doneText: "已删除" }, async () => {
+        await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sel.id)}`, { method: "DELETE" });
+        WIDE_PLAN_STATE.selectedItemId = "";
+        await refreshWidePlanData();
+        toast("已删除该计划项");
+      });
     });
     $$(".wp-rev-rollback", detail).forEach((rb) => {
       rb.addEventListener("click", async () => {
-        await api(`/api/groups/${g.id}/plan/revisions/${encodeURIComponent(rb.dataset.revId)}/rollback`, {
-          method: "POST",
-          body: {},
+        const ans = await showInlineAction({
+          title: "确认回退到此历史版本？",
+          description: "回退后将把当前计划项的内容恢复为此次修改前的状态，并留下一条新的回退记录。",
+          buttons: [
+            { id: "cancel", label: "取消", cls: "ghost-sm-btn" },
+            { id: "confirm", label: "确认回退", cls: "primary-xs-btn" },
+          ],
         });
-        await refreshWidePlanData();
-        toast("已回退到修改前内容");
+        if (ans.choice !== "confirm") return;
+        await runInlineBtnFeedback(rb, { busyText: "回退中…", doneText: "✓ 已回退" }, async () => {
+          await api(`/api/groups/${g.id}/plan/revisions/${encodeURIComponent(rb.dataset.revId)}/rollback`, {
+            method: "POST",
+            body: {},
+          });
+          await refreshWidePlanData();
+          toast("已回退到修改前内容");
+        });
       });
     });
   }
@@ -20486,14 +20671,18 @@
         }
       }
     });
-    $("#btn-open-finder").addEventListener("click", () => {
+    $("#btn-open-finder").addEventListener("click", (ev) => {
       const g = currentGroup();
-      if (g) api(`/api/groups/${g.id}/open-finder`, { method: "POST" });
+      if (!g) return;
+      runInlineBtnFeedback(ev.currentTarget, { busyText: "打开中…", doneText: "✓ 已打开", holdMs: 900 }, () =>
+        api(`/api/groups/${g.id}/open-finder`, { method: "POST" })
+      );
     });
     $("#btn-vmode-read").addEventListener("click", async () => {
       if (STATE.mdEditing && !(await confirmLeaveMdEditorIfDirty())) return;
       STATE.fileViewerMode = "read";
       renderFileViewerPane();
+      if ($("#file-viewer-body")) $("#file-viewer-body").scrollTop = 0;
     });
     if ($("#btn-vmode-raw")) {
       $("#btn-vmode-raw").addEventListener("click", async () => {
@@ -20503,6 +20692,7 @@
         if (STATE.mdEditing && !(await confirmLeaveMdEditorIfDirty())) return;
         STATE.fileViewerMode = "raw";
         renderFileViewerPane();
+        if ($("#file-viewer-body")) $("#file-viewer-body").scrollTop = 0;
       });
     }
     $("#btn-vmode-diff").addEventListener("click", async () => {
@@ -20512,6 +20702,7 @@
       if (STATE.mdEditing && !(await confirmLeaveMdEditorIfDirty())) return;
       STATE.fileViewerMode = "diff";
       renderFileViewerPane();
+      if ($("#file-viewer-body")) $("#file-viewer-body").scrollTop = 0;
     });
     if ($("#btn-open-html-browser")) {
       $("#btn-open-html-browser").addEventListener("click", () => {
@@ -20768,9 +20959,12 @@
     });
 
     // Group Settings Tab
-    $("#btn-gset-finder").addEventListener("click", () => {
+    $("#btn-gset-finder").addEventListener("click", (ev) => {
       const g = currentGroup();
-      if (g) api(`/api/groups/${g.id}/open-finder`, { method: "POST" });
+      if (!g) return;
+      runInlineBtnFeedback(ev.currentTarget, { busyText: "打开中…", doneText: "✓ 已打开", holdMs: 900 }, () =>
+        api(`/api/groups/${g.id}/open-finder`, { method: "POST" })
+      );
     });
     const gsetPane = $("#rtab-gsettings");
     const gsetSaveBtn = $("#btn-save-gsettings");
@@ -20809,23 +21003,28 @@
         renderGroupChat(false);
       });
     });
-    $("#btn-export-group-md").addEventListener("click", async () => {
+    $("#btn-export-group-md").addEventListener("click", (ev) => {
       const g = currentGroup();
       if (!g) return;
-      const r = await api(`/api/groups/${g.id}/export`);
-      const blob = new Blob([r.markdown || ""], { type: "text/markdown;charset=utf-8" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = r.filename || `${g.name}.md`;
-      a.click();
-      URL.revokeObjectURL(a.href);
+      runInlineBtnFeedback(ev.currentTarget, { busyText: "导出中…", doneText: "✓ 已导出", holdMs: 1200 }, async () => {
+        const r = await api(`/api/groups/${g.id}/export`);
+        const blob = new Blob([r.markdown || ""], { type: "text/markdown;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = r.filename || `${g.name}.md`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        toast("已导出本协作组完整记录");
+      });
     });
-    $("#btn-archive-group").addEventListener("click", async () => {
+    $("#btn-archive-group").addEventListener("click", (ev) => {
       const g = currentGroup();
       if (!g) return;
       const nextArch = !g.archived;
-      await api(`/api/groups/${g.id}`, { method: "PATCH", body: { archived: nextArch, _notify_change: false } });
-      toast(nextArch ? "已归档到左侧栏「已归档」折叠区（只读可翻阅）" : "已恢复到活动协作组");
+      runInlineBtnFeedback(ev.currentTarget, { busyText: nextArch ? "归档中…" : "恢复中…", doneText: nextArch ? "✓ 已归档" : "✓ 已恢复", holdMs: 1000 }, async () => {
+        await api(`/api/groups/${g.id}`, { method: "PATCH", body: { archived: nextArch, _notify_change: false } });
+        toast(nextArch ? "已归档到左侧栏「已归档」折叠区（只读可翻阅）" : "已恢复到活动协作组");
+      });
     });
     if ($("#btn-delete-group-cur")) {
       $("#btn-delete-group-cur").addEventListener("click", () => {

@@ -3206,6 +3206,25 @@ body.show-card-badges .debug-card-tag {
   gap: 6px;
 }
 
+.side-card-head-flex {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.files-source-bar {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.files-source-bar .seg-switch {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+
+.files-source-bar .seg-btn {
+  padding: 3px 7px;
+}
+
 .folder-path-bar {
   display: flex;
   align-items: center;
@@ -3251,6 +3270,19 @@ body.show-card-badges .debug-card-tag {
   color: var(--text-main);
 }
 
+.file-item-btn > span:first-child,
+.tree-file-name {
+  min-inline-size: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-item-btn .agent-meta-muted {
+  flex-shrink: 0;
+}
+
 .tree-dir-details {
   padding-inline-start: 8px;
 }
@@ -3285,6 +3317,7 @@ body.show-card-badges .debug-card-tag {
 .file-viewer-head {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 6px;
   padding: 8px 10px;
   border-block-end: 1px solid var(--border);
@@ -3684,6 +3717,23 @@ body.show-card-badges .debug-card-tag {
   gap: 10px;
 }
 
+.gset-group-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.gset-group-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-main);
+  margin: 0;
+}
+
 .gset-extra-actions {
   display: flex;
   flex-direction: column;
@@ -3714,6 +3764,13 @@ body.show-card-badges .debug-card-tag {
 
 .input-with-btn input {
   flex: 1;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.form-field select {
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 /* 12 Semantic <dialog> Modals */
@@ -7594,6 +7651,43 @@ html:has(meta[name="color-scheme"][content="dark"]) .inline-select-label select 
   background: var(--warn-bg);
 }
 
+/* 右侧栏「进度与规划」内去除白卡套白卡：改为轻量平铺行 */
+.plan-sec-box .consensus-items-list,
+.plan-sec-box .deliverables-list-box,
+.plan-sec-box .followups-list-box {
+  gap: 3px;
+}
+
+.plan-sec-box .consensus-row,
+.plan-sec-box .deliverable-card-row,
+.plan-sec-box .followup-row {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-left: 2.5px solid var(--border-strong);
+  border-radius: 0 6px 6px 0;
+  padding: 6px 8px;
+  font-size: 0.75rem;
+  transition: background-color 0.14s ease, border-left-color 0.14s ease;
+}
+
+.plan-sec-box .consensus-row:last-child,
+.plan-sec-box .deliverable-card-row:last-child,
+.plan-sec-box .followup-row:last-child {
+  border-bottom-color: transparent;
+}
+
+.plan-sec-box .consensus-row:hover,
+.plan-sec-box .deliverable-card-row:hover,
+.plan-sec-box .followup-row:hover {
+  background: var(--bg-hover);
+}
+
+.plan-sec-box .followup-row.is-alerted {
+  background: var(--warn-bg);
+  border-left-color: var(--warn-border);
+}
+
 .trust-badge,
 .fup-badge {
   display: inline-flex;
@@ -9329,6 +9423,7 @@ dialog.modal-dialog[open]::backdrop {
 
 .input-with-btn input {
   min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .mcard-top > :first-child:not(button):not(.step-status-badge):not(.inline-btns),
@@ -9341,10 +9436,13 @@ dialog.modal-dialog[open]::backdrop {
 }
 
 .mcard-top > .inline-btns:last-child,
-.side-card-head-flex > .inline-btns:last-child,
+.side-card-head-flex > .inline-btns:last-child {
+  flex-shrink: 0;
+  max-inline-size: 100%;
+}
+
 .consensus-row .inline-btns {
   flex-shrink: 0;
-  flex-wrap: nowrap;
 }
 
 .tool-spec-card .mcard-top {
@@ -11849,6 +11947,187 @@ dialog.modal-dialog[open]::backdrop {
   flex-direction: column;
   gap: 6px;
   font-size: 0.77rem;
+}
+
+/* 宽屏计划右侧详情检查器 (#wide-plan-detail) 现代化样式 */
+.wplan-insp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wplan-save-ping {
+  font-size: 0.7rem;
+  color: var(--ok);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  white-space: nowrap;
+}
+
+.wplan-save-ping.show {
+  opacity: 1;
+}
+
+.wplan-insp-title {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.96rem;
+  font-weight: 600;
+  padding: 5px 7px;
+  margin: -4px -7px 0;
+  border-radius: 7px;
+  outline: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.wplan-insp-title:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+}
+
+.wplan-insp-title:focus {
+  background: var(--bg-surface);
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.wplan-prop-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.wplan-prop-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.wplan-prop-pill:focus-within {
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.wplan-prop-pill > span {
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+  line-height: 1.25;
+}
+
+.wplan-prop-pill select {
+  width: 100%;
+  min-inline-size: 0;
+  font-size: 0.76rem;
+  font-weight: 550;
+  color: var(--text-main);
+  background: transparent;
+  border: none;
+  padding: 0;
+  outline: none;
+  cursor: pointer;
+}
+
+.wplan-opt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wplan-opt-chip {
+  border: 1px dashed var(--border-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  padding: 3px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.wplan-opt-chip:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  color: var(--text-main);
+}
+
+.wplan-dep-filter {
+  width: 100%;
+  min-inline-size: 0;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: 0.74rem;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.wplan-dep-filter:focus {
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.wplan-rev-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wplan-rev-pill.is-ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.wplan-rev-pill.is-warn {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.wplan-rev-pill.is-muted {
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+
+.wplan-patch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 0.74rem;
+  color: var(--text-main);
+  list-style: none;
+}
+
+.wplan-patch-list > * {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 2px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.wplan-patch-list > *:last-child {
+  border-bottom: none;
 }
 
 /* Unified Choice Dock integrated custom-direction card */
