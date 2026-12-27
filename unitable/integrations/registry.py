@@ -1486,7 +1486,16 @@ class SoftwareRegistry:
                     continue
                 if fresh_q:
                     merged = merge_quota_preserving_config(cur_sw.get("quota"), fresh_q)
-                    self.db.update_software_config(sid, {"quota": merged})
+                    upd_patch: dict[str, Any] = {"quota": merged}
+                    old_detail = str(cur_sw.get("status_detail") or "")
+                    base_detail = re.sub(r"[，,]\s*(?:窗口余|5小时余)\s*\d+%", "", old_detail).strip()
+                    if merged.get("supported") and merged.get("quota_kind") == "window_pct":
+                        pct_val = merged.get("remaining_5h_pct")
+                        if pct_val is None:
+                            pct_val = merged.get("min_remaining_pct")
+                        if pct_val is not None and base_detail:
+                            upd_patch["status_detail"] = f"{base_detail}，5小时余 {pct_val}%"
+                    self.db.update_software_config(sid, upd_patch)
                 elif (cur_sw.get("quota") or {}).get("supported"):
                     # Re-evaluate time-dependent recovery status
                     merged = merge_quota_preserving_config(cur_sw.get("quota"), None)
