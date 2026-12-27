@@ -3769,6 +3769,42 @@ body.show-card-badges .debug-card-tag {
   gap: 10px;
 }
 
+.pf-sticky-save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-top: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-float);
+}
+
+.sw-models-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.sw-models-search {
+  flex: 1;
+  min-width: 140px;
+  font-size: 0.76rem;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-control);
+  background: var(--bg-surface);
+  color: var(--text-main);
+}
+
 .gset-group-card {
   background: var(--bg-surface);
   border: 1px solid var(--border);

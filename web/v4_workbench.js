@@ -1452,19 +1452,18 @@
     };
     const countForGroup = (gid) => allList.filter((c) => matchSourceGroup(c, gid)).length;
 
-    const filtered = allList.filter((c) => {
-      if (!matchSourceGroup(c, checklistCategoryFilter)) return false;
-      if (!checklistSearchQuery) return true;
-      const q = checklistSearchQuery.toLowerCase();
-      return (
-        String(c.name || "").toLowerCase().includes(q) ||
-        String(c.title || "").toLowerCase().includes(q) ||
-        String(c.title_en || "").toLowerCase().includes(q) ||
-        String(c.description || c.summary || "").toLowerCase().includes(q) ||
-        String(c.whenToUse || c.when_to_use || "").toLowerCase().includes(q) ||
-        String(c.source_label || c.category || "").toLowerCase().includes(q)
-      );
-    });
+    const catFiltered = allList.filter((c) => matchSourceGroup(c, checklistCategoryFilter));
+    const buildSearchHay = (c) =>
+      [
+        c.name,
+        c.title,
+        c.title_en,
+        c.description || c.summary,
+        c.whenToUse || c.when_to_use,
+        c.source_label || c.category,
+      ]
+        .map((v) => String(v || "").toLowerCase())
+        .join("\n");
 
     const ed = editingSkillDraft;
     panel.innerHTML = `
@@ -1486,6 +1485,7 @@
               )} (${countForGroup(st.id)})</button>`
           )
           .join("")}
+        <span class="chk-search-count muted-note" style="margin-inline-start:auto;align-self:center"></span>
       </div>
 
       <div class="skill-create-drawer inline-edit-card" ${ed ? "" : "hidden"}>
@@ -1542,15 +1542,31 @@
       <div class="chk-cards-list form-stack"></div>
     `;
 
+    const applySkillSearchFilter = () => {
+      const q = checklistSearchQuery.toLowerCase();
+      const cards = $$(".chk-cards-list > .plan-sec-box", panel);
+      let visibleCount = 0;
+      cards.forEach((card) => {
+        const matched = !q || (card.dataset.searchHay || "").includes(q);
+        card.hidden = !matched;
+        if (matched) visibleCount += 1;
+      });
+      const emptyEl = $(".chk-empty-hint", panel);
+      if (emptyEl) emptyEl.hidden = visibleCount > 0;
+      const countEl = $(".chk-search-count", panel);
+      if (countEl) {
+        if (q) {
+          countEl.textContent = isEn ? `Matched ${visibleCount} / ${cards.length}` : `命中 ${visibleCount} / ${cards.length} 条`;
+        } else {
+          countEl.textContent = cards.length ? (isEn ? `${cards.length} Skills` : `共 ${cards.length} 条`) : "";
+        }
+      }
+    };
+
     const sInp = $(".chk-search-inp", panel);
     sInp.addEventListener("input", () => {
       checklistSearchQuery = sInp.value.trim();
-      renderChecklistsPanel();
-      const nextInp = $("#tpl-panel-checklists .chk-search-inp");
-      if (nextInp) {
-        nextInp.focus();
-        nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length);
-      }
+      applySkillSearchFilter();
     });
 
     $$("[data-chk-cat]", panel).forEach((b) => {
@@ -1713,14 +1729,17 @@
     });
 
     const listBox = $(".chk-cards-list", panel);
-    if (filtered.length === 0) {
-      listBox.innerHTML = `<div class="empty-hint">${isEn ? "No matching Skills found" : "没有匹配的 Skills"}</div>`;
-      return;
-    }
-    filtered.forEach((chk) => {
+    const emptyHint = document.createElement("div");
+    emptyHint.className = "empty-hint chk-empty-hint";
+    emptyHint.textContent = isEn ? "No matching Skills found" : "没有匹配的 Skills";
+    emptyHint.hidden = true;
+    listBox.appendChild(emptyHint);
+
+    catFiltered.forEach((chk) => {
       const card = document.createElement("div");
       const isEnabled = chk.enabled !== false;
       card.className = `plan-sec-box${isEnabled ? "" : " is-disabled"}`;
+      card.dataset.searchHay = buildSearchHay(chk);
       const capLbl = highestCapLabel(chk.required_capabilities);
       const dispTitle = (isEn && chk.title_en) || chk.title || chk.name;
       const dispSummary = (isEn && chk.summary_en) || chk.description || chk.summary || "";
@@ -1751,7 +1770,7 @@
           <span class="inline-btns">
             <label class="tool-switch-lbl">
               <input type="checkbox" class="sk-toggle-en" ${isEnabled ? "checked" : ""}>
-              <span>${isEnabled ? "启用" : "停用"}</span>
+              <span class="sk-toggle-lbl">${isEnabled ? "启用" : "停用"}</span>
             </label>
             ${canEdit ? `<button type="button" class="ghost-xs-btn chk-edit">${isEn ? "Edit" : "编辑"}</button>` : ""}
             ${canDelete ? `<button type="button" class="warn-xs-btn chk-del">${isEn ? "Delete" : "删除"}</button>` : ""}
@@ -1782,15 +1801,27 @@
       `;
 
       $(".sk-toggle-en", card)?.addEventListener("change", async (ev) => {
-        const nextEn = Boolean(ev.target.checked);
-        const r = await api("/api/assets/skills/toggle", {
-          method: "POST",
-          body: { skill_key: chk.name || chk.id, enabled: nextEn },
-        });
-        if (r.assets) STATE.assets = r.assets;
-        if (r.settings) STATE.settings = r.settings;
-        renderChecklistsPanel();
-        toast(nextEn ? `已启用 Skill：${dispTitle}` : `已停用 Skill：${dispTitle}`);
+        const cb = ev.currentTarget;
+        const nextEn = Boolean(cb.checked);
+        cb.disabled = true;
+        try {
+          const r = await api("/api/assets/skills/toggle", {
+            method: "POST",
+            body: { skill_key: chk.name || chk.id, enabled: nextEn },
+          });
+          if (r.assets) STATE.assets = r.assets;
+          if (r.settings) STATE.settings = r.settings;
+          chk.enabled = nextEn;
+          card.classList.toggle("is-disabled", !nextEn);
+          const lbl = $(".sk-toggle-lbl", card);
+          if (lbl) lbl.textContent = nextEn ? "启用" : "停用";
+          toast(nextEn ? `已启用 Skill：${dispTitle}` : `已停用 Skill：${dispTitle}`);
+        } catch (err) {
+          cb.checked = !nextEn;
+          toast((err && err.message) || "切换 Skill 状态失败");
+        } finally {
+          cb.disabled = false;
+        }
       });
 
       $(".chk-edit", card)?.addEventListener("click", () => {
@@ -1848,6 +1879,7 @@
       });
       listBox.appendChild(card);
     });
+    applySkillSearchFilter();
   }
 
   // -------------------- 6. Member Settings: Auto-Discovered Skills Summary & Session Handoff --------------------
@@ -2076,6 +2108,7 @@
   let wechatQrPollTimer = null;
   let wechatQrActiveState = null; // { qrcode, qr_content, status, error }
   let toolsCatalogFetching = false;
+  let toolsCatalogError = "";
 
   function stopWechatQrPolling() {
     if (wechatQrPollTimer) {
@@ -2084,26 +2117,71 @@
     }
   }
 
-  function renderToolsCenter() {
+  function renderToolsCenter(targetTab) {
     const h = host();
     if (!h) return;
     const { STATE, $, $$, esc, api, toast } = h;
     const isEn = Boolean(window.UniTableI18n && window.UniTableI18n.getLang() === "en");
-    if (!STATE.toolsCatalog && !toolsCatalogFetching) {
-      toolsCatalogFetching = true;
-      api("/api/tools/catalog")
-        .then((r) => {
-          if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
-          if (r.wechat_openclaw) STATE.wechatOpenclaw = r.wechat_openclaw;
-          if (r.browser_bridge) STATE.browserBridge = r.browser_bridge;
-          if (Array.isArray(r.web_tools)) STATE.webTools = r.web_tools;
-          renderToolsCenter();
-        })
-        .catch(() => {})
-        .finally(() => {
-          toolsCatalogFetching = false;
-        });
+    const validTabs = ["frontend", "platform", "external", "workflows"];
+    const requestedTab = typeof targetTab === "object" && targetTab !== null ? targetTab.tab : targetTab;
+    const forceReload = Boolean(typeof targetTab === "object" && targetTab !== null && targetTab.forceReload);
+    const detectActiveToolTab = () => {
+      const activeBtn = $('#setsec-tools [role="tab"][aria-selected="true"]') || $('#setsec-tools [role="tab"].active');
+      if (activeBtn && validTabs.includes(activeBtn.dataset.tooltab)) {
+        return activeBtn.dataset.tooltab;
+      }
+      for (const k of validTabs) {
+        const p = $(`#tools-panel-${k}`);
+        if (p && !p.hidden) return k;
+      }
+      return "frontend";
+    };
+    const activeTab = validTabs.includes(requestedTab) ? requestedTab : detectActiveToolTab();
+    const shouldRenderTab = (k) => requestedTab === "all" || activeTab === k;
+
+    if (!STATE.toolsCatalog) {
+      if (!toolsCatalogFetching && (!toolsCatalogError || forceReload)) {
+        toolsCatalogError = "";
+        toolsCatalogFetching = true;
+        api("/api/tools/catalog")
+          .then((r) => {
+            if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
+            if (r.wechat_openclaw) STATE.wechatOpenclaw = r.wechat_openclaw;
+            if (r.browser_bridge) STATE.browserBridge = r.browser_bridge;
+            if (Array.isArray(r.web_tools)) STATE.webTools = r.web_tools;
+            toolsCatalogError = "";
+          })
+          .catch((err) => {
+            toolsCatalogError = (err && err.message) || (isEn ? "Failed to load tools catalog." : "工具清单加载失败，请检查本地服务状态后重试。");
+          })
+          .finally(() => {
+            toolsCatalogFetching = false;
+            renderToolsCenter();
+          });
+      }
+      const placeholderKeys = requestedTab === "all" ? validTabs : [activeTab];
+      placeholderKeys.forEach((k) => {
+        const panelEl = $(`#tools-panel-${k}`);
+        if (!panelEl) return;
+        if (toolsCatalogFetching || !toolsCatalogError) {
+          panelEl.innerHTML = `<div class="ui-state-box"><div>${isEn ? "Loading tools catalog…" : "正在加载工具清单…"}</div></div>`;
+        } else {
+          panelEl.innerHTML = `
+            <div class="ui-state-box is-error">
+              <strong>${isEn ? "Failed to load tools catalog" : "工具清单加载失败"}</strong>
+              <div>${esc(toolsCatalogError)}</div>
+              <button type="button" class="secondary-xs-btn btn-tools-retry-load">${isEn ? "Reload" : "重新加载"}</button>
+            </div>
+          `;
+          $(".btn-tools-retry-load", panelEl)?.addEventListener("click", () => {
+            toolsCatalogError = "";
+            renderToolsCenter({ tab: activeTab, forceReload: true });
+          });
+        }
+      });
+      return;
     }
+
     const cat = STATE.toolsCatalog || {
       frontend_ui: [],
       platform_collab: [],
@@ -2112,7 +2190,7 @@
     };
 
     // 1. Frontend Interactive UI Tools
-    const pFront = $("#tools-panel-frontend");
+    const pFront = shouldRenderTab("frontend") ? $("#tools-panel-frontend") : null;
     if (pFront) {
       const items = cat.frontend_ui || [];
       pFront.innerHTML = `
@@ -2170,7 +2248,7 @@
     }
 
     // 2. Platform Collaboration & Knowledge Tools
-    const pPlat = $("#tools-panel-platform");
+    const pPlat = shouldRenderTab("platform") ? $("#tools-panel-platform") : null;
     if (pPlat) {
       const items = cat.platform_collab || [];
       pPlat.innerHTML = `
@@ -2223,8 +2301,18 @@
     }
 
     // 3. External Software & Service Tools (Phase 1 Live: WeChat OpenClaw Official Channel + Phase 3 Roadmap)
-    const pExt = $("#tools-panel-external");
+    const pExt = shouldRenderTab("external") ? $("#tools-panel-external") : null;
     if (pExt) {
+      const prevAddForm = $(".wt-add-form", pExt);
+      const savedWtDraft =
+        prevAddForm && !prevAddForm.hidden
+          ? {
+              open: true,
+              name: $(".wt-new-name", prevAddForm)?.value || "",
+              url: $(".wt-new-url", prevAddForm)?.value || "",
+              desc: $(".wt-new-desc", prevAddForm)?.value || "",
+            }
+          : null;
       const wx = STATE.wechatOpenclaw || (cat.external_apps && cat.external_apps[0]) || {
         status: "disconnected",
         enabled: false,
@@ -2670,6 +2758,15 @@
       });
 
       const addForm = $(".wt-add-form", pExt);
+      if (addForm && savedWtDraft && savedWtDraft.open) {
+        addForm.hidden = false;
+        const nameInp = $(".wt-new-name", addForm);
+        const urlInp = $(".wt-new-url", addForm);
+        const descInp = $(".wt-new-desc", addForm);
+        if (nameInp) nameInp.value = savedWtDraft.name;
+        if (urlInp) urlInp.value = savedWtDraft.url;
+        if (descInp) descInp.value = savedWtDraft.desc;
+      }
       $(".btn-wt-toggle-add", pExt)?.addEventListener("click", () => {
         if (addForm) addForm.hidden = !addForm.hidden;
       });
@@ -2691,7 +2788,8 @@
           });
           if (Array.isArray(r.web_tools)) STATE.webTools = r.web_tools;
           if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
-          renderToolsCenter();
+          if (addForm) addForm.hidden = true;
+          renderToolsCenter("external");
         });
       });
 
@@ -2890,7 +2988,7 @@
     }
 
     // 4. Workflow Skills (Condition-Triggered & On-Demand Guided Procedures)
-    const pWf = $("#tools-panel-workflows");
+    const pWf = shouldRenderTab("workflows") ? $("#tools-panel-workflows") : null;
     if (pWf) {
       const wfItems = cat.workflow_skills || [];
       const statusLabelMap = isEn
@@ -3427,6 +3525,29 @@
       `;
     };
 
+    const renderTaskActionBarHtml = (tp) =>
+      tp
+        ? `
+          <div class="mp-task-action-bar">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <strong>${esc(isEn ? tp.label_en : tp.label_zh)}</strong>
+              <span class="muted-note">${isEn ? `Signals: +${tp.pos_count} / -${tp.neg_count}` : `已累积 +${tp.pos_count} / -${tp.neg_count}`}</span>
+            </div>
+            <div class="inline-btns">
+              <button type="button" class="ghost-xs-btn mp-quick-fb" data-cat="${esc(tp.category)}" data-sig="thumbs_up">${isEn ? "Mark Good" : "记一次顺手"}</button>
+              <button type="button" class="ghost-xs-btn mp-quick-fb" data-cat="${esc(tp.category)}" data-sig="thumbs_down">${isEn ? "Mark Weak" : "记一次不顺手"}</button>
+              <select class="mp-manual-pref-sel" data-cat="${esc(tp.category)}" style="font-size:12px;padding:3px 6px">
+                <option value="" ${!tp.manual_level ? "selected" : ""}>${isEn ? "Auto" : "自动统计"}</option>
+                <option value="high" ${tp.manual_level === "high" ? "selected" : ""}>${isEn ? "Pin: Preferred" : "固定：顺手"}</option>
+                <option value="balanced" ${tp.manual_level === "balanced" ? "selected" : ""}>${isEn ? "Pin: Balanced" : "固定：均衡"}</option>
+                <option value="low" ${tp.manual_level === "low" ? "selected" : ""}>${isEn ? "Pin: Weak" : "固定：偏弱"}</option>
+              </select>
+              <button type="button" class="ghost-xs-btn" id="mp-close-pref-bar" title="${isEn ? "Close" : "收起"}">×</button>
+            </div>
+          </div>
+        `
+        : "";
+
     const renderDetailView = (p) => {
       if (!p) {
         return `<div class="mp-card"><div class="muted-note">${isEn ? "No matching model profiles." : "没有符合当前筛选条件的模型。"}</div></div>`;
@@ -3489,7 +3610,7 @@
         .map((tp) => {
           const isChosen = activeTp && activeTp.category === tp.category;
           return `
-            <button type="button" class="mp-task-chip lvl-${esc(tp.level)} ${isChosen ? "selected" : ""}" data-cat="${esc(tp.category)}">
+            <button type="button" class="mp-task-chip lvl-${esc(tp.level)} ${isChosen ? "selected active" : ""}" aria-pressed="${isChosen ? "true" : "false"}" data-cat="${esc(tp.category)}">
               <span style="font-weight:500">${esc(isEn ? tp.label_en : tp.label_zh)}</span>
               <span class="mp-pref-badge ${esc(tp.level)}">${esc(prefLevelLabel(tp.level, isEn))}${tp.manual_level ? " · *" : ""}</span>
             </button>
@@ -3497,27 +3618,7 @@
         })
         .join("");
 
-      const taskActionBarHtml = activeTp
-        ? `
-          <div class="mp-task-action-bar">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <strong>${esc(isEn ? activeTp.label_en : activeTp.label_zh)}</strong>
-              <span class="muted-note">${isEn ? `Signals: +${activeTp.pos_count} / -${activeTp.neg_count}` : `已累积 +${activeTp.pos_count} / -${activeTp.neg_count}`}</span>
-            </div>
-            <div class="inline-btns">
-              <button type="button" class="ghost-xs-btn mp-quick-fb" data-cat="${esc(activeTp.category)}" data-sig="thumbs_up">${isEn ? "Mark Good" : "记一次顺手"}</button>
-              <button type="button" class="ghost-xs-btn mp-quick-fb" data-cat="${esc(activeTp.category)}" data-sig="thumbs_down">${isEn ? "Mark Weak" : "记一次不顺手"}</button>
-              <select class="mp-manual-pref-sel" data-cat="${esc(activeTp.category)}" style="font-size:12px;padding:3px 6px">
-                <option value="" ${!activeTp.manual_level ? "selected" : ""}>${isEn ? "Auto" : "自动统计"}</option>
-                <option value="high" ${activeTp.manual_level === "high" ? "selected" : ""}>${isEn ? "Pin: Preferred" : "固定：顺手"}</option>
-                <option value="balanced" ${activeTp.manual_level === "balanced" ? "selected" : ""}>${isEn ? "Pin: Balanced" : "固定：均衡"}</option>
-                <option value="low" ${activeTp.manual_level === "low" ? "selected" : ""}>${isEn ? "Pin: Weak" : "固定：偏弱"}</option>
-              </select>
-              <button type="button" class="ghost-xs-btn" id="mp-close-pref-bar" title="${isEn ? "Close" : "收起"}">×</button>
-            </div>
-          </div>
-        `
-        : "";
+      const taskActionBarHtml = renderTaskActionBarHtml(activeTp);
 
       const visibleSections = (p.sections || []).filter((sec) => isDebug || sec.scope !== "api_only" || p.connection_kind === "api_only");
       const secChecklistHtml = visibleSections
@@ -3544,7 +3645,7 @@
                 <h4 style="margin:0">${isEn ? "Full .md Source & Outbound Delivery Inspector" : "完整 .md 源码与实际下发排查"}</h4>
               </div>
               <div class="inline-btns">
-                <span class="muted-note">${isEn ? `~${p.full_file_word_count} words · ~${p.full_file_token_estimate} Tokens` : `约 ${p.full_file_word_count} 词 · 约 ${p.full_file_token_estimate} Tokens`}</span>
+                <span class="muted-note mp-debug-token-count">${isEn ? `~${p.full_file_word_count} words · ~${p.full_file_token_estimate} Tokens` : `约 ${p.full_file_word_count} 词 · 约 ${p.full_file_token_estimate} Tokens`}</span>
                 <select id="mp-load-mode" style="font-size:12px;padding:3px 8px">
                   <option value="auto" ${p.load_mode === "auto" ? "selected" : ""}>${isEn ? "Auto (inline short / file long)" : "自动按篇幅选择（默认）"}</option>
                   <option value="file" ${p.load_mode === "file" ? "selected" : ""}>${isEn ? "Downstream File Load (.md)" : "要求下游软件读取文件加载"}</option>
@@ -3628,7 +3729,7 @@
             </div>
           </div>
           <div class="mp-task-chip-grid">${taskChipsHtml}</div>
-          ${taskActionBarHtml}
+          <div class="mp-task-action-slot">${taskActionBarHtml}</div>
         </div>
 
         <!-- 3. Model Guidance (Plain Chinese Checklist + User Plain-Text Extra Note + Import/Download) -->
@@ -3696,6 +3797,9 @@
       `;
     };
 
+    const scrollWrap = root.closest(".settings-content-scroll") || $("#settings-content-scroll");
+    const prevScrollTop = scrollWrap ? scrollWrap.scrollTop : 0;
+    const prevListScrollTop = $(".mp-left-list", root)?.scrollTop || 0;
     const prevSearchFocused = document.activeElement && document.activeElement.id === "mp-search-inp";
     const prevSelStart = prevSearchFocused ? document.activeElement.selectionStart : null;
     const prevSelEnd = prevSearchFocused ? document.activeElement.selectionEnd : null;
@@ -3757,6 +3861,9 @@
         }
       }
     }
+    const nextListEl = $(".mp-left-list", root);
+    if (nextListEl && prevListScrollTop > 0) nextListEl.scrollTop = prevListScrollTop;
+    if (scrollWrap && prevScrollTop > 0) scrollWrap.scrollTop = prevScrollTop;
 
     // Bind toolbar & global drawer events
     $("#mp-search-inp", root)?.addEventListener("input", (e) => {
@@ -3903,15 +4010,31 @@
       toast("已更新该模型的加载方式");
     });
 
-    // Built-in Chinese checklist toggles
+    // Built-in Chinese checklist toggles (local DOM update to keep scroll & focus)
     $$(".mp-sec-toggle", root).forEach((cb) => {
       cb.addEventListener("change", async () => {
+        const nextChecked = Boolean(cb.checked);
         const disabled = $$(".mp-sec-toggle", root)
           .filter((el) => !el.checked)
           .map((el) => el.dataset.secId);
-        const r = await api(`/api/model-profiles/${encKey}`, { method: "PUT", body: { disabled_sections: disabled } });
-        if (r.profiles) STATE.modelProfiles = r.profiles;
-        renderModelProfilesStudio(false);
+        try {
+          const r = await api(`/api/model-profiles/${encKey}`, { method: "PUT", body: { disabled_sections: disabled } });
+          if (r.profiles) STATE.modelProfiles = r.profiles;
+          const updatedProf = (STATE.modelProfiles || []).find((p) => p.profile_key === activeProf.profile_key) || activeProf;
+          const tokenCountEl = $(".mp-debug-token-count", root);
+          if (tokenCountEl && updatedProf) {
+            tokenCountEl.textContent = isEn
+              ? `~${updatedProf.full_file_word_count} words · ~${updatedProf.full_file_token_estimate} Tokens`
+              : `约 ${updatedProf.full_file_word_count} 词 · 约 ${updatedProf.full_file_token_estimate} Tokens`;
+          }
+          const mdEditor = $("#mp-md-editor", root);
+          if (mdEditor && updatedProf && typeof updatedProf.full_markdown === "string") {
+            mdEditor.value = updatedProf.full_markdown;
+          }
+        } catch (err) {
+          cb.checked = !nextChecked;
+          toast((err && err.message) || "更新注意事项条目失败");
+        }
       });
     });
 
@@ -3925,49 +4048,84 @@
       });
     });
 
-    // Task preference chips -> expand/collapse inline bar + feedback/override
+    // Task preference chips -> local DOM toggle & action bar update without losing scroll or focus
+    const renderPrefActionSlot = (profObj) => {
+      const slot = $(".mp-task-action-slot", root);
+      if (!slot) return;
+      const prefs = (profObj && profObj.task_preferences) || [];
+      const activeTp = mpSelectedPrefCat ? prefs.find((tp) => tp.category === mpSelectedPrefCat) || null : null;
+      $$(".mp-task-chip", root).forEach((btn) => {
+        const cat = btn.dataset.cat || "";
+        const tp = prefs.find((x) => x.category === cat);
+        const isChosen = Boolean(activeTp && activeTp.category === cat);
+        btn.classList.toggle("selected", isChosen);
+        btn.classList.toggle("active", isChosen);
+        btn.setAttribute("aria-pressed", isChosen ? "true" : "false");
+        if (tp) {
+          btn.classList.remove("lvl-high", "lvl-balanced", "lvl-low", "lvl-insufficient");
+          if (tp.level) btn.classList.add(`lvl-${tp.level}`);
+          const badge = $(".mp-pref-badge", btn);
+          if (badge) {
+            badge.className = `mp-pref-badge ${tp.level}`;
+            badge.textContent = `${prefLevelLabel(tp.level, isEn)}${tp.manual_level ? " · *" : ""}`;
+          }
+        }
+      });
+      slot.innerHTML = renderTaskActionBarHtml(activeTp);
+      wirePrefActionSlotEvents(profObj);
+    };
+
+    const wirePrefActionSlotEvents = (profObj) => {
+      const slot = $(".mp-task-action-slot", root);
+      if (!slot) return;
+      $("#mp-close-pref-bar", slot)?.addEventListener("click", () => {
+        mpSelectedPrefCat = "";
+        renderPrefActionSlot(profObj);
+      });
+      $$(".mp-quick-fb", slot).forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const r = await api("/api/model-profiles/feedback", {
+            method: "POST",
+            body: {
+              canonical_model_id: profObj.canonical_model_id || profObj.profile_key,
+              task_category: btn.dataset.cat,
+              signal_type: btn.dataset.sig,
+              note: "在模型档案页手动记录偏好反馈",
+            },
+          });
+          if (r.profiles) STATE.modelProfiles = r.profiles;
+          const nextProf = (STATE.modelProfiles || []).find((p) => p.profile_key === profObj.profile_key) || profObj;
+          renderPrefActionSlot(nextProf);
+          toast("已记录偏好反馈");
+        });
+      });
+      $$(".mp-manual-pref-sel", slot).forEach((sel) => {
+        sel.addEventListener("change", async () => {
+          const nextManual = {};
+          (profObj.task_preferences || []).forEach((tp) => {
+            if (tp.manual_level) nextManual[tp.category] = tp.manual_level;
+          });
+          const cat = sel.dataset.cat || "";
+          if (sel.value) nextManual[cat] = sel.value;
+          else delete nextManual[cat];
+          const r = await api(`/api/model-profiles/${encKey}`, { method: "PUT", body: { manual_task_prefs: nextManual } });
+          if (r.profiles) STATE.modelProfiles = r.profiles;
+          const nextProf = (STATE.modelProfiles || []).find((p) => p.profile_key === profObj.profile_key) || profObj;
+          renderPrefActionSlot(nextProf);
+          toast("已更新分任务偏好");
+        });
+      });
+    };
+
     $$(".mp-task-chip", root).forEach((chip) => {
       chip.addEventListener("click", () => {
         const cat = chip.dataset.cat || "";
         mpSelectedPrefCat = mpSelectedPrefCat === cat ? "" : cat;
-        renderModelProfilesStudio(false);
+        const latestProf = (STATE.modelProfiles || []).find((p) => p.profile_key === activeProf.profile_key) || activeProf;
+        renderPrefActionSlot(latestProf);
       });
     });
-    $("#mp-close-pref-bar", root)?.addEventListener("click", () => {
-      mpSelectedPrefCat = "";
-      renderModelProfilesStudio(false);
-    });
-    $$(".mp-quick-fb", root).forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const r = await api("/api/model-profiles/feedback", {
-          method: "POST",
-          body: {
-            canonical_model_id: activeProf.canonical_model_id || activeProf.profile_key,
-            task_category: btn.dataset.cat,
-            signal_type: btn.dataset.sig,
-            note: "在模型档案页手动记录偏好反馈",
-          },
-        });
-        if (r.profiles) STATE.modelProfiles = r.profiles;
-        renderModelProfilesStudio(false);
-        toast("已记录偏好反馈");
-      });
-    });
-    $$(".mp-manual-pref-sel", root).forEach((sel) => {
-      sel.addEventListener("change", async () => {
-        const nextManual = {};
-        (activeProf.task_preferences || []).forEach((tp) => {
-          if (tp.manual_level) nextManual[tp.category] = tp.manual_level;
-        });
-        const cat = sel.dataset.cat || "";
-        if (sel.value) nextManual[cat] = sel.value;
-        else delete nextManual[cat];
-        const r = await api(`/api/model-profiles/${encKey}`, { method: "PUT", body: { manual_task_prefs: nextManual } });
-        if (r.profiles) STATE.modelProfiles = r.profiles;
-        renderModelProfilesStudio(false);
-        toast("已更新分任务偏好");
-      });
-    });
+    wirePrefActionSlotEvents(activeProf);
 
     // Debug mode: save edited full raw markdown
     $("#mp-btn-save-md", root)?.addEventListener("click", async (e) => {

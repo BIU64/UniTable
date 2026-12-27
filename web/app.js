@@ -4084,10 +4084,31 @@
       const el = $(`#setsec-${k}`);
       if (el) el.hidden = k !== clean;
     });
-    if (clean === "tools") {
+    if (clean === "models") {
+      renderSoftwareManager();
+    } else if (clean === "agents") {
+      renderTemplatesModal();
+    } else if (clean === "skills") {
+      window.UniTableWorkbench?.renderAssetsTabs?.();
+    } else if (clean === "tools") {
       window.UniTableWorkbench?.renderToolsCenter();
+    } else if (clean === "memory") {
+      if (!STATE.preferences) {
+        api("/api/preferences")
+          .then((r) => {
+            STATE.preferences = r.preferences;
+            STATE.preferenceVersions = r.versions || [];
+            if (r.dream_settings) STATE.dreamSettings = r.dream_settings;
+            renderPreferencesModal();
+          })
+          .catch(() => {});
+      } else {
+        renderPreferencesModal();
+      }
     } else if (clean === "notifications") {
       renderUserCommSettings();
+    } else if (clean === "system") {
+      renderGlobalSettingsModal().catch(() => {});
     }
     const sc = $("#settings-content-scroll");
     if (sc) sc.scrollTop = 0;
@@ -4117,26 +4138,34 @@
     }
     renderAll();
     switchSettingsSection(section);
-    renderSoftwareManager();
-    renderTemplatesModal();
-    await Promise.all([
-      api("/api/preferences").then((r) => {
-        STATE.preferences = r.preferences;
-        STATE.preferenceVersions = r.versions || [];
-        if (r.dream_settings) STATE.dreamSettings = r.dream_settings;
-        renderPreferencesModal();
-      }),
-      api("/api/tools/catalog").then((r) => {
-        if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
-        if (r.wechat_openclaw) STATE.wechatOpenclaw = r.wechat_openclaw;
-        window.UniTableWorkbench?.renderToolsCenter();
-      }).catch(() => {}),
-      api("/api/user-comm/settings").then((r) => {
-        if (r.user_comm) STATE.userComm = r.user_comm;
-        if (STATE.activeSettingsSection === "notifications") renderUserCommSettings();
-      }).catch(() => {}),
-      renderGlobalSettingsModal(),
-    ]);
+    // Lazy-load ONLY the currently opened section's backend data instead of firing all 6 APIs upfront!
+    if (section === "memory") {
+      await api("/api/preferences")
+        .then((r) => {
+          STATE.preferences = r.preferences;
+          STATE.preferenceVersions = r.versions || [];
+          if (r.dream_settings) STATE.dreamSettings = r.dream_settings;
+          renderPreferencesModal();
+        })
+        .catch(() => {});
+    } else if (section === "tools") {
+      await api("/api/tools/catalog")
+        .then((r) => {
+          if (r.tools_catalog) STATE.toolsCatalog = r.tools_catalog;
+          if (r.wechat_openclaw) STATE.wechatOpenclaw = r.wechat_openclaw;
+          window.UniTableWorkbench?.renderToolsCenter();
+        })
+        .catch(() => {});
+    } else if (section === "notifications") {
+      await api("/api/user-comm/settings")
+        .then((r) => {
+          if (r.user_comm) STATE.userComm = r.user_comm;
+          if (STATE.activeSettingsSection === "notifications") renderUserCommSettings();
+        })
+        .catch(() => {});
+    } else if (section === "system") {
+      await renderGlobalSettingsModal().catch(() => {});
+    }
     if (opts.subtab) {
       if (section === "tools") {
         $(`#tooltab-btn-${opts.subtab}`)?.click();
@@ -17419,10 +17448,19 @@
       </label>
       <div class="plan-sec-box">
         <strong>勾选在新建群与成员下拉菜单里显示的模型（共 ${(sw.models || []).length} 个，上游新模型会自动勾选）</strong>
+        ${
+          (sw.models || []).length > 10
+            ? `<div class="sw-models-filter-row">
+                 <input type="search" class="sw-models-search" placeholder="筛选模型名称…" aria-label="筛选模型名称">
+                 <button type="button" class="ghost-xs-btn sw-m-sel-all">全选可见</button>
+                 <button type="button" class="ghost-xs-btn sw-m-sel-none">取消可见</button>
+               </div>`
+            : ""
+        }
         <div class="sw-models-checks">
           ${(sw.models || [])
             .map(
-              (md) => `<label class="check-field"><input type="checkbox" class="sw-m-chk" value="${esc(md)}" ${enabledSet.has(md) ? "checked" : ""}><span>${esc(formatModelShortLabel(md))}${newModelsSet.has(md) ? '<span class="new-model-pill">新</span>' : ""}</span></label>`
+              (md) => `<label class="check-field sw-m-item" data-model-hay="${esc(`${md} ${formatModelShortLabel(md)}`.toLowerCase())}"><input type="checkbox" class="sw-m-chk" value="${esc(md)}" ${enabledSet.has(md) ? "checked" : ""}><span>${esc(formatModelShortLabel(md))}${newModelsSet.has(md) ? '<span class="new-model-pill">新</span>' : ""}</span></label>`
             )
             .join("")}
         </div>
@@ -17501,24 +17539,45 @@
     $(".sw-ed-cancel", right)?.addEventListener("click", () => {
       if (edConnDrawer) edConnDrawer.hidden = true;
     });
-    $(".sw-ed-save", right)?.addEventListener("click", async () => {
-      const nextName = ($(".sw-ed-name", right)?.value || "").trim() || sw.name;
-      const nextAddr = ($(".sw-ed-addr", right)?.value || "").trim();
-      const nextModels = ($(".sw-ed-models", right)?.value || "")
-        .split(/[,，\n]/)
-        .map((x) => x.trim())
-        .filter(Boolean);
-      const patchBody = { name: nextName };
-      if (nextModels.length) patchBody.models = nextModels;
-      if (sw.kind === "openai_api") patchBody.base_url = nextAddr;
-      else if (sw.kind === "web_browser") patchBody.target_url = nextAddr;
-      else patchBody.binary_path = nextAddr;
-      const r = await api(`/api/softwares/${sw.id}`, { method: "PATCH", body: patchBody });
-      if (r.softwares) STATE.softwares = r.softwares;
-      renderAll();
-      renderSoftwareManager();
-      toast("已更新软件连接信息与模型列表");
+    $(".sw-models-search", right)?.addEventListener("input", (ev) => {
+      const q = (ev.target.value || "").trim().toLowerCase();
+      $$(".sw-m-item", right).forEach((row) => {
+        row.hidden = Boolean(q && !(row.dataset.modelHay || "").includes(q));
+      });
     });
+    $(".sw-m-sel-all", right)?.addEventListener("click", () => {
+      $$(".sw-m-item:not([hidden]) .sw-m-chk", right).forEach((chk) => {
+        chk.checked = true;
+      });
+      setFormDirtyState("swModels", true, $(".sw-save-models", right));
+    });
+    $(".sw-m-sel-none", right)?.addEventListener("click", () => {
+      $$(".sw-m-item:not([hidden]) .sw-m-chk", right).forEach((chk) => {
+        chk.checked = false;
+      });
+      setFormDirtyState("swModels", true, $(".sw-save-models", right));
+    });
+
+    $(".sw-ed-save", right)?.addEventListener("click", (ev) =>
+      runInlineBtnFeedback(ev.currentTarget, { busyText: "保存中…", doneText: "✓ 已保存", holdMs: 900 }, async () => {
+        const nextName = ($(".sw-ed-name", right)?.value || "").trim() || sw.name;
+        const nextAddr = ($(".sw-ed-addr", right)?.value || "").trim();
+        const nextModels = ($(".sw-ed-models", right)?.value || "")
+          .split(/[,，\n]/)
+          .map((x) => x.trim())
+          .filter(Boolean);
+        const patchBody = { name: nextName };
+        if (nextModels.length) patchBody.models = nextModels;
+        if (sw.kind === "openai_api") patchBody.base_url = nextAddr;
+        else if (sw.kind === "web_browser") patchBody.target_url = nextAddr;
+        else patchBody.binary_path = nextAddr;
+        const r = await api(`/api/softwares/${sw.id}`, { method: "PATCH", body: patchBody });
+        if (r.softwares) STATE.softwares = r.softwares;
+        renderAll();
+        renderSoftwareManager();
+        toast("已更新软件连接信息与模型列表");
+      })
+    );
 
     $$(".sw-ut-del", right).forEach((b) => {
       b.addEventListener("click", async () => {
@@ -17527,13 +17586,15 @@
         renderSoftwareManager();
       });
     });
-    $(".sw-ut-add", right)?.addEventListener("click", async () => {
+    $(".sw-ut-add", right)?.addEventListener("click", (ev) => {
       const txt = ($(".sw-ut-inp", right)?.value || "").trim();
       if (!txt) return;
-      const r = await api("/api/model-tips", { method: "POST", body: { sw_id: sw.id, text: txt } });
-      if (r.assets) STATE.assets = r.assets;
-      renderSoftwareManager();
-      toast("已记录软件使用经验");
+      runInlineBtnFeedback(ev.currentTarget, { busyText: "记录中…", doneText: "✓ 已记录", holdMs: 800 }, async () => {
+        const r = await api("/api/model-tips", { method: "POST", body: { sw_id: sw.id, text: txt } });
+        if (r.assets) STATE.assets = r.assets;
+        renderSoftwareManager();
+        toast("已记录软件使用经验");
+      });
     });
 
     $$(".sw-jump-grp", right).forEach((jb) => {
@@ -18425,11 +18486,17 @@
             </summary>
             <div class="prefs-fold-body pf-vers"></div>
           </details>
+
+          <div class="pf-sticky-save-bar">
+            <span class="mcard-meta">修改完成后记得保存，各协作组将在下一轮自动生效</span>
+            <button type="button" class="primary-send-btn pf-save-bottom">保存个人偏好</button>
+          </div>
         </form>
       `;
 
       const formEl = $(".prefs-form-root", body);
       const pfSaveBtn = $(".pf-save", body);
+      $(".pf-save-bottom", body)?.addEventListener("click", () => pfSaveBtn?.click());
 
       // 1. Forbidden redlines
       const fBox = $(".pf-forbidden-list", body);
@@ -19065,9 +19132,6 @@
       });
       listBox.appendChild(card);
     });
-
-    window.UniTableWorkbench?.renderAssetsTabs();
-    window.UniTableWorkbench?.renderToolsCenter();
   }
 
   function renderUserCommSettings() {
@@ -19075,16 +19139,22 @@
     if (!host) return;
     const uc = STATE.userComm;
     if (!uc || !uc.policy) {
-      host.innerHTML = `<div class="muted-note">正在加载通知与远程沟通配置…</div>`;
-      api("/api/user-comm/settings")
+      host.innerHTML = `<div class="ui-state-box"><p>正在加载通知与远程沟通配置…</p></div>`;
+      api("/api/user-comm/settings", { silentError: true })
         .then((r) => {
-          if (r.user_comm) {
+          if (r && r.user_comm) {
             STATE.userComm = r.user_comm;
             renderUserCommSettings();
+          } else {
+            throw new Error("未获取到配置");
           }
         })
         .catch(() => {
-          host.innerHTML = `<div class="muted-note">加载配置失败，请稍后刷新重试。</div>`;
+          host.innerHTML = `<div class="ui-state-box"><strong>加载通知与远程沟通配置失败</strong><p>请检查本地服务运行状态后重试。</p><button type="button" class="primary-xs-btn js-uc-reload">重新加载</button></div>`;
+          $(".js-uc-reload", host)?.addEventListener("click", () => {
+            STATE.userComm = null;
+            renderUserCommSettings();
+          });
         });
       return;
     }
@@ -19439,10 +19509,8 @@
     }
 
     // Save main policy button
-    $("#uc-btn-save-policy", host)?.addEventListener("click", async () => {
-      const saveBtn = $("#uc-btn-save-policy", host);
-      saveBtn.disabled = true;
-      try {
+    $("#uc-btn-save-policy", host)?.addEventListener("click", (ev) =>
+      runInlineBtnFeedback(ev.currentTarget, { busyText: "保存中…", doneText: "✓ 已保存", holdMs: 1200 }, async () => {
         const modeEl = host.querySelector('input[name="uc-delivery-mode"]:checked');
         const waitMin = Math.max(1, Math.min(15, Number($("#uc-relay-min", host)?.value || 3)));
         const checkedL1 = $$(".js-uc-l1-sub", host)
@@ -19474,10 +19542,10 @@
           },
           "通知与远程沟通设置已保存 ✓"
         );
-      } finally {
-        saveBtn.disabled = false;
-      }
-    });
+        const hintEl = $("#uc-save-hint", host);
+        if (hintEl) hintEl.textContent = "已于刚刚保存";
+      })
+    );
 
     // Per-group override dropdowns
     $$(".js-uc-grp-override", host).forEach((sel) => {
@@ -19553,27 +19621,23 @@
         <span>联系渠道排序、提醒事件范围、免打扰时段与群主直联权限已统一在「6. 通知与远程沟通」管理。</span>
         <button type="button" class="secondary-xs-btn" id="st-jump-user-comm">前往管理 →</button>
       </div>
-      <button type="button" class="primary-xs-btn" id="st-save-notif" style="align-self:flex-start">保存语言与外观</button>
+      <div class="mcard-meta">语言与外观切换后立即生效并自动保存，无需额外点击保存按钮。</div>
     `;
     $("#st-jump-user-comm", pNotif)?.addEventListener("click", () => {
       switchSettingsSection("notifications");
     });
-    $("#st-ui-lang", pNotif).addEventListener("change", (e) => {
-      window.UniTableI18n?.setLang(e.target.value);
+    $("#st-ui-lang", pNotif).addEventListener("change", async (e) => {
+      const chosenLang = e.target.value;
+      window.UniTableI18n?.setLang(chosenLang);
+      try {
+        const r = await api("/api/settings", { method: "POST", body: { ui_lang: chosenLang } });
+        if (r && r.settings) STATE.settings = r.settings;
+        toast("已切换并保存界面语言");
+      } catch (_err) {}
     });
     $("#st-theme-mode", pNotif).addEventListener("change", (e) => {
       applyColorSchemeMode(e.target.value);
-    });
-    $("#st-save-notif", pNotif).addEventListener("click", async () => {
-      const chosenLang = $("#st-ui-lang", pNotif).value;
-      window.UniTableI18n?.setLang(chosenLang, { silent: true });
-      applyColorSchemeMode($("#st-theme-mode", pNotif).value);
-      const r = await api("/api/settings", {
-        method: "POST",
-        body: { ui_lang: chosenLang },
-      });
-      STATE.settings = r.settings;
-      toast("已保存界面语言与外观设置");
+      toast("已切换外观模式");
     });
 
     // Tab 2: Diagnostics
