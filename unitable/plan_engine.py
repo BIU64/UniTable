@@ -190,8 +190,43 @@ def classify_worker_adjustment(
     return "minor", "执行层细节或状态/风险备注微调（直接生效并同步群主）"
 
 
+def detect_dependency_cycle(
+    items: list[dict[str, Any]],
+    item_id: str,
+    new_depends_on: list[str],
+) -> tuple[bool, str]:
+    """Ensure setting `depends_on` on `item_id` introduces neither self-dependency nor a cycle."""
+    clean_deps = [str(d).strip() for d in (new_depends_on or []) if str(d).strip()]
+    if item_id in clean_deps:
+        return False, "任务不能依赖自身。"
+    valid_ids = {str(it.get("id") or "") for it in (items or [])}
+    unknown = [d for d in clean_deps if d not in valid_ids]
+    if unknown:
+        return False, f"未找到前置依赖任务：{', '.join(unknown[:3])}"
+
+    adj: dict[str, list[str]] = {}
+    for it in items or []:
+        iid = str(it.get("id") or "")
+        adj[iid] = list(clean_deps) if iid == item_id else [str(d) for d in (it.get("depends_on") or []) if d]
+
+    # DFS from each dependency to see if we can reach `item_id`
+    visited: set[str] = set()
+    stack = list(clean_deps)
+    while stack:
+        cur = stack.pop()
+        if cur == item_id:
+            return False, "前置依赖存在循环（例如 A 依赖 B 且 B 又依赖 A），已拦截保存。"
+        if cur in visited:
+            continue
+        visited.add(cur)
+        for nxt in adj.get(cur, []):
+            if nxt not in visited:
+                stack.append(nxt)
+    return True, ""
+
+
 def build_plan_tree(items: list[dict[str, Any]]) -> dict[str, Any]:
-    """Assemble flat `plan_items` rows into a 3-level nested tree + backlog list + live summary stats."""
+    """Assemble flat `plan_items` rows into a 3-level nested tree, backlog list, dependency DAG, and stats."""
     plan_rows = [dict(it) for it in (items or []) if str(it.get("bucket") or "plan") == "plan"]
     backlog_rows = [dict(it) for it in (items or []) if str(it.get("bucket") or "plan") == "backlog"]
 
@@ -208,6 +243,7 @@ def build_plan_tree(items: list[dict[str, Any]]) -> dict[str, Any]:
     by_id: dict[str, dict[str, Any]] = {}
     for row in plan_rows:
         row["children"] = []
+        row["depends_on"] = [str(d) for d in (row.get("depends_on") or []) if str(d).strip()]
         by_id[row["id"]] = row
 
     roots: list[dict[str, Any]] = []
@@ -217,6 +253,23 @@ def build_plan_tree(items: list[dict[str, Any]]) -> dict[str, Any]:
             by_id[pid]["children"].append(row)
         else:
             roots.append(row)
+
+    # Enrich dependency readiness on every plan item
+    for row in plan_rows:
+        deps_detail: list[dict[str, Any]] = []
+        unmet: list[dict[str, Any]] = []
+        for did in row["depends_on"]:
+            dep_obj = by_id.get(did)
+            if not dep_obj:
+                continue
+            d_st = normalize_status(dep_obj.get("status"))
+            info = {"id": did, "title": str(dep_obj.get("title") or ""), "status": d_st}
+            deps_detail.append(info)
+            if d_st != "done":
+                unmet.append(info)
+        row["dependencies"] = deps_detail
+        row["unmet_dependencies"] = unmet
+        row["is_ready"] = len(unmet) == 0
 
     # Compute theme-level rollups and global counters (count deliverable Level-2 tasks; fallback to Level-1 if childless)
     leaf_tasks: list[dict[str, Any]] = []
@@ -232,6 +285,61 @@ def build_plan_tree(items: list[dict[str, Any]]) -> dict[str, Any]:
             theme["progress_done"] = 1 if theme.get("status") == "done" else 0
             theme["progress_total"] = 1
             leaf_tasks.append(theme)
+
+    # Build topological dependency waves (columns) & edges across deliverable tasks (no calendar timeline required!)
+    task_map = {t["id"]: t for t in leaf_tasks}
+    memo_layer: dict[str, int] = {}
+
+    def _compute_wave(tid: str, seen: set[str]) -> int:
+        if tid in memo_layer:
+            return memo_layer[tid]
+        if tid in seen:
+            return 0
+        t_obj = task_map.get(tid)
+        if not t_obj:
+            return 0
+        seen2 = seen | {tid}
+        parent_waves = [
+            _compute_wave(did, seen2)
+            for did in (t_obj.get("depends_on") or [])
+            if did in task_map
+        ]
+        wave = (max(parent_waves) + 1) if parent_waves else 0
+        memo_layer[tid] = wave
+        return wave
+
+    max_wave = 0
+    for t in leaf_tasks:
+        w = _compute_wave(t["id"], set())
+        t["dep_wave"] = w
+        if w > max_wave:
+            max_wave = w
+
+    dep_layers: list[list[dict[str, Any]]] = [[] for _ in range(max_wave + 1)] if leaf_tasks else []
+    dep_edges: list[dict[str, Any]] = []
+    for t in leaf_tasks:
+        parent_theme = by_id.get(str(t.get("parent_id") or ""))
+        node_brief = {
+            "id": t["id"],
+            "title": t.get("title", ""),
+            "theme_title": parent_theme.get("title", "") if parent_theme else "",
+            "status": normalize_status(t.get("status")),
+            "importance": normalize_importance(t.get("importance")),
+            "assignee_name": str(t.get("assignee_name") or ""),
+            "is_ready": bool(t.get("is_ready", True)),
+            "depends_on": list(t.get("depends_on") or []),
+            "unmet_count": len(t.get("unmet_dependencies") or []),
+        }
+        dep_layers[t["dep_wave"]].append(node_brief)
+        for did in t.get("depends_on") or []:
+            if did in task_map:
+                dep_edges.append(
+                    {
+                        "from_id": did,
+                        "to_id": t["id"],
+                        "satisfied": normalize_status(task_map[did].get("status")) == "done",
+                    }
+                )
 
     status_counts = {st: 0 for st in PLAN_STATUSES}
     by_assignee: dict[str, list[dict[str, Any]]] = {}
@@ -253,6 +361,8 @@ def build_plan_tree(items: list[dict[str, Any]]) -> dict[str, Any]:
                 "importance": normalize_importance(t.get("importance")),
                 "sort_order": int(t.get("sort_order") or 0),
                 "depth": int(t.get("depth") or 2),
+                "is_ready": bool(t.get("is_ready", True)),
+                "unmet_dependencies": list(t.get("unmet_dependencies") or []),
                 "has_pending_change": bool(t.get("pending_change")),
             }
         )
@@ -262,6 +372,10 @@ def build_plan_tree(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "themes": roots,
         "backlog": backlog_rows,
+        "dependency_graph": {
+            "layers": dep_layers,
+            "edges": dep_edges,
+        },
         "summary": {
             "total": total_tasks,
             "done": done_tasks,
@@ -274,6 +388,7 @@ def build_plan_tree(items: list[dict[str, Any]]) -> dict[str, Any]:
             "backlog_count": len([b for b in backlog_rows if b.get("status") != "deferred"]),
             "backlog_total": len(backlog_rows),
             "pending_changes_count": pending_changes_count,
+            "ready_todo_count": sum(1 for t in leaf_tasks if normalize_status(t.get("status")) == "todo" and t.get("is_ready", True)),
             "by_assignee": by_assignee,
         },
     }
@@ -306,6 +421,50 @@ def project_flat_plan(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 }
             )
     return flat
+
+
+def build_static_plan_pointer(*, has_workspace_files: bool = True) -> str:
+    """Return a completely static, KV-cache-friendly pointer to shared plan files & tools (zero per-turn churn)."""
+    if has_workspace_files:
+        return (
+            "- Shared 3-Level Task Plan & Dependencies (live-synced): read `.unitable/plan/PLAN.md` or call `plan_get` (`view`: `tree|mine|backlog|revisions`).\n"
+            "- Unassigned Backlog Pool (deferred ideas): read `.unitable/plan/BACKLOG.md` or call `plan_get` (`view`: `backlog`).\n"
+            "- Planning, adjustment & entry-gate rules: read `.unitable/toolkit/tools/plan-and-board.md` on demand."
+        )
+    return (
+        "- Shared 3-Level Task Plan, Dependencies & Unassigned Backlog Pool: call `plan_get` (`view`: `tree|mine|backlog|revisions`) on demand.\n"
+        "- Planning, adjustment & entry-gate rules: query `plan_and_board` toolkit reference on demand."
+    )
+
+
+def sync_plan_files_to_workspace(
+    workspace_root: str,
+    items: list[dict[str, Any]],
+    revisions: list[dict[str, Any]] | None = None,
+) -> dict[str, str]:
+    """Write live `.unitable/plan/PLAN.md` and `.unitable/plan/BACKLOG.md` into workspace (zero LLM tokens)."""
+    import pathlib
+
+    ws_s = str(workspace_root or "").strip()
+    if not ws_s:
+        return {}
+    ws = pathlib.Path(ws_s).expanduser().resolve()
+    if not ws.exists() or not ws.is_dir():
+        return {}
+    plan_dir = ws / ".unitable" / "plan"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+
+    plan_md = format_plan_markdown(items, revisions, view="tree")
+    backlog_md = format_plan_markdown(items, revisions, view="backlog")
+
+    plan_fp = plan_dir / "PLAN.md"
+    backlog_fp = plan_dir / "BACKLOG.md"
+    plan_fp.write_text(plan_md + "\n", encoding="utf-8")
+    backlog_fp.write_text(backlog_md + "\n", encoding="utf-8")
+    return {
+        "plan_path": ".unitable/plan/PLAN.md",
+        "backlog_path": ".unitable/plan/BACKLOG.md",
+    }
 
 
 def build_compact_plan_context_for_member(
@@ -492,6 +651,13 @@ def format_plan_markdown(
             )
             if t.get("criteria"):
                 out.append(f"  - 验收：{t['criteria']}")
+            deps_list = t.get("dependencies") or []
+            if deps_list:
+                dep_txt = "、".join(
+                    f"`{d['id']}` {d['title']}({'已完成' if d['status'] == 'done' else '未完成'})"
+                    for d in deps_list
+                )
+                out.append(f"  - 前置依赖：{dep_txt}（{'前置已就绪' if t.get('is_ready', True) else '等待前置完成'}）")
             if v != "summary":
                 for sub_i, sub in enumerate(t.get("children") or [], 1):
                     sst = STATUS_LABELS_ZH.get(normalize_status(sub.get("status")), "待开始")

@@ -168,6 +168,8 @@
     let options = [];
     let isMulti = false;
     let allowOther = true;
+    let otherLabel = String(c.other_label || "").trim();
+    let otherSummary = String(c.other_summary || "").trim();
     let title = `${prefix}${c.title || c.question || "请选择推进方案"}`;
 
     if (ck === "choice_card") {
@@ -199,6 +201,21 @@
       title = `${prefix}${c.title || "多方案对比待你选择"}`;
     }
 
+    // Merge redundant trailing "custom input / fill below" option into the unified last integrated input option
+    if (allowOther && options.length >= 2) {
+      const tail = options[options.length - 1];
+      const tailHay = `${tail.label || ""} ${tail.summary || ""}`;
+      if (/(?:请在下方|在下方补充|自定义方向|自定义方案|其他想法|其他方向|按我自己的.*?(?:构思|想法|方向|补充)|custom|specify below|other direction)/i.test(tailHay)) {
+        if (!otherLabel) {
+          otherLabel = String(tail.label || "").replace(/[（(]\s*(?:请)?在下方(?:补充|填写|输入).*?[）)]/g, "").trim();
+        }
+        if (!otherSummary) {
+          otherSummary = String(tail.summary || "").trim();
+        }
+        options = options.slice(0, -1);
+      }
+    }
+
     return {
       uid,
       scope,
@@ -211,6 +228,8 @@
       options,
       isMulti,
       allowOther,
+      otherLabel: otherLabel || "按我自己的方向",
+      otherSummary,
     };
   }
 
@@ -545,33 +564,35 @@
       const otherIdx = cur.options.length + 1;
       const otherRow = document.createElement("div");
       otherRow.dataset.optId = "__other__";
-      otherRow.className = `cdock-opt-row cdock-other-row${selSet.has("__other__") ? " is-selected" : ""}`;
+      otherRow.className = `cdock-opt-row cdock-other-row cdock-other-unified${selSet.has("__other__") ? " is-selected" : ""}`;
       otherRow.innerHTML = `
         <span class="cdock-num-badge">${otherIdx}</span>
-        <input type="text" class="cdock-other-input" placeholder="其他想法（直接输入你的补充说明…）" value="${esc(otherVal)}">
+        <span class="cdock-opt-text cdock-other-body">
+          <span class="cdock-opt-main">${esc(cur.otherLabel || "按我自己的方向")}</span>
+          ${cur.otherSummary ? `<small class="cdock-opt-sub">${esc(cur.otherSummary)}</small>` : ""}
+          <input type="text" class="cdock-other-input" placeholder="请输入你觉得需要做的方向或具体想法…" value="${esc(otherVal)}">
+        </span>
       `;
       otherInputEl = $(".cdock-other-input", otherRow);
-      otherRow.addEventListener("click", (ev) => {
-        if (ev.target !== otherInputEl) otherInputEl.focus();
-        if (!cur.isMulti && selSet.size === 0) {
-          selSet.add("__other__");
-          syncRowSelectionUI();
+      const activateOther = () => {
+        if (!cur.isMulti) {
+          selSet.clear();
         }
+        selSet.add("__other__");
+        syncRowSelectionUI();
+      };
+      otherRow.addEventListener("click", (ev) => {
+        activateOther();
+        if (ev.target !== otherInputEl) otherInputEl.focus();
       });
       otherInputEl.addEventListener("focus", () => {
-        if (!cur.isMulti && !cur.options.some((o) => selSet.has(o.id))) {
-          selSet.clear();
-          selSet.add("__other__");
-          syncRowSelectionUI();
-        }
+        activateOther();
       });
       otherInputEl.addEventListener("input", (ev) => {
         const txt = ev.target.value;
         CHOICE_DOCK_STATE.otherNoteByUid[cur.uid] = txt;
-        if (txt.trim() && !cur.isMulti && !cur.options.some((o) => selSet.has(o.id))) {
-          selSet.clear();
-          selSet.add("__other__");
-          syncRowSelectionUI();
+        if (txt.trim()) {
+          activateOther();
         }
       });
       optListEl.appendChild(otherRow);

@@ -389,25 +389,22 @@ def build_delivery_package(
             cons_upd = f"### Group Consensus Updated\n{cons_full}"
         _sync_slot("group_consensus", "本组已定共识", _sha(cur_cons), f"### Confirmed Group Consensus\n{cons_full}", cons_upd)
 
-    # Slot 6: Shared 3-Level Task Plan & Unassigned Backlog Overview (All Roles See Team Division!)
+    # Slot 6: Static KV-Cache-Friendly Shared Plan Pointer (never mutates per turn; live plan synced to `.unitable/plan/PLAN.md` & `plan_get`)
     plan_items = group.get("plan_items") or []
     plan = group.get("plan") or []
-    if plan_items:
-        from .plan_engine import build_compact_plan_context_for_member
+    has_ws_plan = bool(str(group.get("folder_path") or "").strip())
+    if plan_items or has_ws_plan or "group_plan" in prev_slots:
+        from .plan_engine import build_static_plan_pointer
 
-        p_txt, p_sig = build_compact_plan_context_for_member(
-            plan_items,
-            str(member.get("name") or ""),
-            is_coord=is_coord,
-        )
+        ptr_txt = build_static_plan_pointer(has_workspace_files=has_ws_plan)
         _sync_slot(
             "group_plan",
-            "项目共享任务计划与需求池",
-            _sha(p_sig),
-            f"### Shared Task Plan & Backlog Overview (Max 3 Levels)\n{p_txt}",
-            f"### Shared Task Plan Updated\n{p_txt}",
+            "项目共享任务计划与需求池路径指针",
+            _sha(ptr_txt),
+            f"### Shared Task Plan, Dependencies & Backlog (On-Demand Pointer)\n{ptr_txt}",
+            f"### Shared Task Plan Pointer Updated\n{ptr_txt}",
         )
-    elif plan or "group_plan" in prev_slots:
+    elif plan:
         if is_coord:
             plan_lines = [
                 f"- Step {i} [{s.get('status','todo')}]: {s.get('title','')} (Owner: {s.get('owner') or 'TBD'}, Criteria: {s.get('criteria') or 'None'}, Evidence: {s.get('evidence') or 'None'})"

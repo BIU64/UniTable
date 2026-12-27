@@ -236,24 +236,88 @@ class SharedPlanSystemTests(unittest.TestCase):
                 self.assertEqual(body_pr["item"]["depth"], 2)
                 self.assertEqual(body_pr["item"]["assignee_name"], worker["name"])
 
-                # Slot 6 compact context gives worker full visibility of own tasks + backlog count
+                # Slot 6 now uses a static KV-cache-friendly pointer + auto-synced `.unitable/plan/PLAN.md`
                 fresh_grp = srv.db.get_group(grp["id"])
                 assert fresh_grp is not None
-                ctx_txt, _ = build_compact_plan_context_for_member(
-                    fresh_grp["plan_items"], worker["name"], is_coord=False
-                )
-                self.assertIn("支持导出周报 PDF", ctx_txt)
-                self.assertIn("plan_get", ctx_txt)
-
-                pkg = build_delivery_package(
+                pkg1 = build_delivery_package(
                     group=fresh_grp,
                     member=worker,
                     all_messages=[],
                     direct_user_texts=["查看规划"],
                 )
-                self.assertIn("支持导出周报 PDF", pkg.get("full_prompt", ""))
+                self.assertIn("plan_get", pkg1.get("full_prompt", ""))
+                self.assertIn(".unitable/plan/PLAN.md", pkg1.get("full_prompt", ""))
+                # Mutating plan items must NOT change Slot 6 hash (preserves KV cache!)
+                worker_with_sync = {**worker, "synced_context": pkg1["new_synced_context"]}
+                srv.orch.create_plan_item_api(
+                    grp["id"],
+                    {"bucket": "backlog", "title": "再记一个点子"},
+                )
+                fresh_grp2 = srv.db.get_group(grp["id"])
+                assert fresh_grp2 is not None
+                pkg2 = build_delivery_package(
+                    group=fresh_grp2,
+                    member=worker_with_sync,
+                    all_messages=[],
+                    direct_user_texts=["继续干活"],
+                )
+                self.assertNotIn("Shared Task Plan", pkg2.get("full_prompt", ""))
             finally:
                 srv.db.close()
+
+    def test_05_dependencies_cycle_guard_insert_after_and_choice_card_merge(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            srv = server_mod.V5AppServer(pathlib.Path(td), auto_scan_on_boot=False)
+            try:
+                ws_dir = pathlib.Path(td) / "ws_plan"
+                ws_dir.mkdir(parents=True, exist_ok=True)
+                grp = srv.db.create_group({"name": "依赖与插行测试组", "goal": "测试依赖图与插行", "folder_path": str(ws_dir)})
+                th = srv.orch.create_plan_item_api(grp["id"], {"title": "主题一"})["item"]
+                a = srv.orch.create_plan_item_api(grp["id"], {"parent_id": th["id"], "title": "任务 A"})["item"]
+                c = srv.orch.create_plan_item_api(grp["id"], {"parent_id": th["id"], "title": "任务 C", "depends_on": [a["id"]]})["item"]
+                # Notion-style insert_after_item_id places B directly between A and C
+                b = srv.orch.create_plan_item_api(
+                    grp["id"],
+                    {"parent_id": th["id"], "insert_after_item_id": a["id"], "title": "任务 B", "depends_on": [a["id"]]},
+                )["item"]
+                tree_payload = srv.orch.get_group_plan_payload(grp["id"])
+                l2_titles = [x["title"] for x in tree_payload["themes"][0]["children"]]
+                self.assertEqual(l2_titles, ["任务 A", "任务 B", "任务 C"])
+                # Topological waves: Wave 0 = [A], Wave 1 = [B, C] (parallel!)
+                layers = tree_payload["dependency_graph"]["layers"]
+                self.assertEqual(len(layers), 2)
+                self.assertEqual([n["title"] for n in layers[0]], ["任务 A"])
+                self.assertEqual(sorted(n["title"] for n in layers[1]), ["任务 B", "任务 C"])
+                # Cycle detection rejects making A depend on C
+                cyc_res = srv.orch.update_plan_item_api(grp["id"], a["id"], {"depends_on": [c["id"]]})
+                self.assertFalse(cyc_res["ok"])
+                self.assertIn("循环", cyc_res["error"])
+                # Auto-synced workspace files exist and contain live plan & dependencies
+                plan_md_fp = ws_dir / ".unitable" / "plan" / "PLAN.md"
+                self.assertTrue(plan_md_fp.is_file())
+                self.assertIn("前置依赖", plan_md_fp.read_text(encoding="utf-8"))
+            finally:
+                srv.db.close()
+
+        # Verify choice_card merges redundant trailing "custom input (fill below)" option into unified other_label
+        norm_ch = build_normalized_widget_card(
+            {
+                "type": "choice_card",
+                "title": "请选玩法方向",
+                "options": [
+                    {"id": "1", "label": "方向一", "recommended": True},
+                    {"id": "2", "label": "方向二"},
+                    {"id": "3", "label": "按我自己的题材重新构思（请在下方补充）", "summary": "按你写的想法重出方案"},
+                ],
+            },
+            sender_name="群主",
+        )
+        self.assertIsNotNone(norm_ch)
+        assert norm_ch is not None
+        self.assertEqual(len(norm_ch["options"]), 2)
+        self.assertTrue(norm_ch["allow_other"])
+        self.assertEqual(norm_ch["other_label"], "按我自己的题材重新构思")
+        self.assertEqual(norm_ch["other_summary"], "按你写的想法重出方案")
 
     def test_04_plan_card_widget_spec_and_frontend_hooks(self) -> None:
         self.assertIn("plan_card", UI_WIDGET_TYPES)

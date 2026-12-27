@@ -402,6 +402,7 @@ class V5Orchestrator:
         out["plan_items"] = p_items
         out["plan_tree"] = p_tree["themes"]
         out["plan_backlog"] = p_tree["backlog"]
+        out["plan_dependency_graph"] = p_tree["dependency_graph"]
         out["plan_summary"] = p_tree["summary"]
         return out
 
@@ -6166,6 +6167,8 @@ class V5Orchestrator:
                     "assignee_name": "assignee_name",
                     "blockerReason": "blocker_reason",
                     "blocker_reason": "blocker_reason",
+                    "dependsOn": "depends_on",
+                    "depends_on": "depends_on",
                     "parentId": "parent_id",
                     "parent_id": "parent_id",
                     "delete": "delete",
@@ -9560,6 +9563,7 @@ class V5Orchestrator:
             "group_id": group_id,
             "themes": tree["themes"],
             "backlog": tree["backlog"],
+            "dependency_graph": tree["dependency_graph"],
             "summary": tree["summary"],
             "items": items,
             "revisions": revs,
@@ -9588,7 +9592,9 @@ class V5Orchestrator:
                     "group_id": group_id,
                     "bucket": str(body.get("bucket") or "plan"),
                     "parent_id": str(body.get("parent_id") or ""),
+                    "insert_after_item_id": str(body.get("insert_after_item_id") or ""),
                     "sort_order": body.get("sort_order"),
+                    "depends_on": body.get("depends_on") if isinstance(body.get("depends_on"), list) else [],
                     "title": str(body.get("title") or "").strip(),
                     "description": str(body.get("description") or ""),
                     "criteria": str(body.get("criteria") or ""),

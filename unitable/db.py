@@ -1001,6 +1001,7 @@ class UniTableDB:
         _add_col("members", "cached_tokens", "INTEGER NOT NULL DEFAULT 0")
         _add_col("members", "checklists_json", "TEXT NOT NULL DEFAULT '[]'")
         _add_col("members", "past_sessions_json", "TEXT NOT NULL DEFAULT '[]'")
+        _add_col("plan_items", "depends_on_json", "TEXT NOT NULL DEFAULT '[]'")
         _add_col("members", "last_handoff_json", "TEXT NOT NULL DEFAULT '{}'")
         _add_col("members", "is_temp", "INTEGER NOT NULL DEFAULT 0")
         _add_col("members", "rework_count", "INTEGER NOT NULL DEFAULT 0")
@@ -3178,6 +3179,7 @@ class UniTableDB:
             "evidence_msg_no": int(r["evidence_msg_no"] or 0),
             "source_msg_no": int(r["source_msg_no"] or 0),
             "blocker_reason": r["blocker_reason"],
+            "depends_on": jload(r["depends_on_json"], []) if "depends_on_json" in r.keys() else [],
             "pending_change": jload(r["pending_change_json"], None),
             "created_at": r["created_at"],
             "updated_at": r["updated_at"],
@@ -3290,6 +3292,15 @@ class UniTableDB:
                 (jdump(flat), group_id),
             )
             self._conn.commit()
+            try:
+                from .plan_engine import sync_plan_files_to_workspace
+
+                g_row = self._conn.execute("SELECT folder_path FROM groups WHERE id=?", (group_id,)).fetchone()
+                if g_row and g_row["folder_path"]:
+                    revs = self.list_plan_revisions(group_id, limit=25)
+                    sync_plan_files_to_workspace(g_row["folder_path"], items, revs)
+            except Exception:
+                pass
             return flat
 
     def list_plan_items(self, group_id: str, *, auto_migrate: bool = True) -> list[dict[str, Any]]:
@@ -3328,7 +3339,22 @@ class UniTableDB:
             if not title:
                 raise ValueError("计划标题不能为空")
 
-            if data.get("sort_order") is not None:
+            insert_after_id = str(data.get("insert_after_item_id") or "").strip()
+            if insert_after_id:
+                anchor = self.get_plan_item(insert_after_id)
+                if anchor and anchor["group_id"] == gid and anchor["bucket"] == bucket and anchor["parent_id"] == parent_id:
+                    sort_order = int(anchor["sort_order"]) + 1
+                    self._conn.execute(
+                        "UPDATE plan_items SET sort_order = sort_order + 1 WHERE group_id=? AND bucket=? AND parent_id=? AND sort_order >= ?",
+                        (gid, bucket, parent_id, sort_order),
+                    )
+                else:
+                    sib_cnt = self._conn.execute(
+                        "SELECT COUNT(*) AS c FROM plan_items WHERE group_id=? AND bucket=? AND parent_id=?",
+                        (gid, bucket, parent_id),
+                    ).fetchone()
+                    sort_order = int(sib_cnt["c"]) if sib_cnt else 0
+            elif data.get("sort_order") is not None:
                 sort_order = int(data["sort_order"])
             else:
                 sib_cnt = self._conn.execute(
@@ -3338,6 +3364,14 @@ class UniTableDB:
                 sort_order = int(sib_cnt["c"]) if sib_cnt else 0
 
             iid = str(data.get("id") or "").strip() or f"pl-{uuid.uuid4().hex[:8]}"
+            raw_deps = [str(d).strip() for d in (data.get("depends_on") or []) if str(d).strip()]
+            if raw_deps:
+                from .plan_engine import detect_dependency_cycle
+
+                all_existing = self.list_plan_items(gid, auto_migrate=False)
+                ok_dep, err_dep = detect_dependency_cycle(all_existing, iid, raw_deps)
+                if not ok_dep:
+                    raise ValueError(err_dep)
             ts = now_iso()
             status_val = normalize_status(
                 data.get("status"),
@@ -3350,8 +3384,8 @@ class UniTableDB:
                 INSERT INTO plan_items(
                     id, group_id, bucket, parent_id, depth, sort_order, title, description, criteria,
                     importance, status, created_by_id, created_by_name, assignee_id, assignee_name,
-                    evidence_msg_no, source_msg_no, blocker_reason, pending_change_json, created_at, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    evidence_msg_no, source_msg_no, blocker_reason, depends_on_json, pending_change_json, created_at, updated_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     iid,
@@ -3372,6 +3406,7 @@ class UniTableDB:
                     int(data.get("evidence_msg_no") or 0),
                     int(data.get("source_msg_no") or 0),
                     str(data.get("blocker_reason") or "")[:400],
+                    jdump(raw_deps),
                     jdump(data.get("pending_change")),
                     ts,
                     ts,
@@ -3414,6 +3449,17 @@ class UniTableDB:
             assignee_name = str(patch.get("assignee_name", cur["assignee_name"]) or "")
             evidence_msg_no = int(patch["evidence_msg_no"]) if "evidence_msg_no" in patch and patch["evidence_msg_no"] is not None else cur["evidence_msg_no"]
             blocker_reason = str(patch.get("blocker_reason", cur["blocker_reason"]) or "")[:400]
+            if "depends_on" in patch:
+                next_deps = [str(d).strip() for d in (patch.get("depends_on") or []) if str(d).strip()]
+                if next_deps:
+                    from .plan_engine import detect_dependency_cycle
+
+                    all_existing = self.list_plan_items(gid, auto_migrate=False)
+                    ok_dep, err_dep = detect_dependency_cycle(all_existing, item_id, next_deps)
+                    if not ok_dep:
+                        raise ValueError(err_dep)
+            else:
+                next_deps = list(cur.get("depends_on") or [])
             pending_change = patch["pending_change"] if "pending_change" in patch else cur["pending_change"]
 
             self._conn.execute(
@@ -3421,7 +3467,7 @@ class UniTableDB:
                 UPDATE plan_items SET
                     bucket=?, parent_id=?, depth=?, sort_order=?, title=?, description=?, criteria=?,
                     importance=?, status=?, assignee_id=?, assignee_name=?, evidence_msg_no=?,
-                    blocker_reason=?, pending_change_json=?, updated_at=?
+                    blocker_reason=?, depends_on_json=?, pending_change_json=?, updated_at=?
                 WHERE id=?
                 """,
                 (
@@ -3438,6 +3484,7 @@ class UniTableDB:
                     assignee_name,
                     evidence_msg_no,
                     blocker_reason,
+                    jdump(next_deps),
                     jdump(pending_change),
                     now_iso(),
                     item_id,

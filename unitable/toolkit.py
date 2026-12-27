@@ -2524,13 +2524,32 @@ def build_normalized_widget_card(raw: dict[str, Any], sender_name: str = "") -> 
                 )
         if not opts:
             return None
+        allow_other = bool(raw.get("allowOther", raw.get("allow_other", True)))
+        other_label = str(raw.get("otherLabel") or raw.get("other_label") or "").strip()
+        other_summary = str(raw.get("otherSummary") or raw.get("other_summary") or "").strip()
+        # Merge redundant trailing "custom input / fill below" placeholder option into the unified custom-direction card
+        if allow_other and len(opts) >= 2:
+            tail = opts[-1]
+            tail_hay = f"{tail.get('label', '')} {tail.get('summary', '')}"
+            if re.search(
+                r"(?:请在下方|在下方补充|自定义方向|自定义方案|其他想法|其他方向|按我自己的.*?(?:构思|想法|方向|补充)|custom|specify below|other direction)",
+                tail_hay,
+                re.IGNORECASE,
+            ):
+                if not other_label:
+                    other_label = re.sub(r"[（(]\s*(?:请)?在下方(?:补充|填写|输入).*?[）)]", "", str(tail.get("label") or "")).strip()
+                if not other_summary:
+                    other_summary = str(tail.get("summary") or "").strip()
+                opts = opts[:-1]
         return {
             "card_kind": "choice_card",
             "status": "pending",
             "title": str(raw.get("title") or "请选择方案"),
             "prompt": str(raw.get("prompt") or raw.get("summary") or ""),
             "multi": bool(raw.get("multi", False)),
-            "allow_other": bool(raw.get("allowOther", raw.get("allow_other", True))),
+            "allow_other": allow_other,
+            "other_label": other_label or "按我自己的方向",
+            "other_summary": other_summary,
             "options": opts,
             "proposer": sender_name,
         }

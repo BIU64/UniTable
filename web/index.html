@@ -1124,11 +1124,13 @@
           <span id="wide-plan-prog-badge" class="sw-quota-pill is-muted">0/0</span>
           <div class="seg-switch" id="wide-plan-view-switch" role="tablist" aria-label="计划视图切换">
             <button type="button" class="seg-btn active" data-wplan-view="tree">正式计划</button>
+            <button type="button" class="seg-btn" data-wplan-view="deps">依赖关系</button>
             <button type="button" class="seg-btn" data-wplan-view="backlog">待分配需求池 <span id="wplan-backlog-badge">(0)</span></button>
             <button type="button" class="seg-btn" data-wplan-view="members">按成员分工</button>
           </div>
         </div>
         <div class="inline-btns" style="flex-wrap:wrap;gap:6px">
+          <button type="button" id="btn-wplan-toggle-collapse" class="ghost-xs-btn">全部收起</button>
           <select id="sel-wplan-imp-filter" aria-label="按重要度筛选" style="font-size:0.78rem;padding:3px 6px">
             <option value="all">全部重要度</option>
             <option value="critical">核心必做</option>
