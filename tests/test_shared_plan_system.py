@@ -353,6 +353,46 @@ class SharedPlanSystemTests(unittest.TestCase):
         self.assertIn('id="btn-open-wide-plan"', html)
         self.assertIn('c.card_kind === "plan_card"', app_js)
         self.assertIn("openWidePlanModal", app_js)
+        # Right sidebar puts Plan tab before Files tab
+        self.assertLess(html.index('id="rtab-btn-plan"'), html.index('id="rtab-btn-files"'))
+
+    def test_06_open_html_in_browser_guard_and_fallback(self) -> None:
+        from unittest import mock
+        import server as srv_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = pathlib.Path(tmp) / "data"
+            ws_dir = pathlib.Path(tmp) / "ws"
+            (ws_dir / "game").mkdir(parents=True)
+            html_fp = ws_dir / "game" / "index.html"
+            html_fp.write_text("<!doctype html><title>Demo</title>", encoding="utf-8")
+            (ws_dir / "run.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+            srv = srv_mod.V5AppServer(data_dir, auto_scan_on_boot=False)
+            try:
+                grp = srv.db.create_group({"name": "HTML打开测试", "goal": "测试", "folder_path": str(ws_dir)})
+                with mock.patch.object(srv_mod, "_open_html_in_os_browser", return_value=(True, "")) as m_open:
+                    # Basename fallback finds game/index.html
+                    code, resp = asyncio.run(
+                        srv.route_api("POST", f"/api/groups/{grp['id']}/open-browser", {}, {"path": "index.html"})
+                    )
+                    self.assertEqual(code, 200)
+                    self.assertTrue(resp["ok"])
+                    self.assertEqual(resp["rel_path"], "game/index.html")
+                    m_open.assert_called_once()
+                    # Non-HTML file is rejected
+                    code_sh, resp_sh = asyncio.run(
+                        srv.route_api("POST", f"/api/groups/{grp['id']}/open-browser", {}, {"path": "run.sh"})
+                    )
+                    self.assertEqual(code_sh, 400)
+                    self.assertFalse(resp_sh["ok"])
+                    # Traversal outside workspace is rejected
+                    code_tr, resp_tr = asyncio.run(
+                        srv.route_api("POST", f"/api/groups/{grp['id']}/open-browser", {}, {"path": "../outside.html"})
+                    )
+                    self.assertEqual(code_tr, 400)
+                    self.assertFalse(resp_tr["ok"])
+            finally:
+                srv.db.close()
 
 
 if __name__ == "__main__":

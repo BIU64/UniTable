@@ -138,23 +138,83 @@ def _extract_host_from_header(val: str, *, is_origin: bool = False) -> tuple[str
         return "", ""
 
 
-def _open_in_os_file_manager(target_path: str) -> bool:
+def _open_in_os_file_manager(target_path: str) -> tuple[bool, str]:
     """Open a local folder in macOS Finder / Linux file manager / Windows Explorer."""
-    norm = str(pathlib.Path(target_path).expanduser().resolve())
+    norm_path = pathlib.Path(target_path).expanduser().resolve()
+    if not norm_path.exists():
+        return False, "目标文件夹不存在"
+    norm = str(norm_path)
     try:
         if sys.platform == "darwin":
             subprocess.Popen(["open", norm], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return True
+            return True, ""
         if sys.platform == "win32":
             os.startfile(norm)  # type: ignore[attr-defined]
-            return True
+            return True, ""
         opener = shutil.which("xdg-open")
         if opener:
             subprocess.Popen([opener, norm], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return True
-    except Exception:
-        pass
-    return False
+            return True, ""
+        return False, "未找到可用的系统文件管理器打开命令"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _resolve_workspace_html_file(folder_path: str, rel_path: str) -> tuple[pathlib.Path | None, str]:
+    """Resolve an .html/.htm file safely inside the group workspace (with bounded basename fallback)."""
+    rel_clean = str(rel_path or "").strip().lstrip("/")
+    if not rel_clean:
+        return None, "缺少文件路径"
+    root_dir = pathlib.Path(folder_path).expanduser().resolve()
+    if not root_dir.exists() or not root_dir.is_dir():
+        return None, "项目文件夹不存在"
+    direct = (root_dir / rel_clean).resolve()
+    if direct.is_relative_to(root_dir) and direct.exists() and direct.is_file():
+        if direct.suffix.lower() not in {".html", ".htm"}:
+            return None, "仅支持用浏览器直接打开 HTML 文件"
+        return direct, ""
+    if pathlib.Path(rel_clean).suffix.lower() not in {".html", ".htm"}:
+        return None, "仅支持用浏览器直接打开 HTML 文件"
+    skip_dirs = {".git", "node_modules", ".unitable", "__pycache__", ".venv", "venv"}
+    norm_want = rel_clean.replace("\\", "/")
+    want_name = pathlib.Path(norm_want).name.lower()
+    matches: list[pathlib.Path] = []
+    scanned = 0
+    for cur_root, dirs, files in os.walk(root_dir):
+        dirs[:] = [d for d in dirs if d not in skip_dirs]
+        for fn in files:
+            scanned += 1
+            if scanned > 3000:
+                break
+            if fn.lower() != want_name:
+                continue
+            cand = (pathlib.Path(cur_root) / fn).resolve()
+            if not cand.is_relative_to(root_dir) or not cand.is_file():
+                continue
+            rel_cand = cand.relative_to(root_dir).as_posix()
+            if rel_cand == norm_want or rel_cand.endswith("/" + norm_want) or "/" not in norm_want:
+                matches.append(cand)
+        if scanned > 3000:
+            break
+    if not matches:
+        return None, f"未在项目文件夹中找到 {rel_clean}"
+    matches.sort(key=lambda p: (len(p.relative_to(root_dir).parts), len(p.as_posix())))
+    return matches[0], ""
+
+
+def _open_html_in_os_browser(target: pathlib.Path) -> tuple[bool, str]:
+    """Open a local workspace HTML file directly in the user's default web browser."""
+    try:
+        uri = target.resolve().as_uri()
+        ok = webbrowser.open(uri, new=2)
+        if ok:
+            return True, ""
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True, ""
+        return False, "未能唤起系统默认浏览器"
+    except Exception as exc:
+        return False, str(exc)
 
 
 def _open_macos_app_if_available(app_name: str) -> bool:
@@ -1897,6 +1957,18 @@ class V5AppServer:
                 if not ok_open:
                     return 400, {"ok": False, "error": err_open or "无法打开系统文件管理器"}
                 return 200, {"ok": True}
+
+            if len(segs) == 4 and segs[3] == "open-browser" and method == "POST":
+                rel_req = str(body.get("path") or body.get("rel_path") or "").strip()
+                folder_p = str(grp.get("folder_path") or "")
+                target_file, err_res = _resolve_workspace_html_file(folder_p, rel_req)
+                if not target_file:
+                    return 400, {"ok": False, "error": err_res or "未找到可打开的 HTML 文件"}
+                ok_open, err_open = _open_html_in_os_browser(target_file)
+                if not ok_open:
+                    return 500, {"ok": False, "error": err_open or "无法用浏览器打开该文件"}
+                rel_norm = target_file.relative_to(pathlib.Path(folder_p).expanduser().resolve()).as_posix()
+                return 200, {"ok": True, "rel_path": rel_norm, "url": target_file.as_uri()}
 
             if len(segs) == 4 and segs[3] == "export" and method == "GET":
                 msgs = self.db.list_messages(gid)

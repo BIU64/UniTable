@@ -17,7 +17,8 @@
     activeGroupId: "",
     pinnedWhileViewingId: "", // U-14: steady-while-viewing anti-jump lock
     rightCollapsed: false,
-    rightGroupTab: "files", // "files" | "plan" | "gsettings"
+    rightGroupTab: "plan", // "plan" | "files" | "gsettings"
+    sideExpandedSubIds: new Set(),
     fileSourceMode: "group", // "group" | "tree" | "wiki" | "copies"
     fileViewerMode: "read", // "read" | "diff"
     activeFilePath: "",
@@ -1517,7 +1518,8 @@
         activeAnchor = null;
       }
       pendingAnchor = anchor;
-      const rawDelay = Number(anchor.getAttribute("data-tip-delay"));
+      const rawDelayAttr = anchor.getAttribute("data-tip-delay");
+      const rawDelay = rawDelayAttr !== null && rawDelayAttr !== "" ? Number(rawDelayAttr) : NaN;
       const baseDelayMs = Number.isFinite(rawDelay) && rawDelay >= 0 ? rawDelay : DEFAULT_DELAY_MS;
       const delayMs = isWarmGroupSwitch ? WARM_SWITCH_DELAY_MS : baseDelayMs;
       showTimer = setTimeout(() => {
@@ -1796,6 +1798,27 @@
 
   function isAudioFilePath(fp) {
     return AUDIO_EXT_RE.test(String(fp || "").trim());
+  }
+
+  function isHtmlFilePath(fp) {
+    return /\.html?$/i.test(String(fp || "").replace(/（[^）]*）$/g, "").trim());
+  }
+
+  async function openHtmlFileInBrowser(relPath, gid = "") {
+    const groupId = gid || STATE.activeGroupId;
+    const clean = String(relPath || "").replace(/（[^）]*）$/g, "").trim();
+    if (!groupId || !clean) return;
+    try {
+      const res = await api(`/api/groups/${encodeURIComponent(groupId)}/open-browser`, {
+        method: "POST",
+        body: { path: clean },
+      });
+      if (res && res.ok) {
+        toast(`已在浏览器中打开 ${res.rel_path || clean}`);
+      }
+    } catch (err) {
+      toast((err && err.message) || `无法用浏览器打开 ${clean}`);
+    }
   }
 
   function formatByteSize(bytes) {
@@ -3762,7 +3785,7 @@
     STATE.mdExternalUpdated = false;
     STATE.fileViewerMode = "read";
     STATE.fileSourceMode = "group";
-    STATE.rightGroupTab = "files";
+    STATE.rightGroupTab = "plan";
     const wideDlg = $("#wide-doc-dialog");
     if (wideDlg && wideDlg.open) closeModal("wide-doc-dialog");
     const cPop = $("#inline-comment-popover");
@@ -3772,12 +3795,12 @@
       } catch (_e) {}
     }
     $$('#right-group-pane [role="tab"]').forEach((t) => {
-      const active = t.dataset.rtab === "files";
+      const active = t.dataset.rtab === "plan";
       t.classList.toggle("active", active);
       t.setAttribute("aria-selected", active ? "true" : "false");
     });
-    if ($("#rtab-files")) $("#rtab-files").hidden = false;
-    if ($("#rtab-plan")) $("#rtab-plan").hidden = true;
+    if ($("#rtab-plan")) $("#rtab-plan").hidden = false;
+    if ($("#rtab-files")) $("#rtab-files").hidden = true;
     if ($("#rtab-gsettings")) $("#rtab-gsettings").hidden = true;
     renderFileViewerPane();
   }
@@ -8386,6 +8409,13 @@
             chip.type = "button";
             chip.className = "file-chip-btn icon-start";
             chip.textContent = clean.split("/").pop() || clean;
+            if (isHtmlFilePath(clean)) {
+              chip.setAttribute("data-tip", `单击在右侧查看源码，双击直接用浏览器打开：${clean}`);
+              chip.addEventListener("dblclick", (ev) => {
+                ev.stopPropagation();
+                openHtmlFileInBrowser(clean, g.id);
+              });
+            }
             chip.addEventListener("click", () => {
               STATE.rightCollapsed = false;
               switchRightGroupTab("files");
@@ -8483,7 +8513,14 @@
             const chip = document.createElement("button");
             chip.type = "button";
             chip.className = "file-chip-btn icon-start";
-            chip.textContent = isMd ? `${fp}（点此排版阅读）` : isMediaOrOut ? `${fp}（点此查看生成文件）` : `${fp}（点此看改动对比）`;
+            chip.textContent = isMd ? `${fp}（点此排版阅读）` : isHtmlFilePath(fp) ? `${fp}（单击查看 / 双击浏览器打开）` : isMediaOrOut ? `${fp}（点此查看生成文件）` : `${fp}（点此看改动对比）`;
+            if (isHtmlFilePath(fp)) {
+              chip.setAttribute("data-tip", `单击在右侧查看源码，双击直接用浏览器打开：${fp}`);
+              chip.addEventListener("dblclick", (ev) => {
+                ev.stopPropagation();
+                openHtmlFileInBrowser(fp, m.group_id || STATE.activeGroupId);
+              });
+            }
             chip.addEventListener("click", () => {
               STATE.rightCollapsed = false;
               switchRightGroupTab("files");
@@ -9800,12 +9837,18 @@
       const matchedFile = resolveFileMatch(raw);
       if (matchedFile) {
         const isMd = /\.(md|markdown)$/i.test(matchedFile);
+        const isHtml = isHtmlFilePath(matchedFile);
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "inline-ref-chip is-file";
+        btn.className = `inline-ref-chip is-file${isHtml ? " is-html" : ""}`;
         btn.textContent = raw;
         btn.dataset.refEnhanced = "1";
-        btn.setAttribute("data-tip", `点击在右侧查看文件：${matchedFile}`);
+        btn.setAttribute(
+          "data-tip",
+          isHtml
+            ? `单击在右侧查看源码，双击直接用浏览器打开：${matchedFile}`
+            : `点击在右侧查看文件：${matchedFile}`
+        );
         btn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           STATE.rightCollapsed = false;
@@ -9813,6 +9856,13 @@
           switchRightGroupTab("files");
           loadAndShowFile(matchedFile, isMd ? "read" : STATE.fileViewerMode);
         });
+        if (isHtml) {
+          btn.addEventListener("dblclick", (ev) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+            openHtmlFileInBrowser(matchedFile, g.id);
+          });
+        }
         codeEl.replaceWith(btn);
       }
     });
@@ -12996,6 +13046,13 @@
             <span class="agent-meta-muted">${esc(it.badge || "")} · ${esc(it.member_name || "")}</span>
           `;
           btn.addEventListener("click", () => loadAndShowFile(it.rel_path, it.is_public_log ? "read" : STATE.fileViewerMode));
+          if (isHtmlFilePath(it.rel_path)) {
+            btn.setAttribute("data-tip", `单击右侧查看，双击直接用浏览器打开：${it.rel_path}`);
+            btn.addEventListener("dblclick", (ev) => {
+              ev.stopPropagation();
+              openHtmlFileInBrowser(it.rel_path, g.id);
+            });
+          }
           listBox.appendChild(btn);
         });
       }
@@ -13080,6 +13137,13 @@
                 <span class="agent-meta-muted">${esc(n.badge || "")}${n.by_who ? " · " + esc(n.by_who) : ""}</span>
               `;
               b.addEventListener("click", () => loadAndShowFile(n.rel_path, STATE.fileViewerMode));
+              if (isHtmlFilePath(n.rel_path)) {
+                b.setAttribute("data-tip", `单击右侧查看，双击直接用浏览器打开：${n.rel_path}`);
+                b.addEventListener("dblclick", (ev) => {
+                  ev.stopPropagation();
+                  openHtmlFileInBrowser(n.rel_path, g.id);
+                });
+              }
               frag.appendChild(b);
             }
           });
@@ -14426,6 +14490,7 @@
     }
     $("#btn-vmode-diff").classList.toggle("active", STATE.fileViewerMode === "diff");
     const wideBtn = $("#btn-open-wide-reader");
+    const htmlBrowserBtn = $("#btn-open-html-browser");
     const editMdBtn = $("#btn-edit-md-file");
     const body = $("#file-viewer-body");
     const restoreBtn = $("#btn-restore-snapshot");
@@ -14435,6 +14500,7 @@
       syncMdDirtyBadges();
       restoreBtn.hidden = true;
       if (wideBtn) wideBtn.hidden = true;
+      if (htmlBrowserBtn) htmlBrowserBtn.hidden = true;
       if (editMdBtn) editMdBtn.hidden = true;
       body.classList.remove("is-rich-doc");
       body.innerHTML = `<div class="empty-hint">点击上方任意文件或群聊中的文件标签即可在这里阅读或对比修改前后内容。</div>`;
@@ -14442,6 +14508,9 @@
     }
 
     $("#viewer-filename").textContent = d.rel_path;
+    if (htmlBrowserBtn) {
+      htmlBrowserBtn.hidden = !d.exists || !isHtmlFilePath(d.rel_path);
+    }
     const canEdit = canEditActiveMarkdownFile();
     if (!canEdit && STATE.mdEditing) {
       resetMdEditorState();
@@ -14833,6 +14902,8 @@
             b.description ? `说明：${b.description}` : "",
           ].filter(Boolean);
           row.setAttribute("data-tip", tipLines.join("\n"));
+          row.setAttribute("data-tip-delay", "550");
+          row.setAttribute("data-tip-side", "left");
           row.innerHTML = `
             <span class="plan-side-dot is-backlog" aria-hidden="true"></span>
             <span class="plan-side-title">${esc(b.title)}</span>
@@ -14879,7 +14950,9 @@
         l2Visible.forEach((t) => {
           const row = document.createElement("div");
           row.className = "plan-side-compact-row";
-          const l3Cnt = Array.isArray(t.children) ? t.children.length : 0;
+          const l3List = Array.isArray(t.children) ? t.children : [];
+          const l3Cnt = l3List.length;
+          const isSideSubOpen = l3Cnt > 0 && STATE.sideExpandedSubIds.has(t.id);
           const stKey = t.status || "todo";
           const unmetDeps = Array.isArray(t.unmet_dependencies) ? t.unmet_dependencies : [];
           const tipLines = [
@@ -14890,8 +14963,10 @@
             t.criteria ? `验收：${t.criteria}` : "",
           ].filter(Boolean);
           row.setAttribute("data-tip", tipLines.join("\n"));
+          row.setAttribute("data-tip-delay", "550");
           row.setAttribute("data-tip-side", "left");
           row.innerHTML = `
+            ${l3Cnt > 0 ? `<button type="button" class="plan-side-sub-toggle st-sub-toggle" aria-expanded="${isSideSubOpen}" title="${isSideSubOpen ? "收起三级细节" : `展开 ${l3Cnt} 项三级细节`}">${isSideSubOpen ? "▾" : "▸"}</button>` : ""}
             <button type="button" class="plan-side-st-dot is-${esc(stKey)} st-cycle" aria-label="切换任务状态" title="点击切换状态（当前：${esc(stLabelMap[stKey] || stKey)}）" ${isArch ? "disabled" : ""}></button>
             <span class="plan-side-title${stKey === "done" ? " is-done" : ""}">${esc(t.title)}</span>
             ${unmetDeps.length ? `<span class="plan-side-dep-dot" title="等待前置任务完成">⏳</span>` : ""}
@@ -14899,6 +14974,12 @@
             ${t.assignee_name ? `<span class="plan-side-who">${esc(t.assignee_name)}</span>` : ""}
             ${t.importance === "critical" || t.importance === "high" ? `<span class="plan-side-imp-dot is-${esc(t.importance)}" title="${esc(impLabelMap[t.importance])}"></span>` : ""}
           `;
+          $(".st-sub-toggle", row)?.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (STATE.sideExpandedSubIds.has(t.id)) STATE.sideExpandedSubIds.delete(t.id);
+            else STATE.sideExpandedSubIds.add(t.id);
+            renderGroupPlanTab();
+          });
           $(".st-cycle", row)?.addEventListener("click", async (ev) => {
             ev.stopPropagation();
             const order = ["todo", "doing", "done"];
@@ -14913,6 +14994,38 @@
             openWidePlanModal({ view: "tree", focusItemId: t.id });
           });
           tBox.appendChild(row);
+          if (isSideSubOpen) {
+            const subWrap = document.createElement("div");
+            subWrap.className = "plan-side-l3-list";
+            l3List.forEach((sub) => {
+              const subSt = sub.status || "todo";
+              const sRow = document.createElement("div");
+              sRow.className = "plan-side-l3-row";
+              sRow.setAttribute("data-tip", `${sub.title}\n状态：${stLabelMap[subSt] || subSt}${sub.assignee_name ? ` · 执行：${sub.assignee_name}` : ""}`);
+              sRow.setAttribute("data-tip-delay", "550");
+              sRow.setAttribute("data-tip-side", "left");
+              sRow.innerHTML = `
+                <button type="button" class="plan-side-st-dot is-${esc(subSt)} st-sub-cycle" ${isArch ? "disabled" : ""} aria-label="切换细节状态"></button>
+                <span class="plan-side-title${subSt === "done" ? " is-done" : ""}">${esc(sub.title)}</span>
+              `;
+              $(".st-sub-cycle", sRow)?.addEventListener("click", async (ev) => {
+                ev.stopPropagation();
+                const order = ["todo", "doing", "done"];
+                const nextSt = order[(order.indexOf(subSt) + 1) % order.length];
+                await api(`/api/groups/${g.id}/plan/items/${encodeURIComponent(sub.id)}`, {
+                  method: "PATCH",
+                  body: { status: nextSt, reason: "用户在右侧栏切换三级细节状态" },
+                });
+              });
+              sRow.addEventListener("click", (ev) => {
+                if (ev.target.closest("button")) return;
+                WIDE_PLAN_STATE.expandedSubIds.add(t.id);
+                openWidePlanModal({ view: "tree", focusItemId: sub.id });
+              });
+              subWrap.appendChild(sRow);
+            });
+            tBox.appendChild(subWrap);
+          }
         });
         pBox.appendChild(det);
       });
@@ -15552,13 +15665,9 @@
                 ].filter(Boolean).join("\n");
 
                 rowWrap.innerHTML = `
-                  <div class="notion-table-row notion-row-shell" data-tip="${esc(tipFull)}">
+                  <div class="notion-table-row notion-row-shell" data-tip="${esc(tipFull)}" data-tip-delay="550">
                     ${isArch ? `<span class="notion-plus-spacer"></span>` : `<button type="button" class="notion-row-plus wp-insert-l2-below" title="在此行下方插入空白任务" aria-label="在下方新建任务">+</button>`}
-                    ${
-                      l3List.length > 0
-                        ? `<button type="button" class="notion-chev-btn wp-toggle-l3" title="${isSubOpen ? "收起三级细节" : `展开 ${l3List.length} 项三级细节`}">${isSubOpen ? "▾" : "▸"}<span class="mcard-meta" style="font-size:0.65rem">${l3List.length}</span></button>`
-                        : `<span class="notion-tier-dot is-l2" title="二级任务 #${tIdx + 1}"></span>`
-                    }
+                    <button type="button" class="notion-chev-btn wp-toggle-l3${l3List.length === 0 ? " is-empty" : ""}" aria-expanded="${isSubOpen}" title="${isSubOpen ? "收起三级细节" : l3List.length > 0 ? `展开 ${l3List.length} 项三级细节` : "展开 / 添加三级细节"}">${isSubOpen ? "▾" : "▸"}${l3List.length > 0 ? `<span class="mcard-meta" style="font-size:0.65rem">${l3List.length}</span>` : ""}</button>
                     <span class="notion-row-title wp-l2-title${t.status === "done" ? " is-done" : ""}" title="双击直接行内改名">${esc(t.title)}</span>
                     ${t.pending_change ? `<span class="sw-quota-pill is-warn">待审</span>` : ""}
                     ${depBadgeHtml}
@@ -15588,8 +15697,23 @@
                 });
                 $(".wp-toggle-l3", rowWrap)?.addEventListener("click", (ev) => {
                   ev.stopPropagation();
-                  if (WIDE_PLAN_STATE.expandedSubIds.has(t.id)) WIDE_PLAN_STATE.expandedSubIds.delete(t.id);
-                  else WIDE_PLAN_STATE.expandedSubIds.add(t.id);
+                  if (WIDE_PLAN_STATE.expandedSubIds.has(t.id)) {
+                    WIDE_PLAN_STATE.expandedSubIds.delete(t.id);
+                    if (WIDE_PLAN_STATE.inlineInsert && WIDE_PLAN_STATE.inlineInsert.parentId === t.id) {
+                      WIDE_PLAN_STATE.inlineInsert = null;
+                    }
+                  } else {
+                    WIDE_PLAN_STATE.expandedSubIds.add(t.id);
+                    if (l3List.length === 0 && !isArch) {
+                      WIDE_PLAN_STATE.inlineInsert = {
+                        bucket: "plan",
+                        parentId: t.id,
+                        afterItemId: "",
+                        depth: 3,
+                        defaultAssignee: t.assignee_name || "",
+                      };
+                    }
+                  }
                   renderWidePlanModal();
                 });
                 $(".wp-l2-title", rowWrap)?.addEventListener("dblclick", (ev) => {
@@ -15628,20 +15752,30 @@
                   renderWidePlanModal();
                 });
 
-                // Level-3 key detail sub-tasks (collapsible!)
-                if (isSubOpen && (l3List.length > 0 || (WIDE_PLAN_STATE.inlineInsert && WIDE_PLAN_STATE.inlineInsert.parentId === t.id))) {
+                // Level-3 key detail sub-tasks (always expandable, with inline creator!)
+                if (isSubOpen) {
                   const subBox = document.createElement("div");
                   subBox.className = "wplan-sub-list";
-                  if (WIDE_PLAN_STATE.inlineInsert && WIDE_PLAN_STATE.inlineInsert.parentId === t.id && !WIDE_PLAN_STATE.inlineInsert.afterItemId) {
+                  const insertingHere = Boolean(WIDE_PLAN_STATE.inlineInsert && WIDE_PLAN_STATE.inlineInsert.parentId === t.id);
+                  if (insertingHere && !WIDE_PLAN_STATE.inlineInsert.afterItemId) {
                     subBox.appendChild(buildInlineBlankRow(WIDE_PLAN_STATE.inlineInsert));
                   }
                   l3List.forEach((sub) => {
                     const sRow = document.createElement("div");
                     sRow.className = `wplan-sub-row notion-row-shell${WIDE_PLAN_STATE.selectedItemId === sub.id ? " is-selected" : ""}`;
+                    const subTip = [
+                      sub.title,
+                      `层级：三级关键细节 · 状态：${stLabelMap[sub.status || "todo"] || sub.status || "待开始"}`,
+                      sub.assignee_name ? `执行：${sub.assignee_name}` : "",
+                      sub.criteria ? `验收：${sub.criteria}` : "",
+                    ].filter(Boolean).join("\n");
+                    sRow.setAttribute("data-tip", subTip);
+                    sRow.setAttribute("data-tip-delay", "550");
                     sRow.innerHTML = `
                       <div class="inline-btns" style="gap:6px;min-width:0;flex:1">
                         ${isArch ? `<span class="notion-plus-spacer"></span>` : `<button type="button" class="notion-row-plus wp-insert-l3-below" title="在下方插入空白细节子项" aria-label="在下方新建细节">+</button>`}
                         <button type="button" class="plan-side-st-dot is-${esc(sub.status || "todo")} wp-sub-cycle" title="点击切换状态" ${isArch ? "disabled" : ""}></button>
+                        <span class="plan-tier-badge is-l3" style="font-size:0.64rem;padding:1px 5px">三级</span>
                         <span class="notion-row-title wp-l3-title${sub.status === "done" ? " is-done" : ""}" title="双击行内改名">${esc(sub.title)}</span>
                       </div>
                       <button type="button" class="ghost-xs-btn wp-sub-sel">详情</button>
@@ -15678,10 +15812,29 @@
                     });
                     subBox.appendChild(sRow);
 
-                    if (WIDE_PLAN_STATE.inlineInsert && WIDE_PLAN_STATE.inlineInsert.parentId === t.id && WIDE_PLAN_STATE.inlineInsert.afterItemId === sub.id) {
+                    if (insertingHere && WIDE_PLAN_STATE.inlineInsert.afterItemId === sub.id) {
                       subBox.appendChild(buildInlineBlankRow(WIDE_PLAN_STATE.inlineInsert));
                     }
                   });
+                  if (!isArch && !insertingHere) {
+                    const ghostAdd = document.createElement("button");
+                    ghostAdd.type = "button";
+                    ghostAdd.className = "notion-add-l3-ghost";
+                    ghostAdd.textContent = "+ 添加三级细节…";
+                    ghostAdd.addEventListener("click", (ev) => {
+                      ev.stopPropagation();
+                      const lastSub = l3List[l3List.length - 1];
+                      WIDE_PLAN_STATE.inlineInsert = {
+                        bucket: "plan",
+                        parentId: t.id,
+                        afterItemId: lastSub ? lastSub.id : "",
+                        depth: 3,
+                        defaultAssignee: t.assignee_name || "",
+                      };
+                      renderWidePlanModal();
+                    });
+                    subBox.appendChild(ghostAdd);
+                  }
                   rowWrap.appendChild(subBox);
                 }
 
@@ -20169,6 +20322,13 @@
       STATE.fileViewerMode = "diff";
       renderFileViewerPane();
     });
+    if ($("#btn-open-html-browser")) {
+      $("#btn-open-html-browser").addEventListener("click", () => {
+        if (STATE.activeFilePath && isHtmlFilePath(STATE.activeFilePath)) {
+          openHtmlFileInBrowser(STATE.activeFilePath);
+        }
+      });
+    }
     if ($("#btn-open-wide-reader")) {
       $("#btn-open-wide-reader").addEventListener("click", async () => {
         if (STATE.mdLiveDirty && STATE.mdLiveRootEl && !STATE.mdLiveConflict) {

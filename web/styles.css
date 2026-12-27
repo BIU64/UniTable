@@ -11366,10 +11366,10 @@ dialog.modal-dialog[open]::backdrop {
 
 .plan-side-theme {
   border: 1px solid var(--border);
-  border-left: 3px solid #2563eb;
-  border-radius: 8px;
+  border-left: 3.5px solid #3b82f6;
+  border-radius: 9px;
   background: var(--bg-surface);
-  margin-bottom: 6px;
+  margin-bottom: 7px;
   overflow: hidden;
 }
 
@@ -11382,14 +11382,21 @@ dialog.modal-dialog[open]::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  background: var(--bg-subtle);
+  background:
+    linear-gradient(90deg, rgba(59, 130, 246, 0.11) 0%, rgba(59, 130, 246, 0.03) 55%, transparent 100%),
+    var(--bg-subtle);
+  border-bottom: 1px solid transparent;
+}
+
+.plan-side-theme[open] > summary {
+  border-bottom-color: var(--border);
 }
 
 .plan-side-tasks {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 6px 7px;
+  gap: 4px;
+  padding: 6px 6px 6px 7px;
 }
 
 .plan-side-task-row {
@@ -11435,7 +11442,7 @@ dialog.modal-dialog[open]::backdrop {
 
 .wplan-theme-card {
   border: 1px solid var(--border);
-  border-left: 4px solid #2563eb;
+  border-left: 3.5px solid #3b82f6;
   border-radius: 10px;
   background: var(--bg-surface);
   overflow: hidden;
@@ -11447,15 +11454,23 @@ dialog.modal-dialog[open]::backdrop {
   justify-content: space-between;
   gap: 8px;
   padding: 9px 12px;
-  background: var(--bg-subtle);
+  background:
+    linear-gradient(90deg, rgba(59, 130, 246, 0.12) 0%, rgba(59, 130, 246, 0.035) 48%, transparent 100%),
+    var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
   cursor: pointer;
 }
 
+.wplan-theme-card.is-collapsed .wplan-theme-head {
+  border-bottom-color: transparent;
+}
+
 .wplan-theme-body {
-  padding: 8px 10px;
+  padding: 8px 10px 10px 14px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  background: var(--bg-surface);
 }
 
 .wplan-task-row {
@@ -11477,13 +11492,13 @@ dialog.modal-dialog[open]::backdrop {
 }
 
 .wplan-sub-list {
-  margin-left: 14px;
-  padding-left: 10px;
-  border-left: 2px dashed var(--border-strong);
+  margin-left: 22px;
+  padding: 4px 0 2px 12px;
+  border-left: 1.5px solid rgba(217, 119, 6, 0.34);
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 4px;
+  margin-top: 5px;
 }
 
 .wplan-sub-row {
@@ -11491,10 +11506,50 @@ dialog.modal-dialog[open]::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 4px 7px;
+  padding: 5px 8px;
   border-radius: 6px;
-  background: var(--bg-subtle);
-  font-size: 0.75rem;
+  border: 1px solid rgba(217, 119, 6, 0.14);
+  border-left: 2.5px solid #d97706;
+  background:
+    linear-gradient(90deg, rgba(217, 119, 6, 0.07) 0%, rgba(217, 119, 6, 0.02) 45%, transparent 100%),
+    var(--bg-subtle);
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.wplan-sub-row:hover {
+  border-color: rgba(217, 119, 6, 0.32);
+  color: var(--text-main);
+}
+
+.wplan-sub-row.is-selected {
+  border-color: var(--brand-solid);
+  box-shadow: 0 0 0 1px var(--brand-solid);
+  color: var(--text-main);
+}
+
+.wplan-sub-row .notion-row-title {
+  font-weight: 400;
+  color: inherit;
+}
+
+.notion-add-l3-ghost {
+  align-self: flex-start;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  padding: 3px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.notion-add-l3-ghost:hover {
+  color: var(--text-main);
+  border-color: rgba(217, 119, 6, 0.42);
+  background: rgba(217, 119, 6, 0.06);
 }
 
 .wplan-backlog-card {
@@ -11592,17 +11647,81 @@ dialog.modal-dialog[open]::backdrop {
 .plan-side-compact-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-height: 28px;
-  padding: 3px 6px;
+  padding: 3px 7px;
   border-radius: 6px;
+  border: 1px solid transparent;
+  border-left: 2.5px solid #14b8a6;
+  background: linear-gradient(90deg, rgba(20, 184, 166, 0.055) 0%, transparent 45%);
   cursor: pointer;
   font-size: 0.76rem;
-  transition: background 0.12s ease;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.plan-side-compact-row.is-backlog {
+  border-left-color: var(--warn-border);
+  background: linear-gradient(90deg, rgba(217, 119, 6, 0.06) 0%, transparent 45%);
 }
 
 .plan-side-compact-row:hover {
+  background:
+    linear-gradient(90deg, rgba(20, 184, 166, 0.1) 0%, transparent 50%),
+    var(--bg-hover);
+  border-color: var(--border);
+  border-left-color: #14b8a6;
+}
+
+.plan-side-compact-row.is-backlog:hover {
+  border-left-color: var(--warn-border);
+}
+
+.plan-side-sub-toggle {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.66rem;
+  padding: 0 3px;
+  border-radius: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.plan-side-sub-toggle:hover {
   background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.plan-side-l3-list {
+  margin: 2px 0 4px 14px;
+  padding-left: 8px;
+  border-left: 1.5px solid rgba(217, 119, 6, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.plan-side-l3-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border-left: 2px solid #d97706;
+  background: rgba(217, 119, 6, 0.055);
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.plan-side-l3-row:hover {
+  background: rgba(217, 119, 6, 0.11);
+  color: var(--text-main);
 }
 
 .plan-side-title {
@@ -11733,9 +11852,16 @@ dialog.modal-dialog[open]::backdrop {
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
 
+.notion-chev-btn.is-empty {
+  opacity: 0.38;
+}
+
+.notion-row-shell:hover .notion-chev-btn.is-empty,
 .notion-chev-btn:hover {
+  opacity: 1;
   background: var(--bg-hover);
   color: var(--text-main);
 }
@@ -11744,30 +11870,44 @@ dialog.modal-dialog[open]::backdrop {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #0d9488;
+  background: #14b8a6;
   margin: 0 5px;
   flex-shrink: 0;
 }
 
 .notion-task-block {
   border: 1px solid var(--border);
-  border-left: 3px solid #0d9488;
+  border-left: 3px solid #14b8a6;
   border-radius: 8px;
-  background: var(--bg-surface);
-  padding: 5px 8px;
+  background:
+    linear-gradient(90deg, rgba(20, 184, 166, 0.065) 0%, rgba(20, 184, 166, 0.015) 30%, transparent 65%),
+    var(--bg-surface);
+  padding: 6px 9px;
   display: flex;
   flex-direction: column;
   gap: 3px;
-  transition: border-color 0.12s ease, background 0.12s ease;
+  transition: border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
 }
 
 .notion-task-block:hover {
   border-color: var(--border-strong);
+  border-left-color: #14b8a6;
+  background:
+    linear-gradient(90deg, rgba(20, 184, 166, 0.095) 0%, rgba(20, 184, 166, 0.025) 34%, transparent 68%),
+    var(--bg-surface);
 }
 
 .notion-task-block.is-selected {
   border-color: var(--brand-solid);
   box-shadow: 0 0 0 1px var(--brand-solid);
+}
+
+.inline-ref-chip.is-file.is-html {
+  border-color: rgba(59, 130, 246, 0.36);
+}
+
+.inline-ref-chip.is-file.is-html:hover {
+  border-color: #3b82f6;
 }
 
 .notion-table-row,
