@@ -456,6 +456,19 @@
     }
   }
 
+  function syncComposerPlaceholderForChoiceDock(scopeKey, active) {
+    const inp = document.getElementById(scopeKey === "butler" ? "butler-input" : "chat-input");
+    if (!inp) return;
+    if (!inp.dataset.origPlaceholder) {
+      inp.dataset.origPlaceholder = inp.getAttribute("placeholder") || "";
+    }
+    if (active) {
+      inp.setAttribute("placeholder", "上方有待选方案卡片，建议直接在上方点选确认；这里发送的是普通聊天消息…");
+    } else if (inp.dataset.origPlaceholder) {
+      inp.setAttribute("placeholder", inp.dataset.origPlaceholder);
+    }
+  }
+
   function renderChoiceDockForScope(dockEl, scopeKey, allChoiceDescs) {
     const h = host();
     if (!h || !dockEl) return;
@@ -465,6 +478,7 @@
     if (visibleDescs.length === 0) {
       dockEl.hidden = true;
       dockEl.innerHTML = "";
+      syncComposerPlaceholderForChoiceDock(scopeKey, false);
       return;
     }
 
@@ -475,6 +489,7 @@
 
     const cur = visibleDescs[curIdx];
     const isCollapsed = Boolean(CHOICE_DOCK_STATE.collapsedByScope[scopeKey]);
+    syncComposerPlaceholderForChoiceDock(scopeKey, !isCollapsed);
 
     // Preserve active typing / IME composition if background WS refresh re-renders the exact same choice card
     const activeEl = document.activeElement;

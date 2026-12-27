@@ -4326,14 +4326,28 @@
     renderLeftSidebar();
     if (STATE.groupMessages[gid]) {
       renderAll();
+    } else {
+      renderAll();
+      const chatBox = $("#group-chat-scroll");
+      if (chatBox) {
+        chatBox.innerHTML = `<div class="ui-state-box"><p>正在加载「${esc(g ? g.name : "协作组")}」的消息记录…</p></div>`;
+      }
     }
-    const data = await api(`/api/groups/${gid}`);
-    const idx = STATE.groups.findIndex((x) => x.id === gid);
-    if (idx >= 0) STATE.groups[idx] = data.group;
-    STATE.groupMessages[gid] = data.messages || [];
-    STATE.groupFiles[gid] = data.files || { folder_path: "", tree: [], group_files: [], lock: {} };
-    renderAll();
-    CHAT_SCROLL.engage("group");
+    try {
+      const data = await api(`/api/groups/${gid}`);
+      const idx = STATE.groups.findIndex((x) => x.id === gid);
+      if (idx >= 0) STATE.groups[idx] = data.group;
+      STATE.groupMessages[gid] = data.messages || [];
+      STATE.groupFiles[gid] = data.files || { folder_path: "", tree: [], group_files: [], lock: {} };
+      renderAll();
+      CHAT_SCROLL.engage("group");
+    } catch (_err) {
+      const chatBox = $("#group-chat-scroll");
+      if (chatBox && STATE.activeGroupId === gid) {
+        chatBox.innerHTML = `<div class="ui-state-box"><strong>加载协作组记录失败</strong><p>请检查本地服务状态后点击重试。</p><button type="button" class="primary-xs-btn js-grp-retry">重新加载</button></div>`;
+        $(".js-grp-retry", chatBox)?.addEventListener("click", () => switchToGroup(gid));
+      }
+    }
   }
 
   function currentGroup() {
@@ -4437,15 +4451,19 @@
 
     const listEl = $("#active-groups-list");
     listEl.innerHTML = "";
-    topTier.forEach((g) => listEl.appendChild(buildGroupNavRow(g, true)));
-    if (topTier.length > 0 && normalTier.length > 0) {
-      const div = document.createElement("div");
-      div.className = "top-pinned-divider";
-      div.setAttribute("role", "presentation");
-      div.title = "上方为新动态临时置顶协作组";
-      listEl.appendChild(div);
+    if (topTier.length === 0 && normalTier.length === 0) {
+      listEl.innerHTML = `<div class="ui-state-box" style="margin:6px 4px;padding:12px 10px"><strong>暂无协作组</strong><p>点上方「新建协作组」，或先在全局管家说说想法自动组队。</p></div>`;
+    } else {
+      topTier.forEach((g) => listEl.appendChild(buildGroupNavRow(g, true)));
+      if (topTier.length > 0 && normalTier.length > 0) {
+        const div = document.createElement("div");
+        div.className = "top-pinned-divider";
+        div.setAttribute("role", "presentation");
+        div.title = "上方为新动态临时置顶协作组";
+        listEl.appendChild(div);
+      }
+      normalTier.forEach((g) => listEl.appendChild(buildGroupNavRow(g, false)));
     }
-    normalTier.forEach((g) => listEl.appendChild(buildGroupNavRow(g, false)));
 
     const archEl = $("#archived-groups-list");
     archEl.innerHTML = "";
@@ -8237,9 +8255,22 @@
     box.dataset.renderedGroupId = String(g.id);
     box.innerHTML = "";
 
-    msgs.forEach((m) => {
-      box.appendChild(buildGroupMessageRow(g, m));
-    });
+    if (msgs.length === 0) {
+      if (STATE.filterMode !== "all") {
+        box.innerHTML = `<div class="ui-state-box" style="margin:24px auto;max-width:360px"><strong>当前筛选条件下暂无消息</strong><p>可以恢复查看全部群聊记录。</p><button type="button" class="primary-xs-btn js-empty-clear-filter">显示全部消息</button></div>`;
+        $(".js-empty-clear-filter", box)?.addEventListener("click", () => {
+          STATE.filterMode = "all";
+          renderGroupChat(false);
+          renderGroupHeader();
+        });
+      } else {
+        box.innerHTML = `<div class="ui-state-box" style="margin:24px auto;max-width:380px"><strong>协作组已就绪</strong><p>在下方直接说出你的目标或想法，群主会自动梳理计划并协调成员分工。</p></div>`;
+      }
+    } else {
+      msgs.forEach((m) => {
+        box.appendChild(buildGroupMessageRow(g, m));
+      });
+    }
 
     window.UniTableWorkbench?.renderPinnedNeedsMeBar();
     CHAT_SCROLL.afterRebuild("group", scrollSnap, {
@@ -13512,7 +13543,7 @@
   function renderProjectWikiList(listBox, g) {
     const cached = STATE.projectWikis[g.id];
     if (!cached) {
-      listBox.innerHTML = `<div class="empty-hint">正在读取项目百科…</div>`;
+      listBox.innerHTML = `<div class="ui-state-box"><p>正在读取项目百科…</p></div>`;
       loadGroupWikiOverview(g.id, true)
         .then((ov) => {
           if (STATE.activeGroupId === g.id && STATE.fileSourceMode === "wiki") {
@@ -13522,7 +13553,15 @@
             }
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (STATE.activeGroupId === g.id && STATE.fileSourceMode === "wiki") {
+            listBox.innerHTML = `<div class="ui-state-box"><strong>读取项目百科失败</strong><p>请检查本地目录权限或服务连接后重试。</p><button type="button" class="primary-xs-btn js-wiki-retry">重新加载</button></div>`;
+            $(".js-wiki-retry", listBox)?.addEventListener("click", () => {
+              delete STATE.projectWikis[g.id];
+              renderGroupFilesTab();
+            });
+          }
+        });
       return;
     }
 
@@ -13831,8 +13870,13 @@
       renderFileViewerPane();
     } catch (err) {
       clearTimeout(slowTimer);
-      if (bodyEl) bodyEl.classList.remove("is-loading-file");
-      throw err;
+      if (bodyEl) {
+        bodyEl.classList.remove("is-loading-file");
+        bodyEl.innerHTML = `<div class="ui-state-box"><strong>文件读取失败</strong><p>${esc((err && err.message) || "无法加载该文件内容，请重试。")}</p><button type="button" class="primary-xs-btn js-file-retry">重新加载</button></div>`;
+        $(".js-file-retry", bodyEl)?.addEventListener("click", () => loadAndShowFile(relPath, mode));
+      }
+      const fnEl = $("#viewer-filename");
+      if (fnEl) fnEl.textContent = relPath;
     }
   }
 
