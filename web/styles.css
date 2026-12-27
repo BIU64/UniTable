@@ -11237,18 +11237,18 @@ dialog.modal-dialog[open]::backdrop {
 }
 
 .plan-tier-badge.is-l1 {
-  background: rgba(37, 99, 235, 0.14);
-  color: #2563eb;
+  background: rgba(59, 130, 246, 0.16);
+  color: #60a5fa;
 }
 
 .plan-tier-badge.is-l2 {
-  background: rgba(13, 148, 136, 0.14);
-  color: #0d9488;
+  background: rgba(20, 184, 166, 0.16);
+  color: #2dd4bf;
 }
 
 .plan-tier-badge.is-l3 {
-  background: var(--bg-hover);
-  color: var(--text-secondary);
+  background: rgba(217, 119, 6, 0.16);
+  color: #f59e0b;
 }
 
 .plan-tier-badge.is-backlog {
@@ -12022,14 +12022,42 @@ dialog.modal-dialog[open]::backdrop {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 7px 9px;
   border-radius: 8px;
-  border: 1px dashed var(--brand-solid);
-  background: var(--bg-subtle);
+  border: 1px dashed rgba(217, 119, 6, 0.44);
+  border-left: 3px solid #d97706;
+  background:
+    linear-gradient(90deg, rgba(217, 119, 6, 0.11) 0%, rgba(217, 119, 6, 0.035) 55%, transparent 100%),
+    var(--bg-subtle);
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.notion-inline-new-row.is-depth-1 {
+  border-color: rgba(59, 130, 246, 0.48);
+  border-left: 3.5px solid #3b82f6;
+  background:
+    linear-gradient(90deg, rgba(59, 130, 246, 0.15) 0%, rgba(59, 130, 246, 0.045) 52%, transparent 100%),
+    var(--bg-subtle);
+  box-shadow: 0 4px 16px -10px rgba(59, 130, 246, 0.3);
+}
+
+.notion-inline-new-row.is-depth-2 {
+  border-color: rgba(20, 184, 166, 0.48);
+  border-left: 3px solid #14b8a6;
+  background:
+    linear-gradient(90deg, rgba(20, 184, 166, 0.13) 0%, rgba(20, 184, 166, 0.035) 52%, transparent 100%),
+    var(--bg-surface);
+  box-shadow: 0 4px 16px -10px rgba(20, 184, 166, 0.28);
 }
 
 .notion-inline-new-row.is-depth-3 {
-  margin-left: 8px;
+  margin-left: 0;
+  border-color: rgba(217, 119, 6, 0.46);
+  border-left: 2.5px solid #d97706;
+  background:
+    linear-gradient(90deg, rgba(217, 119, 6, 0.12) 0%, rgba(217, 119, 6, 0.035) 55%, transparent 100%),
+    var(--bg-subtle);
+  box-shadow: 0 4px 14px -10px rgba(217, 119, 6, 0.24);
 }
 
 .notion-inline-input,
@@ -12037,11 +12065,72 @@ dialog.modal-dialog[open]::backdrop {
   flex: 1;
   min-width: 120px;
   font-size: 0.8rem;
-  padding: 4px 8px;
+  padding: 5px 9px;
   border-radius: 6px;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-strong);
   background: var(--bg-surface);
   color: var(--text-main);
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.notion-inline-input:focus,
+.notion-inline-input:focus-visible,
+.notion-title-edit-inp:focus,
+.notion-title-edit-inp:focus-visible {
+  outline: none;
+  border-color: rgba(217, 119, 6, 0.65);
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.16);
+}
+
+.notion-inline-new-row.is-depth-1 .notion-inline-input:focus,
+.notion-inline-new-row.is-depth-1 .notion-inline-input:focus-visible {
+  border-color: rgba(96, 165, 250, 0.72);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.18);
+}
+
+.notion-inline-new-row.is-depth-2 .notion-inline-input:focus,
+.notion-inline-new-row.is-depth-2 .notion-inline-input:focus-visible {
+  border-color: rgba(45, 212, 191, 0.72);
+  box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.18);
+}
+
+.notion-inline-new-row.is-depth-3 .notion-inline-input:focus,
+.notion-inline-new-row.is-depth-3 .notion-inline-input:focus-visible {
+  border-color: rgba(245, 158, 11, 0.72);
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.18);
+}
+
+.notion-inline-new-row.is-depth-1 .wp-in-ok {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.48);
+}
+
+.notion-inline-new-row.is-depth-1 .wp-in-ok:hover {
+  background: rgba(59, 130, 246, 0.34);
+}
+
+.notion-inline-new-row.is-depth-2 .wp-in-ok {
+  background: rgba(20, 184, 166, 0.22);
+  color: #5eead4;
+  border: 1px solid rgba(20, 184, 166, 0.48);
+}
+
+.notion-inline-new-row.is-depth-2 .wp-in-ok:hover {
+  background: rgba(20, 184, 166, 0.34);
+}
+
+.notion-inline-new-row.is-depth-3 .wp-in-ok,
+.notion-inline-new-row.is-depth-0 .wp-in-ok {
+  background: rgba(217, 119, 6, 0.22);
+  color: #fcd34d;
+  border: 1px solid rgba(217, 119, 6, 0.48);
+}
+
+.notion-inline-new-row.is-depth-3 .wp-in-ok:hover,
+.notion-inline-new-row.is-depth-0 .wp-in-ok:hover {
+  background: rgba(217, 119, 6, 0.34);
 }
 
 .wplan-dep-chip {
