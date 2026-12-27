@@ -15575,7 +15575,7 @@
 
           const isThemeCollapsed = WIDE_PLAN_STATE.collapsedThemeIds.has(th.id);
           const card = document.createElement("div");
-          card.className = `wplan-theme-card${isThemeCollapsed ? " is-collapsed" : ""}`;
+          card.className = `wplan-theme-card${isThemeCollapsed ? " is-collapsed" : ""}${WIDE_PLAN_STATE.selectedItemId === th.id ? " is-selected" : ""}`;
           card.innerHTML = `
             <div class="wplan-theme-head notion-row-shell">
               <div class="inline-btns" style="gap:6px;min-width:0;flex:1">
