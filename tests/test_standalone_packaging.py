@@ -111,7 +111,10 @@ class TestStandalonePackaging(unittest.TestCase):
             with zipfile.ZipFile(zip_path, "r") as zf:
                 names = set(zf.namelist())
                 self.assertIn("UniTable/FIRST_RUN.txt", names)
+                self.assertIn("UniTable/LICENSE", names)
+                self.assertIn("UniTable/NOTICE", names)
                 self.assertIn("UniTable/UniTable", names)
+                self.assertIn("LicenseRef-MITNC-1.1", zf.read("UniTable/LICENSE").decode("utf-8"))
 
         wf_path = ROOT / ".github" / "workflows" / "release.yml"
         self.assertTrue(wf_path.is_file())

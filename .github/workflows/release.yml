@@ -132,7 +132,7 @@ jobs:
 
           ### First-Time Launch Notice (Unsigned Builds)
 
-          These open-source packages are built transparently via GitHub Actions and are not yet signed with paid Apple or Windows code-signing certificates, so your operating system may show a one-time warning on first launch:
+          These community packages are built transparently via GitHub Actions and are not yet signed with paid Apple or Windows code-signing certificates, so your operating system may show a one-time warning on first launch:
 
           - **macOS**: If macOS reports that the app/files cannot be verified, open Terminal inside the unzipped `UniTable` folder, run:
             ```bash

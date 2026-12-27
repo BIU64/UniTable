@@ -1,6 +1,6 @@
 # UniTable
 
-[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-Zero-2ea44f.svg)](./pyproject.toml)
 
@@ -179,7 +179,7 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 ├── AGENTS.md               # Contributor collaboration & plain-language guidelines
 ├── SECURITY.md             # Security policy and permission boundaries
 ├── CONTRIBUTING.md         # Contribution workflow and local check commands
-└── LICENSE                 # Apache License 2.0
+└── LICENSE                 # MIT + No Capture License (MITNC-1.1)
 ```
 
 ---
@@ -193,4 +193,4 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 
 ## License
 
-Licensed under the [Apache License 2.0](./LICENSE). See [NOTICE](./NOTICE) for attribution and third-party notices.
+Licensed under the [MIT + No Capture License (MITNC-1.1)](./LICENSE) (`LicenseRef-MITNC-1.1`, source-available — not OSI Open Source). Permissive MIT-style rights apply to all non-Excluded parties, including commercial use; all rights (including text and data mining under EU Directive 2019/790 Art. 4(3)) are reserved against Excluded Parties as defined in Section 2 of [LICENSE](./LICENSE). See [NOTICE](./NOTICE) for attribution and third-party notices.

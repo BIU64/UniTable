@@ -63,7 +63,7 @@ def build_first_run_notice(version: str, platform_tag: str) -> str:
         "UniTable opens http://127.0.0.1:8768 automatically in your default browser.\n"
         "Keep the console window open while using UniTable; close it or press Ctrl+C to stop.\n\n"
         "First-Time Launch Notice (Unsigned Community Build):\n"
-        "This open-source build is not yet signed with a paid Apple or Windows code-signing\n"
+        "This community build is not yet signed with a paid Apple or Windows code-signing\n"
         "certificate, so your OS may show a one-time security warning on the first launch:\n\n"
         "- macOS:\n"
         "  If macOS blocks the extracted folder with 'cannot be verified' or 'unidentified developer':\n"
@@ -80,6 +80,10 @@ def build_first_run_notice(version: str, platform_tag: str) -> str:
 
 def write_platform_launchers(bundle_dir: pathlib.Path, version: str, platform_tag: str) -> None:
     (bundle_dir / "FIRST_RUN.txt").write_text(build_first_run_notice(version, platform_tag), encoding="utf-8")
+    for legal_name in ("LICENSE", "NOTICE"):
+        legal_src = ROOT_DIR / legal_name
+        if legal_src.is_file():
+            shutil.copy2(legal_src, bundle_dir / legal_name)
 
     if sys.platform == "darwin":
         cmd = bundle_dir / "Start-UniTable.command"

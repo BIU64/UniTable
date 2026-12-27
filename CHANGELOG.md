@@ -4,6 +4,14 @@ All notable changes to **UniTable** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **External Web Tools category & Shared Chrome Browser Bridge (`unitable/external_web_tools.py`)**: Separated browser-based creative/processing web tools (starting with `Google Flow` and extensible custom web tools) from conversational AI members. Added shared Chrome CDP bridge (`chrome_daily_cdp` via Chrome 144+ `DevToolsActivePort` and shared `local_chrome_cdp` fallback) with strict host/path tab matching, per-group authorization, editable pre-submit confirmation cards, live in-chat `external_job_card` monitoring, non-blocking background polling (`needs_user_action` pause/resume, retry, cancel), automatic deliverable retrieval, Group Owner completion wakeup, and `ext_jobs` / `ext-jobs` gateway & CLI tools.
+
+### Changed
+- **License updated to MIT + No Capture License (`MITNC-1.1`, `LicenseRef-MITNC-1.1`)**: Updated `LICENSE`, `NOTICE`, `README.md`, `pyproject.toml` (PEP 639 metadata), and standalone release bundles (`scripts/build_standalone.py`, `.github/workflows/release.yml`) to the source-available `MITNC-1.1` license. Earlier releases (`v1.0.0` through `v1.3.0`) remain under Apache License 2.0.
+
 ## [1.3.0] - 2026-12-25
 
 ### Added
