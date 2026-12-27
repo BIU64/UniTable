@@ -1043,6 +1043,25 @@
     }
   }
 
+  function promoteToastStackToTopLayer() {
+    const stack = $("#toast-stack");
+    if (!stack || typeof stack.showPopover !== "function") return;
+    if (stack.childElementCount === 0) {
+      if (stack.matches && stack.matches(":popover-open")) {
+        try {
+          stack.hidePopover();
+        } catch (_e) {}
+      }
+      return;
+    }
+    try {
+      if (stack.matches && stack.matches(":popover-open")) {
+        stack.hidePopover();
+      }
+      stack.showPopover();
+    } catch (_e) {}
+  }
+
   function toast(msg, ms = 3400, opts = null) {
     const displayMsg =
       window.UniTableI18n && window.UniTableI18n.getLang() === "en" ? window.UniTableI18n.translate(String(msg ?? "")) : String(msg ?? "");
@@ -1055,6 +1074,14 @@
     const span = document.createElement("span");
     span.textContent = displayMsg;
     el.appendChild(span);
+    const removeToastEl = () => {
+      el.remove();
+      if (stack.childElementCount === 0 && typeof stack.hidePopover === "function") {
+        try {
+          if (stack.matches && stack.matches(":popover-open")) stack.hidePopover();
+        } catch (_e) {}
+      }
+    };
     if (opts && opts.actionLabel && typeof opts.onAction === "function") {
       const actBtn = document.createElement("button");
       actBtn.type = "button";
@@ -1067,7 +1094,7 @@
         try {
           opts.onAction();
         } finally {
-          el.remove();
+          removeToastEl();
         }
       });
       el.appendChild(actBtn);
@@ -1077,9 +1104,10 @@
     closeBtn.className = "toast-close-btn";
     closeBtn.setAttribute("aria-label", window.UniTableI18n ? window.UniTableI18n.t("关闭通知", "Dismiss notification") : "关闭通知");
     closeBtn.textContent = "✕";
-    closeBtn.addEventListener("click", () => el.remove());
+    closeBtn.addEventListener("click", removeToastEl);
     el.appendChild(closeBtn);
     stack.appendChild(el);
+    promoteToastStackToTopLayer();
 
     let timer = null;
     let hovered = false;
@@ -1090,7 +1118,7 @@
           scheduleDismiss(1600);
           return;
         }
-        el.remove();
+        removeToastEl();
       }, delay);
     };
     el.addEventListener("mouseenter", () => (hovered = true));
@@ -1276,9 +1304,65 @@
     return false;
   }
 
+  async function runCardAction(actBox, clickedBtn, opts, asyncFn) {
+    const siblings = actBox ? Array.from(actBox.querySelectorAll("button")) : [];
+    const prevDisabled = new Map(siblings.map((b) => [b, b.disabled]));
+    siblings.forEach((b) => {
+      if (b !== clickedBtn) b.disabled = true;
+    });
+    try {
+      return await runInlineBtnFeedback(
+        clickedBtn,
+        { busyText: "提交中…", doneText: "✓ 已处理", holdMs: 800, ...(opts || {}) },
+        asyncFn
+      );
+    } catch (err) {
+      siblings.forEach((b) => {
+        if (b !== clickedBtn && b.isConnected) b.disabled = Boolean(prevDisabled.get(b));
+      });
+      throw err;
+    } finally {
+      siblings.forEach((b) => {
+        if (b !== clickedBtn && b.isConnected && clickedBtn && clickedBtn.dataset.inlineBusy !== "1") {
+          b.disabled = Boolean(prevDisabled.get(b));
+        }
+      });
+    }
+  }
+
+  function renderCardResultBadgeHtml(card, fallbackOkText = "✓ 已处理", fallbackCancelText = "已跳过") {
+    const isCancel = Boolean(card && card.status === "cancelled");
+    const raw = String((card && card.user_summary) || "").trim();
+    if (isCancel) {
+      const txt = (raw || fallbackCancelText).replace(/^[✓✔]\s*/, "");
+      return `<span class="verify-badge-muted">${esc(txt)}</span>`;
+    }
+    return `<span class="verify-badge-ok">${esc(raw || fallbackOkText)}</span>`;
+  }
+
+  const UNIVERSAL_WIDGET_KINDS = [
+    "choice_card",
+    "form_card",
+    "checklist_card",
+    "matrix_card",
+    "rating_card",
+    "plan_card",
+    "sandbox_preview",
+    "external_send_card",
+    "external_job_card",
+    "action_confirm_card",
+    "diff_review_card",
+    "resource_picker_card",
+    "data_view_card",
+    "snapshot_card",
+  ];
+
   function openModal(id) {
     const dlg = document.getElementById(id);
-    if (dlg && !dlg.open) dlg.showModal();
+    if (dlg && !dlg.open) {
+      dlg.showModal();
+      promoteToastStackToTopLayer();
+    }
   }
 
   function closeModal(id) {
@@ -2818,13 +2902,40 @@
     $("#chk-activity-top").checked = STATE.settings.sort_activity_top !== false;
   }
 
+  let wsBannerGraceTimer = null;
+  let wsHeartbeatTimer = null;
+
+  async function refreshActiveGroupSilent(groupId) {
+    if (!groupId) return;
+    try {
+      const [gRes, fRes] = await Promise.all([
+        api(`/api/groups/${encodeURIComponent(groupId)}`, { silentError: true }),
+        api(`/api/groups/${encodeURIComponent(groupId)}/files`, { silentError: true }),
+      ]);
+      if (gRes && gRes.group) {
+        const idx = STATE.groups.findIndex((x) => x.id === groupId);
+        if (idx >= 0) STATE.groups[idx] = gRes.group;
+        else STATE.groups.unshift(gRes.group);
+      }
+      if (gRes && Array.isArray(gRes.messages)) {
+        STATE.groupMessages[groupId] = gRes.messages;
+      }
+      if (fRes) STATE.groupFiles[groupId] = fRes;
+      if (STATE.view === "group" && STATE.activeGroupId === groupId) {
+        renderGroupHeader();
+        renderGroupChat(false);
+        renderGroupRightPane();
+      }
+    } catch (_err) {}
+  }
+
   async function resyncAfterReconnect() {
     try {
       const data = await api("/api/bootstrap", { silentError: true });
       applyBootstrapData(data);
       renderAll();
       if (STATE.view === "group" && STATE.activeGroupId) {
-        await loadGroup(STATE.activeGroupId).catch(() => {});
+        await refreshActiveGroupSilent(STATE.activeGroupId);
       }
       sendDesktopPresencePing();
     } catch (_err) {
@@ -2893,10 +3004,22 @@
     const ws = new WebSocket(wsUrl);
     STATE.ws = ws;
     ws.onopen = () => {
-      const wasReconnect = wsEverConnected && wsDisconnectedVisible;
+      if (wsBannerGraceTimer) {
+        clearTimeout(wsBannerGraceTimer);
+        wsBannerGraceTimer = null;
+      }
+      const wasReconnect = wsEverConnected;
       wsEverConnected = true;
       wsReconnectAttempts = 0;
       setWsDisconnectBanner(false);
+      if (wsHeartbeatTimer) clearInterval(wsHeartbeatTimer);
+      wsHeartbeatTimer = setInterval(() => {
+        if (STATE.ws && STATE.ws.readyState === WebSocket.OPEN) {
+          try {
+            STATE.ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+          } catch (_e) {}
+        }
+      }, 25000);
       if (wasReconnect) {
         resyncAfterReconnect();
       }
@@ -2913,16 +3036,38 @@
       // handled in onclose
     };
     ws.onclose = () => {
-      if (STATE.authRequired) return;
-      if (wsEverConnected) {
-        setWsDisconnectBanner(true, "实时连接已断开，正在尝试自动重连…");
+      if (wsHeartbeatTimer) {
+        clearInterval(wsHeartbeatTimer);
+        wsHeartbeatTimer = null;
       }
-      const delays = [2200, 4000, 8000, 15000];
+      if (STATE.authRequired) return;
+      if (wsEverConnected && !wsBannerGraceTimer && !wsDisconnectedVisible) {
+        wsBannerGraceTimer = setTimeout(() => {
+          wsBannerGraceTimer = null;
+          if (!STATE.ws || STATE.ws.readyState !== WebSocket.OPEN) {
+            setWsDisconnectBanner(true, "实时连接已断开，正在尝试自动重连…");
+          }
+        }, 1800);
+      }
+      const delays = [1200, 2400, 5000, 10000];
       const delay = delays[Math.min(wsReconnectAttempts, delays.length - 1)];
       wsReconnectAttempts += 1;
       wsReconnectTimer = setTimeout(() => connectWebSocket(false), delay);
     };
   }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && wsEverConnected) {
+      if (!STATE.ws || STATE.ws.readyState === WebSocket.CLOSED || STATE.ws.readyState === WebSocket.CLOSING) {
+        connectWebSocket(true);
+      }
+    }
+  });
+  window.addEventListener("online", () => {
+    if (wsEverConnected && (!STATE.ws || STATE.ws.readyState !== WebSocket.OPEN)) {
+      connectWebSocket(true);
+    }
+  });
 
   function getScrollElForScope(scope) {
     return scope === "butler" ? $("#butler-chat-scroll") : $("#group-chat-scroll");
@@ -3786,6 +3931,16 @@
     STATE.fileViewerMode = "read";
     STATE.fileSourceMode = "group";
     STATE.rightGroupTab = "plan";
+    STATE.planSideFilter = "active";
+    if (STATE.sideExpandedSubIds && typeof STATE.sideExpandedSubIds.clear === "function") {
+      STATE.sideExpandedSubIds.clear();
+    }
+    if (Array.isArray(STATE.attachedFiles)) STATE.attachedFiles = [];
+    if (STATE.selectedForwardTargets && typeof STATE.selectedForwardTargets.clear === "function") {
+      STATE.selectedForwardTargets.clear();
+    }
+    const fQuote = $("#floating-quote-btn");
+    if (fQuote) fQuote.hidden = true;
     const wideDlg = $("#wide-doc-dialog");
     if (wideDlg && wideDlg.open) closeModal("wide-doc-dialog");
     const cPop = $("#inline-comment-popover");
@@ -3802,15 +3957,22 @@
     if ($("#rtab-plan")) $("#rtab-plan").hidden = false;
     if ($("#rtab-files")) $("#rtab-files").hidden = true;
     if ($("#rtab-gsettings")) $("#rtab-gsettings").hidden = true;
+    renderComposerPreviewBar();
     renderFileViewerPane();
   }
 
   function switchSettingsSection(secName) {
     const validSecs = ["models", "agents", "skills", "tools", "memory", "notifications", "system"];
     const clean = validSecs.includes(secName) ? secName : "models";
+    if (clean !== "tools") {
+      window.UniTableWorkbench?.stopWechatQrPolling?.();
+    }
     STATE.activeSettingsSection = clean;
     $$("#settings-stage .settings-nav-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.setsec === clean);
+      const isCur = b.dataset.setsec === clean;
+      b.classList.toggle("active", isCur);
+      if (isCur) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
     });
     validSecs.forEach((k) => {
       const el = $(`#setsec-${k}`);
@@ -3914,6 +4076,7 @@
 
   async function closeSettingsCenter() {
     if (STATE.view !== "settings") return;
+    window.UniTableWorkbench?.stopWechatQrPolling?.();
     if (STATE.dirtyForms.swModels) {
       const ok = await guardUnsavedFormBeforeLeave("swModels", async () => {
         $("#swmgr-right-detail .sw-save-models")?.click();
@@ -4789,23 +4952,28 @@
           }
           const primaryId = chosenIds[0] || "自定义方案";
           const allIds = chosenIds.length ? chosenIds : [primaryId];
-          okB.disabled = true;
-          await onSubmit({
-            card_kind: "choice_card",
-            action: "confirm",
-            selected_id: primaryId,
-            selected_ids: allIds,
-            note: noteTxt,
-          });
+          await runCardAction(actBox, okB, { busyText: "提交中…", doneText: "✓ 已选定" }, () =>
+            onSubmit({
+              card_kind: "choice_card",
+              action: "confirm",
+              selected_id: primaryId,
+              selected_ids: allIds,
+              note: noteTxt,
+            })
+          );
         });
         const cancelB = document.createElement("button");
         cancelB.type = "button";
         cancelB.className = "ghost-sm-btn";
         cancelB.textContent = "暂不决定";
-        cancelB.addEventListener("click", () => onSubmit({ card_kind: "choice_card", action: "cancel" }));
+        cancelB.addEventListener("click", () =>
+          runCardAction(actBox, cancelB, { busyText: "跳过中…", doneText: "已跳过" }, () =>
+            onSubmit({ card_kind: "choice_card", action: "cancel" })
+          )
+        );
         actBox.append(okB, cancelB);
       } else {
-        actBox.innerHTML = `<span class="verify-badge-ok">${esc(c.user_summary || "✓ 已处理")}</span>`;
+        actBox.innerHTML = renderCardResultBadgeHtml(c, "✓ 已处理", "已跳过");
       }
       return wrap;
     }
@@ -4878,18 +5046,23 @@
         okB.type = "button";
         okB.className = "primary-send-btn";
         okB.textContent = c.confirm_label || "确认并继续";
-        okB.addEventListener("click", async () => {
-          okB.disabled = true;
-          await onSubmit({ card_kind: "form_card", action: "confirm", values: curVals });
-        });
+        okB.addEventListener("click", () =>
+          runCardAction(actBox, okB, { busyText: "提交中…", doneText: "✓ 已确认" }, () =>
+            onSubmit({ card_kind: "form_card", action: "confirm", values: curVals })
+          )
+        );
         const cancelB = document.createElement("button");
         cancelB.type = "button";
         cancelB.className = "ghost-sm-btn";
         cancelB.textContent = "暂不执行";
-        cancelB.addEventListener("click", () => onSubmit({ card_kind: "form_card", action: "cancel" }));
+        cancelB.addEventListener("click", () =>
+          runCardAction(actBox, cancelB, { busyText: "取消中…", doneText: "已跳过" }, () =>
+            onSubmit({ card_kind: "form_card", action: "cancel" })
+          )
+        );
         actBox.append(okB, cancelB);
       } else {
-        actBox.innerHTML = `<span class="verify-badge-ok">${esc(c.user_summary || "✓ 已确认参数")}</span>`;
+        actBox.innerHTML = renderCardResultBadgeHtml(c, "✓ 已确认参数", "已暂不执行");
       }
       return wrap;
     }
@@ -4931,18 +5104,23 @@
         okB.type = "button";
         okB.className = "primary-send-btn";
         okB.textContent = c.confirm_label || "确认所选条目";
-        okB.addEventListener("click", async () => {
-          okB.disabled = true;
-          await onSubmit({ card_kind: "checklist_card", action: "confirm", checked_ids: Array.from(checkedSet) });
-        });
+        okB.addEventListener("click", () =>
+          runCardAction(actBox, okB, { busyText: "提交中…", doneText: "✓ 已确认" }, () =>
+            onSubmit({ card_kind: "checklist_card", action: "confirm", checked_ids: Array.from(checkedSet) })
+          )
+        );
         const cancelB = document.createElement("button");
         cancelB.type = "button";
         cancelB.className = "ghost-sm-btn";
         cancelB.textContent = "暂不处理";
-        cancelB.addEventListener("click", () => onSubmit({ card_kind: "checklist_card", action: "cancel" }));
+        cancelB.addEventListener("click", () =>
+          runCardAction(actBox, cancelB, { busyText: "跳过中…", doneText: "已跳过" }, () =>
+            onSubmit({ card_kind: "checklist_card", action: "cancel" })
+          )
+        );
         actBox.append(okB, cancelB);
       } else {
-        actBox.innerHTML = `<span class="verify-badge-ok">${esc(c.user_summary || "✓ 已处理清单")}</span>`;
+        actBox.innerHTML = renderCardResultBadgeHtml(c, "✓ 已处理清单", "已跳过");
       }
       return wrap;
     }
@@ -4989,19 +5167,20 @@
           b.type = "button";
           b.className = col.id === c.recommended_id || col.recommended ? "primary-xs-btn" : "ghost-sm-btn";
           b.textContent = `选用 ${col.label}`;
-          b.addEventListener("click", async () => {
-            b.disabled = true;
-            await onSubmit({
-              card_kind: "matrix_card",
-              action: "confirm",
-              selected_id: col.id,
-              note: ($(".mw-note", wrap) && $(".mw-note", wrap).value.trim()) || "",
-            });
-          });
+          b.addEventListener("click", () =>
+            runCardAction(actBox, b, { busyText: "提交中…", doneText: "✓ 已选定" }, () =>
+              onSubmit({
+                card_kind: "matrix_card",
+                action: "confirm",
+                selected_id: col.id,
+                note: ($(".mw-note", wrap) && $(".mw-note", wrap).value.trim()) || "",
+              })
+            )
+          );
           actBox.appendChild(b);
         });
       } else {
-        actBox.innerHTML = `<span class="verify-badge-ok">${esc(c.user_summary || "✓ 已选定方案")}</span>`;
+        actBox.innerHTML = renderCardResultBadgeHtml(c, "✓ 已选定方案", "已跳过");
       }
       return wrap;
     }
@@ -5040,18 +5219,19 @@
         subB.type = "button";
         subB.className = "primary-xs-btn";
         subB.textContent = "提交评分";
-        subB.addEventListener("click", async () => {
-          subB.disabled = true;
-          await onSubmit({
-            card_kind: "rating_card",
-            action: "confirm",
-            score: curScore,
-            comment: ($(".rw-comment", wrap) && $(".rw-comment", wrap).value.trim()) || "",
-          });
-        });
+        subB.addEventListener("click", () =>
+          runCardAction(actBox, subB, { busyText: "提交中…", doneText: "✓ 已评分" }, () =>
+            onSubmit({
+              card_kind: "rating_card",
+              action: "confirm",
+              score: curScore,
+              comment: ($(".rw-comment", wrap) && $(".rw-comment", wrap).value.trim()) || "",
+            })
+          )
+        );
         actBox.appendChild(subB);
       } else {
-        actBox.innerHTML = `<span class="verify-badge-ok">${esc(c.user_summary || `✓ 已提交 ${curScore}/${maxS} 分`)}</span>`;
+        actBox.innerHTML = renderCardResultBadgeHtml(c, `✓ 已提交 ${curScore}/${maxS} 分`, "已跳过");
       }
       return wrap;
     }
@@ -5363,21 +5543,23 @@
         okB.type = "button";
         okB.className = "primary-xs-btn";
         okB.textContent = "同意变更";
-        okB.addEventListener("click", async () => {
-          okB.disabled = true;
-          await onSubmit({ card_kind: "plan_card", action: "confirm" });
-        });
+        okB.addEventListener("click", () =>
+          runCardAction(actBox, okB, { busyText: "处理中…", doneText: "✓ 已同意" }, () =>
+            onSubmit({ card_kind: "plan_card", action: "confirm" })
+          )
+        );
         const rejB = document.createElement("button");
         rejB.type = "button";
         rejB.className = "ghost-xs-btn";
         rejB.textContent = "退回变更";
-        rejB.addEventListener("click", async () => {
-          rejB.disabled = true;
-          await onSubmit({ card_kind: "plan_card", action: "cancel" });
-        });
+        rejB.addEventListener("click", () =>
+          runCardAction(actBox, rejB, { busyText: "退回中…", doneText: "已退回" }, () =>
+            onSubmit({ card_kind: "plan_card", action: "cancel" })
+          )
+        );
         actBox.append(okB, rejB);
-      } else if (c.user_summary) {
-        actBox.innerHTML = `<span class="verify-badge-ok">${esc(c.user_summary)}</span>`;
+      } else if (c.user_summary || c.status === "cancelled") {
+        actBox.innerHTML = renderCardResultBadgeHtml(c, "✓ 已处理", "已退回变更");
       }
       return details;
     }
@@ -6662,21 +6844,7 @@
       }
     };
 
-    if ([
-      "choice_card",
-      "form_card",
-      "checklist_card",
-      "matrix_card",
-      "rating_card",
-      "sandbox_preview",
-      "external_send_card",
-      "external_job_card",
-      "action_confirm_card",
-      "diff_review_card",
-      "resource_picker_card",
-      "data_view_card",
-      "snapshot_card",
-    ].includes(card.card_kind)) {
+    if (UNIVERSAL_WIDGET_KINDS.includes(card.card_kind)) {
       mountedEl = renderUniversalWidgetCard(
         cardUid,
         card,
@@ -6902,40 +7070,43 @@
           okBtn.type = "button";
           okBtn.className = "primary-send-btn";
           okBtn.textContent = "确认创建并进入该群";
-          okBtn.addEventListener("click", async () => {
-            okBtn.disabled = true;
-            const updatedMembers = members.map((rm, idx) => {
-              const swObj = swById(rm.swId);
-              return {
-                ...rm,
-                swId: rm.swId,
-                model: rm.model || (swObj ? swObj.default_model : ""),
-                effort: rm.effort || "medium",
-                roleTitle: (rm.roleTitle || "").trim(),
-                isOwner: idx === 0 || Boolean(rm.isOwner),
-              };
-            });
-            const res = await api(`/api/butler/cards/${bmsg.id}`, {
-              method: "POST",
-              body: {
-                action: "confirm",
-                group_name: $(".bgc-name", bodyFrag).value.trim(),
-                goal: $(".bgc-goal", bodyFrag).value.trim(),
-                folder_path: $(".bgc-folder", bodyFrag).value.trim(),
-                members: updatedMembers,
-              },
-            });
-            delete STATE.pendingCardDrafts[cardUid];
-            if (res.group) await switchToGroup(res.group.id);
-          });
+          okBtn.addEventListener("click", () =>
+            runCardAction(actBox, okBtn, { busyText: "创建中…", doneText: "✓ 已创建" }, async () => {
+              const updatedMembers = members.map((rm, idx) => {
+                const swObj = swById(rm.swId);
+                return {
+                  ...rm,
+                  swId: rm.swId,
+                  model: rm.model || (swObj ? swObj.default_model : ""),
+                  effort: rm.effort || "medium",
+                  roleTitle: (rm.roleTitle || "").trim(),
+                  isOwner: idx === 0 || Boolean(rm.isOwner),
+                };
+              });
+              const res = await api(`/api/butler/cards/${bmsg.id}`, {
+                method: "POST",
+                body: {
+                  action: "confirm",
+                  group_name: $(".bgc-name", bodyFrag).value.trim(),
+                  goal: $(".bgc-goal", bodyFrag).value.trim(),
+                  folder_path: $(".bgc-folder", bodyFrag).value.trim(),
+                  members: updatedMembers,
+                },
+              });
+              delete STATE.pendingCardDrafts[cardUid];
+              if (res.group) await switchToGroup(res.group.id);
+            })
+          );
           const cancelBtn = document.createElement("button");
           cancelBtn.type = "button";
           cancelBtn.className = "ghost-sm-btn";
           cancelBtn.textContent = "暂不创建";
-          cancelBtn.addEventListener("click", () => {
-            delete STATE.pendingCardDrafts[cardUid];
-            return api(`/api/butler/cards/${bmsg.id}`, { method: "POST", body: { action: "cancel" } });
-          });
+          cancelBtn.addEventListener("click", () =>
+            runCardAction(actBox, cancelBtn, { busyText: "取消中…", doneText: "已取消" }, () => {
+              delete STATE.pendingCardDrafts[cardUid];
+              return api(`/api/butler/cards/${bmsg.id}`, { method: "POST", body: { action: "cancel" } });
+            })
+          );
           actBox.append(okBtn, cancelBtn);
         } else if (card.status === "confirmed" && card.created_group_id && STATE.groups.some((g) => g.id === card.created_group_id)) {
           const jumpBtn = document.createElement("button");
@@ -7006,28 +7177,34 @@
         okBtn.type = "button";
         okBtn.className = "primary-send-btn";
         okBtn.textContent = isModelCard ? "确认写入模型偏好与档案" : "确认写入《我的个人偏好》";
-        okBtn.addEventListener("click", async () => {
-          const chks = $$(".pcc-chk", bodyDiv);
-          const nextItems = items.map((it, i) => ({ ...it, checked: chks[i] ? chks[i].checked : true }));
-          await api(`/api/butler/cards/${bmsg.id}`, {
-            method: "POST",
-            body: { action: "confirm", items: nextItems, summary_after: card.summary_after },
-          });
-          toast(isModelCard ? "已更新模型偏好与注意事项，下一轮调用生效" : "已更新《我的个人偏好》，各组下一轮自动生效");
-        });
+        okBtn.addEventListener("click", () =>
+          runCardAction(actBox, okBtn, { busyText: "写入中…", doneText: "✓ 已写入" }, async () => {
+            const chks = $$(".pcc-chk", bodyDiv);
+            const nextItems = items.map((it, i) => ({ ...it, checked: chks[i] ? chks[i].checked : true }));
+            await api(`/api/butler/cards/${bmsg.id}`, {
+              method: "POST",
+              body: { action: "confirm", items: nextItems, summary_after: card.summary_after },
+            });
+            toast(isModelCard ? "已更新模型偏好与注意事项，下一轮调用生效" : "已更新《我的个人偏好》，各组下一轮自动生效");
+          })
+        );
         const cancelBtn = document.createElement("button");
         cancelBtn.type = "button";
         cancelBtn.className = "ghost-sm-btn";
         cancelBtn.textContent = "暂不修改";
         cancelBtn.addEventListener("click", () =>
-          api(`/api/butler/cards/${bmsg.id}`, { method: "POST", body: { action: "cancel" } })
+          runCardAction(actBox, cancelBtn, { busyText: "取消中…", doneText: "已取消" }, () =>
+            api(`/api/butler/cards/${bmsg.id}`, { method: "POST", body: { action: "cancel" } })
+          )
         );
         actBox.append(okBtn, cancelBtn);
       } else {
         actBox.innerHTML =
           effState.status === "superseded"
             ? `<span class="muted-note">该建议已被后续方案替代</span>`
-            : `<span class="verify-badge-ok">${card.status === "confirmed" ? "✓ 已写入个人偏好（下一轮生效）" : "已取消"}</span>`;
+            : card.status === "confirmed"
+              ? `<span class="verify-badge-ok">✓ 已写入个人偏好（下一轮生效）</span>`
+              : `<span class="verify-badge-muted">已暂不修改</span>`;
       }
       wrap.appendChild(bodyDiv);
       return wrap;
@@ -7068,13 +7245,15 @@
         subBtn.type = "button";
         subBtn.className = "primary-xs-btn";
         subBtn.textContent = "提交评分";
-        subBtn.addEventListener("click", async () => {
-          await api(`/api/butler/cards/${bmsg.id}`, {
-            method: "POST",
-            body: { action: "confirm", score: curScore, comment: $(".sc-comment", bodyDiv).value.trim() },
-          });
-          toast("感谢反馈，全局管家已记录评分");
-        });
+        subBtn.addEventListener("click", () =>
+          runCardAction(actBox, subBtn, { busyText: "提交中…", doneText: "✓ 已评分" }, async () => {
+            await api(`/api/butler/cards/${bmsg.id}`, {
+              method: "POST",
+              body: { action: "confirm", score: curScore, comment: $(".sc-comment", bodyDiv).value.trim() },
+            });
+            toast("感谢反馈，全局管家已记录评分");
+          })
+        );
         actBox.appendChild(subBtn);
       } else {
         actBox.innerHTML = `<span class="verify-badge-ok">✓ 已提交评分：${curScore} / 10 分</span>`;
@@ -8798,21 +8977,7 @@
     };
 
     // Universal Declarative Widgets (`S08-v0.1` + `S15-v0.2` — open to ALL group roles!)
-    if ([
-      "choice_card",
-      "form_card",
-      "checklist_card",
-      "matrix_card",
-      "rating_card",
-      "sandbox_preview",
-      "external_send_card",
-      "external_job_card",
-      "action_confirm_card",
-      "diff_review_card",
-      "resource_picker_card",
-      "data_view_card",
-      "snapshot_card",
-    ].includes(c.card_kind)) {
+    if (UNIVERSAL_WIDGET_KINDS.includes(c.card_kind)) {
       mountedEl = renderUniversalWidgetCard(
         cardUid,
         c,
@@ -9110,20 +9275,21 @@
           okB.type = "button";
           okB.className = "primary-send-btn";
           okB.textContent = "确认分工并开始执行";
-          okB.addEventListener("click", async () => {
-            okB.disabled = true;
-            await api(`/api/groups/${g.id}/cards/${m.id}`, {
-              method: "POST",
-              body: {
-                card_kind: "opening_card",
-                goal: $(".oc-goal", inner).value.trim(),
-                plan: planRows,
-                members: memRows,
-              },
-            });
-            delete STATE.pendingCardDrafts[cardUid];
-            toast("已确认开场规划，写入右侧「规划与共识」并按档位启动");
-          });
+          okB.addEventListener("click", () =>
+            runCardAction(actBox, okB, { busyText: "确认中…", doneText: "✓ 已启动" }, async () => {
+              await api(`/api/groups/${g.id}/cards/${m.id}`, {
+                method: "POST",
+                body: {
+                  card_kind: "opening_card",
+                  goal: $(".oc-goal", inner).value.trim(),
+                  plan: planRows,
+                  members: memRows,
+                },
+              });
+              delete STATE.pendingCardDrafts[cardUid];
+              toast("已确认开场规划，写入右侧「进度与规划」并按档位启动");
+            })
+          );
           actBox.appendChild(okB);
         } else {
           actBox.innerHTML = `<span class="verify-badge-ok">✓ ${c.status === "auto_confirmed" ? "全自动档已直接确认并开工" : "已确认分工并启动"}</span>`;
@@ -9150,7 +9316,7 @@
           <label class="form-field"><span>角色昵称（用于 @ 点名）</span><input type="text" class="amc-name pill-input-sm" value="${esc(c.member_name || "")}" ${isPending ? "" : "disabled"}></label>
           <label class="form-field"><span>一句话主要职责</span><input type="text" class="amc-title pill-input-sm" value="${esc(c.role_title || "")}" ${isPending ? "" : "disabled"}></label>
         </div>
-        <label class="form-field"><span>System Prompt</span><textarea rows="2" class="amc-prompt" ${isPending ? "" : "disabled"}>${esc(c.role_prompt || "")}</textarea></label>
+        <label class="form-field"><span>职责说明</span><textarea rows="2" class="amc-prompt" ${isPending ? "" : "disabled"}>${esc(c.role_prompt || "")}</textarea></label>
         <div class="inline-btns amc-actions"></div>
       `;
       const actBox = $(".amc-actions", wrap);
@@ -9160,29 +9326,35 @@
         okB.className = "primary-xs-btn";
         okB.textContent = "确认加入本组";
         okB.addEventListener("click", () =>
-          api(`/api/groups/${g.id}/cards/${m.id}`, {
-            method: "POST",
-            body: {
-              card_kind: "add_member_card",
-              action: "confirm",
-              name: ($(".amc-name", wrap) && $(".amc-name", wrap).value.trim()) || c.member_name,
-              role_title: $(".amc-title", wrap).value.trim(),
-              role_prompt: $(".amc-prompt", wrap).value.trim(),
-            },
-          })
+          runCardAction(actBox, okB, { busyText: "加入中…", doneText: "✓ 已加入" }, () =>
+            api(`/api/groups/${g.id}/cards/${m.id}`, {
+              method: "POST",
+              body: {
+                card_kind: "add_member_card",
+                action: "confirm",
+                name: ($(".amc-name", wrap) && $(".amc-name", wrap).value.trim()) || c.member_name,
+                role_title: $(".amc-title", wrap).value.trim(),
+                role_prompt: $(".amc-prompt", wrap).value.trim(),
+              },
+            })
+          )
         );
         const cancelB = document.createElement("button");
         cancelB.type = "button";
         cancelB.className = "ghost-xs-btn";
         cancelB.textContent = "取消添加";
         cancelB.addEventListener("click", () =>
-          api(`/api/groups/${g.id}/cards/${m.id}`, { method: "POST", body: { card_kind: "add_member_card", action: "cancel" } })
+          runCardAction(actBox, cancelB, { busyText: "取消中…", doneText: "已取消" }, () =>
+            api(`/api/groups/${g.id}/cards/${m.id}`, { method: "POST", body: { card_kind: "add_member_card", action: "cancel" } })
+          )
         );
         actBox.append(okB, cancelB);
       } else {
-        actBox.innerHTML = `<span class="verify-badge-ok">✓ ${c.status === "cancelled" ? "已取消加入" : "已正式加入本组"}</span>`;
+        actBox.innerHTML =
+          c.status === "cancelled"
+            ? `<span class="verify-badge-muted">已取消加入</span>`
+            : `<span class="verify-badge-ok">✓ 已正式加入本组</span>`;
       }
-      if (c.status && c.status !== "pending") appendCollapseDetailTrigger(wrap, cardUid, rerender);
       return wrap;
     }
 
@@ -9221,21 +9393,22 @@
           b.className = o.id === c.recommended_id ? "primary-xs-btn" : "ghost-sm-btn";
           b.textContent = `选 ${o.label || o.id}`;
           b.addEventListener("click", () =>
-            api(`/api/groups/${g.id}/cards/${m.id}`, {
-              method: "POST",
-              body: {
-                card_kind: "disagree_card",
-                selected_id: o.id,
-                note: ($(".dc-note", wrap) && $(".dc-note", wrap).value.trim()) || "",
-              },
-            })
+            runCardAction(actBox, b, { busyText: "提交中…", doneText: "✓ 已选定" }, () =>
+              api(`/api/groups/${g.id}/cards/${m.id}`, {
+                method: "POST",
+                body: {
+                  card_kind: "disagree_card",
+                  selected_id: o.id,
+                  note: ($(".dc-note", wrap) && $(".dc-note", wrap).value.trim()) || "",
+                },
+              })
+            )
           );
           actBox.appendChild(b);
         });
       } else {
         actBox.innerHTML = `<span class="verify-badge-ok">✓ 已选定方案 ${esc(c.selected_id || "")}${c.status === "auto_decided" ? "（群主按档位代选，可从下方通知撤回）" : ""}</span>`;
       }
-      if (c.status && c.status !== "pending") appendCollapseDetailTrigger(wrap, cardUid, rerender);
       return wrap;
     }
 
@@ -9300,9 +9473,8 @@
         okB.type = "button";
         okB.className = "primary-send-btn";
         okB.textContent = "确认试连并加入本组";
-        okB.addEventListener("click", async () => {
-          okB.disabled = true;
-          try {
+        okB.addEventListener("click", () =>
+          runCardAction(actBox, okB, { busyText: "试连加入中…", doneText: "✓ 已加入" }, async () => {
             await api(`/api/groups/${g.id}/cards/${m.id}`, {
               method: "POST",
               body: {
@@ -9320,22 +9492,24 @@
               },
             });
             toast("新成员已试连并加入本组");
-          } catch (_e) {
-            okB.disabled = false;
-          }
-        });
+          })
+        );
         const cancelB = document.createElement("button");
         cancelB.type = "button";
         cancelB.className = "ghost-sm-btn";
         cancelB.textContent = "暂不添加";
         cancelB.addEventListener("click", () =>
-          api(`/api/groups/${g.id}/cards/${m.id}`, { method: "POST", body: { card_kind: "propose_member_card", action: "cancel" } })
+          runCardAction(actBox, cancelB, { busyText: "取消中…", doneText: "已取消" }, () =>
+            api(`/api/groups/${g.id}/cards/${m.id}`, { method: "POST", body: { card_kind: "propose_member_card", action: "cancel" } })
+          )
         );
         actBox.append(okB, cancelB);
       } else {
-        actBox.innerHTML = `<span class="verify-badge-ok">✓ ${c.status === "cancelled" ? "已取消添加" : `已加入本组（${esc(c.created_member_name || c.added_member_name || c.member_name || "新成员")}）`}</span>`;
+        actBox.innerHTML =
+          c.status === "cancelled"
+            ? `<span class="verify-badge-muted">已暂不添加</span>`
+            : `<span class="verify-badge-ok">✓ 已加入本组（${esc(c.created_member_name || c.added_member_name || c.member_name || "新成员")}）</span>`;
       }
-      if (c.status && c.status !== "pending") appendCollapseDetailTrigger(wrap, cardUid, rerender);
       return wrap;
     }
 
@@ -9367,9 +9541,8 @@
         okB.type = "button";
         okB.className = "primary-send-btn";
         okB.textContent = "确认加入规划";
-        okB.addEventListener("click", async () => {
-          okB.disabled = true;
-          try {
+        okB.addEventListener("click", () =>
+          runCardAction(actBox, okB, { busyText: "加入中…", doneText: "✓ 已加入" }, async () => {
             await api(`/api/groups/${g.id}/cards/${m.id}`, {
               method: "POST",
               body: {
@@ -9384,22 +9557,24 @@
               },
             });
             toast("已将该步骤加入本组规划");
-          } catch (_e) {
-            okB.disabled = false;
-          }
-        });
+          })
+        );
         const cancelB = document.createElement("button");
         cancelB.type = "button";
         cancelB.className = "ghost-sm-btn";
         cancelB.textContent = "暂不加入";
         cancelB.addEventListener("click", () =>
-          api(`/api/groups/${g.id}/cards/${m.id}`, { method: "POST", body: { card_kind: "propose_step_card", action: "cancel" } })
+          runCardAction(actBox, cancelB, { busyText: "取消中…", doneText: "已取消" }, () =>
+            api(`/api/groups/${g.id}/cards/${m.id}`, { method: "POST", body: { card_kind: "propose_step_card", action: "cancel" } })
+          )
         );
         actBox.append(okB, cancelB);
       } else {
-        actBox.innerHTML = `<span class="verify-badge-ok">✓ ${c.status === "cancelled" ? "已取消加入" : "已写入右侧「当前任务规划」"}</span>`;
+        actBox.innerHTML =
+          c.status === "cancelled"
+            ? `<span class="verify-badge-muted">已暂不加入</span>`
+            : `<span class="verify-badge-ok">✓ 已写入右侧「当前任务规划」</span>`;
       }
-      if (c.status && c.status !== "pending") appendCollapseDetailTrigger(wrap, cardUid, rerender);
       return wrap;
     }
 
@@ -15142,7 +15317,7 @@
         WIDE_PLAN_STATE.revisions = Array.isArray(r.revisions) ? r.revisions : [];
       }
     } catch (_e) {}
-    renderPlanTab();
+    renderGroupPlanTab();
     renderWidePlanModal();
   }
 
@@ -19154,24 +19329,40 @@
       if (r.settings) STATE.settings = r.settings;
       toast(enabled ? "已开启每日自动备份" : "已关闭每日自动备份");
     });
-    $("#bk-create", pBk).addEventListener("click", async () => {
-      await api("/api/backups", { method: "POST", body: { label: "手动备份" } });
-      toast("已创建本地数据库备份");
-      await renderGlobalSettingsModal();
-    });
-    $("#bk-clean", pBk).addEventListener("click", async () => {
-      const r = await api("/api/snapshots/cleanup", { method: "POST", body: { days: 7 } });
-      toast(`已清理 ${r.removed || 0} 条过期快照`);
-      await renderGlobalSettingsModal();
-    });
+    $("#bk-create", pBk).addEventListener("click", (ev) =>
+      runInlineBtnFeedback(ev.currentTarget, { busyText: "备份中…", doneText: "✓ 已备份" }, async () => {
+        await api("/api/backups", { method: "POST", body: { label: "手动备份" } });
+        toast("已创建本地数据库备份");
+        await renderGlobalSettingsModal();
+      })
+    );
+    $("#bk-clean", pBk).addEventListener("click", (ev) =>
+      runInlineBtnFeedback(ev.currentTarget, { busyText: "清理中…", doneText: "✓ 已清理" }, async () => {
+        const r = await api("/api/snapshots/cleanup", { method: "POST", body: { days: 7 } });
+        toast(`已清理 ${r.removed || 0} 条过期快照`);
+        await renderGlobalSettingsModal();
+      })
+    );
     $$(".bk-rest", pBk).forEach((btn) => {
       btn.addEventListener("click", async () => {
-        await api("/api/backups/restore", { method: "POST", body: { name: btn.dataset.bname } });
-        toast("已恢复备份，正在刷新页面数据");
-        const boot = await api("/api/bootstrap");
-        STATE.groups = boot.groups || [];
-        STATE.butlerMessages = boot.butler_messages || [];
-        renderAll();
+        const bname = btn.dataset.bname || "";
+        const ans = await showInlineAction({
+          title: `确认恢复备份「${bname}」？`,
+          description: "恢复后将覆盖当前本机数据库中的协作组、聊天记录与设置，建议先新建一份当前备份以防万一。",
+          buttons: [
+            { id: "cancel", label: "取消", cls: "ghost-sm-btn" },
+            { id: "confirm", label: "确认恢复此备份", cls: "danger-sm-btn" },
+          ],
+        });
+        if (ans.choice !== "confirm") return;
+        await runInlineBtnFeedback(btn, { busyText: "恢复中…", doneText: "✓ 已恢复" }, async () => {
+          await api("/api/backups/restore", { method: "POST", body: { name: bname } });
+          toast("已恢复备份，正在刷新页面数据");
+          const boot = await api("/api/bootstrap");
+          STATE.groups = boot.groups || [];
+          STATE.butlerMessages = boot.butler_messages || [];
+          renderAll();
+        });
       });
     });
 
@@ -20408,7 +20599,7 @@
     $$("[data-plan-side-filter]").forEach((btn) => {
       btn.addEventListener("click", () => {
         STATE.planSideFilter = btn.dataset.planSideFilter || "active";
-        renderPlanTab();
+        renderGroupPlanTab();
       });
     });
     const submitQuickBacklog = async () => {

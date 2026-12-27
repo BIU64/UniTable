@@ -683,6 +683,7 @@
         // Disagreement cards stay pending in group consensus until resolved; temporarily tuck to top bar
         CHOICE_DOCK_STATE.dismissedUids.add(cur.uid);
         renderPinnedNeedsMeBar();
+        toast("已暂收到顶部待确认条，可随时点击恢复选择");
         return;
       }
       await withInlineFeedback(skipBtn, { busyText: "跳过中…", doneText: "已跳过", holdMs: 600 }, async () => {
@@ -752,7 +753,7 @@
           syncRowSelectionUI();
         } else if (n === cur.options.length && otherInputEl) {
           ev.preventDefault();
-          selSet.clear();
+          if (!cur.isMulti) selSet.clear();
           selSet.add("__other__");
           syncRowSelectionUI();
           otherInputEl.focus();
@@ -1131,12 +1132,14 @@
               if (r.group) syncUpdatedGroup(r.group);
             });
           });
-          $(".dlv-btn-reopen", row)?.addEventListener("click", async () => {
-            const r = await api(`/api/groups/${g.id}/deliverables`, {
-              method: "POST",
-              body: { id: d.id || d.rel_path, trust_status: "draft" },
+          $(".dlv-btn-reopen", row)?.addEventListener("click", (ev) => {
+            withInlineFeedback(ev.currentTarget, { busyText: "退回中…", doneText: "✓ 已退回", holdMs: 1200 }, async () => {
+              const r = await api(`/api/groups/${g.id}/deliverables`, {
+                method: "POST",
+                body: { id: d.id || d.rel_path, trust_status: "draft" },
+              });
+              if (r.group) syncUpdatedGroup(r.group);
             });
-            if (r.group) syncUpdatedGroup(r.group);
           });
           dlvBox.appendChild(row);
         });
@@ -1179,18 +1182,24 @@
                   </div>`
             }
           `;
-          $(".fup-pause", row)?.addEventListener("click", async () => {
-            const r = await api(`/api/groups/${g.id}/followups/${f.id}`, { method: "PATCH", body: { action: "pause" } });
-            if (r.group) syncUpdatedGroup(r.group);
+          $(".fup-pause", row)?.addEventListener("click", (ev) => {
+            withInlineFeedback(ev.currentTarget, { busyText: "暂停中…", doneText: "✓ 已暂停", holdMs: 1200 }, async () => {
+              const r = await api(`/api/groups/${g.id}/followups/${f.id}`, { method: "PATCH", body: { action: "pause" } });
+              if (r.group) syncUpdatedGroup(r.group);
+            });
           });
-          $(".fup-resume", row)?.addEventListener("click", async () => {
-            const r = await api(`/api/groups/${g.id}/followups/${f.id}`, { method: "PATCH", body: { action: "resume" } });
-            if (r.group) syncUpdatedGroup(r.group);
+          $(".fup-resume", row)?.addEventListener("click", (ev) => {
+            withInlineFeedback(ev.currentTarget, { busyText: "恢复中…", doneText: "✓ 已恢复", holdMs: 1200 }, async () => {
+              const r = await api(`/api/groups/${g.id}/followups/${f.id}`, { method: "PATCH", body: { action: "resume" } });
+              if (r.group) syncUpdatedGroup(r.group);
+            });
           });
-          $(".fup-cancel", row)?.addEventListener("click", async () => {
-            const r = await api(`/api/groups/${g.id}/followups/${f.id}`, { method: "PATCH", body: { action: "cancel" } });
-            if (r.group) syncUpdatedGroup(r.group);
-            toast("已取消该跟进任务");
+          $(".fup-cancel", row)?.addEventListener("click", (ev) => {
+            withInlineFeedback(ev.currentTarget, { busyText: "取消中…", doneText: "✓ 已取消", holdMs: 1200 }, async () => {
+              const r = await api(`/api/groups/${g.id}/followups/${f.id}`, { method: "PATCH", body: { action: "cancel" } });
+              if (r.group) syncUpdatedGroup(r.group);
+              toast("已取消该跟进任务");
+            });
           });
           fupBox.appendChild(row);
         });
@@ -1420,7 +1429,7 @@
   function renderChecklistsPanel() {
     const h = host();
     if (!h) return;
-    const { STATE, $, $$, esc, api, toast, currentGroup } = h;
+    const { STATE, $, $$, esc, api, toast, currentGroup, showInlineAction } = h;
     const panel = $("#tpl-panel-checklists");
     if (!panel) return;
     const isEn = Boolean(window.UniTableI18n && window.UniTableI18n.getLang() === "en");
@@ -1624,64 +1633,14 @@
       impDrawer.hidden = true;
     });
 
-    $(".imp-btn-preview", panel).addEventListener("click", async () => {
+    $(".imp-btn-preview", panel).addEventListener("click", async (ev) => {
       const raw_text = $(".imp-raw", impDrawer).value.trim();
       if (!raw_text) {
         toast("请先粘贴需要导入的 Skill 原文");
         return;
       }
-      const r = await api("/api/assets/preview-import", {
-        method: "POST",
-        body: {
-          raw_text,
-          title: $(".imp-title", impDrawer).value.trim(),
-          kind: "checklist",
-          license: $(".imp-license", impDrawer).value.trim(),
-          source_url: $(".imp-source", impDrawer).value.trim(),
-        },
-      });
-      importPreviewCache = r;
-      const rep = r.report || {};
-      const ast = r.asset || {};
-      const prevBox = $(".imp-preview-result", impDrawer);
-      prevBox.hidden = false;
-      const risks = rep.security_risks || [];
-      const riskText = risks
-        .map((rk) => (rk && typeof rk === "object" ? `${rk.rule || "风险提示"}${rk.matched ? `（${rk.matched}）` : ""}` : String(rk)))
-        .join("；");
-      prevBox.innerHTML = `
-        <div class="consensus-row form-stack">
-          <div class="mcard-top">
-            <strong>清洗后标题：${esc(ast.title || ast.name || "未命名")}</strong>
-            <span class="${rep.security_passed ? "verify-badge-ok" : "verify-badge-warn"}">
-              ${rep.security_passed ? "✓ 安全检查通过" : `发现 ${risks.length} 处潜在风险`}
-            </span>
-          </div>
-          <div class="mcard-meta">
-            协议状态：${esc(rep.license_warning || rep.license_detected || "宽松开源协议")} · 已剥离夸张人设/修饰 ${Number(rep.removed_fluff_chars || 0)} 字 · 默认权限锁定为「只能看」 · 能力要求：${esc(highestCapLabel(ast.required_capabilities))}
-          </div>
-          ${
-            risks.length
-              ? `<div class="mcard-meta" style="color:var(--warn-fg)">风险明细：${esc(riskText)}</div>
-                 <label class="check-field"><input type="checkbox" class="imp-confirm-risky"><span>我已核对上述提示，确认仅作为只读参考技能保存</span></label>`
-              : ""
-          }
-          ${
-            (ast.steps || []).length
-              ? `<div><strong>提炼步骤（${ast.steps.length} 条）：</strong><ul class="plain-bullet-list">${ast.steps
-                  .slice(0, 5)
-                  .map((s) => `<li>${esc(s)}</li>`)
-                  .join("")}</ul></div>`
-              : `<div class="mcard-meta">${esc(ast.prompt_text || ast.summary || "")}</div>`
-          }
-          <div class="inline-btns">
-            <button type="button" class="primary-xs-btn imp-btn-commit">2. 确认存入本地 Skills 库</button>
-          </div>
-        </div>
-      `;
-      $(".imp-btn-commit", prevBox).addEventListener("click", async () => {
-        const confirm_risky = Boolean($(".imp-confirm-risky", prevBox)?.checked);
-        const savedRes = await api("/api/assets/import", {
+      await withInlineFeedback(ev.currentTarget, { busyText: "解析检查中…", doneText: "✓ 已生成预览", holdMs: 900 }, async () => {
+        const r = await api("/api/assets/preview-import", {
           method: "POST",
           body: {
             raw_text,
@@ -1689,13 +1648,67 @@
             kind: "checklist",
             license: $(".imp-license", impDrawer).value.trim(),
             source_url: $(".imp-source", impDrawer).value.trim(),
-            confirm_risky,
           },
         });
-        if (savedRes.assets) STATE.assets = savedRes.assets;
-        importPreviewCache = null;
-        renderChecklistsPanel();
-        toast("已清洗并存入本地 Skills 库");
+        importPreviewCache = r;
+        const rep = r.report || {};
+        const ast = r.asset || {};
+        const prevBox = $(".imp-preview-result", impDrawer);
+        prevBox.hidden = false;
+        const risks = rep.security_risks || [];
+        const riskText = risks
+          .map((rk) => (rk && typeof rk === "object" ? `${rk.rule || "风险提示"}${rk.matched ? `（${rk.matched}）` : ""}` : String(rk)))
+          .join("；");
+        prevBox.innerHTML = `
+          <div class="consensus-row form-stack">
+            <div class="mcard-top">
+              <strong>清洗后标题：${esc(ast.title || ast.name || "未命名")}</strong>
+              <span class="${rep.security_passed ? "verify-badge-ok" : "verify-badge-warn"}">
+                ${rep.security_passed ? "✓ 安全检查通过" : `发现 ${risks.length} 处潜在风险`}
+              </span>
+            </div>
+            <div class="mcard-meta">
+              协议状态：${esc(rep.license_warning || rep.license_detected || "宽松开源协议")} · 已剥离夸张人设/修饰 ${Number(rep.removed_fluff_chars || 0)} 字 · 默认权限锁定为「只能看」 · 能力要求：${esc(highestCapLabel(ast.required_capabilities))}
+            </div>
+            ${
+              risks.length
+                ? `<div class="mcard-meta" style="color:var(--warn-fg)">风险明细：${esc(riskText)}</div>
+                   <label class="check-field"><input type="checkbox" class="imp-confirm-risky"><span>我已核对上述提示，确认仅作为只读参考技能保存</span></label>`
+                : ""
+            }
+            ${
+              (ast.steps || []).length
+                ? `<div><strong>提炼步骤（${ast.steps.length} 条）：</strong><ul class="plain-bullet-list">${ast.steps
+                    .slice(0, 5)
+                    .map((s) => `<li>${esc(s)}</li>`)
+                    .join("")}</ul></div>`
+                : `<div class="mcard-meta">${esc(ast.prompt_text || ast.summary || "")}</div>`
+            }
+            <div class="inline-btns">
+              <button type="button" class="primary-xs-btn imp-btn-commit">2. 确认存入本地 Skills 库</button>
+            </div>
+          </div>
+        `;
+        $(".imp-btn-commit", prevBox).addEventListener("click", async (commitEv) => {
+          await withInlineFeedback(commitEv.currentTarget, { busyText: "存入中…", doneText: "✓ 已存入", holdMs: 1000 }, async () => {
+            const confirm_risky = Boolean($(".imp-confirm-risky", prevBox)?.checked);
+            const savedRes = await api("/api/assets/import", {
+              method: "POST",
+              body: {
+                raw_text,
+                title: $(".imp-title", impDrawer).value.trim(),
+                kind: "checklist",
+                license: $(".imp-license", impDrawer).value.trim(),
+                source_url: $(".imp-source", impDrawer).value.trim(),
+                confirm_risky,
+              },
+            });
+            if (savedRes.assets) STATE.assets = savedRes.assets;
+            importPreviewCache = null;
+            renderChecklistsPanel();
+            toast("已清洗并存入本地 Skills 库");
+          });
+        });
       });
     });
 
@@ -1797,11 +1810,41 @@
         $(".skill-create-drawer", panel)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       });
 
-      $(".chk-del", card)?.addEventListener("click", async () => {
-        const r = await api(`/api/assets/${chk.id}`, { method: "DELETE" });
-        if (r.assets) STATE.assets = r.assets;
-        renderChecklistsPanel();
-        toast("已删除自定义 Skill");
+      $(".chk-del", card)?.addEventListener("click", async (ev) => {
+        const delBtn = ev.currentTarget;
+        if (typeof showInlineAction === "function") {
+          const ans = await showInlineAction({
+            title: isEn ? "Delete Custom Skill" : "确认删除自定义 Skill",
+            description: isEn
+              ? `Delete "${dispTitle}"? This removes the local SKILL.md file and cannot be undone.`
+              : `确定删除自定义 Skill「${dispTitle}」吗？删除后本地 SKILL.md 文件将一并移除且无法恢复。`,
+            buttons: [
+              { id: "cancel", label: isEn ? "Cancel" : "取消", cls: "ghost-sm-btn" },
+              { id: "ok", label: isEn ? "Delete" : "确认删除", cls: "warn-sm-btn" },
+            ],
+          });
+          if (ans.choice !== "ok") return;
+        } else if (delBtn.dataset.confirmPending !== "1") {
+          delBtn.dataset.confirmPending = "1";
+          delBtn.textContent = isEn ? "Click again" : "再点一次确认删除";
+          setTimeout(() => {
+            if (delBtn.isConnected && delBtn.dataset.confirmPending === "1") {
+              delBtn.dataset.confirmPending = "0";
+              delBtn.textContent = isEn ? "Delete" : "删除";
+            }
+          }, 3000);
+          return;
+        }
+        await withInlineFeedback(
+          delBtn,
+          { busyText: isEn ? "Deleting…" : "删除中…", doneText: isEn ? "✓ Deleted" : "✓ 已删除", holdMs: 800 },
+          async () => {
+            const r = await api(`/api/assets/${chk.id}`, { method: "DELETE" });
+            if (r.assets) STATE.assets = r.assets;
+            renderChecklistsPanel();
+            toast("已删除自定义 Skill");
+          }
+        );
       });
       listBox.appendChild(card);
     });
@@ -2686,6 +2729,10 @@
       });
 
       // Wire WeChat interactions
+      const isToolsExternalVisible = () => {
+        const extRoot = $("#tools-panel-external") || $("#tools-external-root");
+        return Boolean(extRoot && extRoot.offsetParent !== null);
+      };
       const startQrFlow = async (btn) => {
         stopWechatQrPolling();
         await withInlineFeedback(btn, { busyText: "申请二维码…", doneText: "已生成" }, async () => {
@@ -2693,10 +2740,16 @@
           wechatQrActiveState = { qrcode: r.qrcode, qr_content: r.qr_content, status: r.status || "wait", error: "" };
           renderToolsCenter();
           const pollTick = async () => {
-            if (!wechatQrActiveState || wechatQrActiveState.qrcode !== r.qrcode) return;
+            if (!wechatQrActiveState || wechatQrActiveState.qrcode !== r.qrcode || !isToolsExternalVisible()) {
+              stopWechatQrPolling();
+              return;
+            }
             try {
               const pr = await api(`/api/external-tools/wechat/qr/poll?qrcode=${encodeURIComponent(r.qrcode)}`);
-              if (!wechatQrActiveState || wechatQrActiveState.qrcode !== r.qrcode) return;
+              if (!wechatQrActiveState || wechatQrActiveState.qrcode !== r.qrcode || !isToolsExternalVisible()) {
+                stopWechatQrPolling();
+                return;
+              }
               wechatQrActiveState.status = pr.status || "wait";
               if (pr.status === "confirmed") {
                 stopWechatQrPolling();
@@ -2712,7 +2765,11 @@
                 return;
               }
               renderToolsCenter();
-              wechatQrPollTimer = setTimeout(pollTick, 600);
+              if (isToolsExternalVisible()) {
+                wechatQrPollTimer = setTimeout(pollTick, 600);
+              } else {
+                stopWechatQrPolling();
+              }
             } catch (err) {
               if (!wechatQrActiveState) return;
               wechatQrActiveState.status = "error";
@@ -2721,7 +2778,9 @@
               renderToolsCenter();
             }
           };
-          wechatQrPollTimer = setTimeout(pollTick, 500);
+          if (isToolsExternalVisible()) {
+            wechatQrPollTimer = setTimeout(pollTick, 500);
+          }
         });
       };
 
@@ -4028,6 +4087,7 @@
     classifyPendingCard,
     getActiveDockedChoiceUid,
     withInlineFeedback,
+    stopWechatQrPolling,
     renderPinnedNeedsMeBar,
     renderButlerNeedsMeAndChoice,
     renderGroupHeaderEnhancements,
