@@ -633,12 +633,23 @@ class SoftwareRegistry:
                     if ln.strip() and not ln.strip().startswith("⠋") and " " not in ln.split("\t")[0].strip()
                 ]
                 if res.returncode == 0 and lines:
+                    from ..quota_tracker import probe_antigravity_quota
+
                     pref_default = "gemini-2.5-flash" if "gemini-2.5-flash" in lines else lines[0]
+                    if norm_mode in ("manual", "single", "bootstrap"):
+                        agy_quota = probe_antigravity_quota(agy_bin, env=agy_env, timeout=10.0) or {"supported": False}
+                    else:
+                        agy_quota = (prev_agy or {}).get("quota") or {"supported": False}
+                    q_note = (
+                        f"，5小时余 {agy_quota['remaining_5h_pct']}%"
+                        if agy_quota.get("supported") and agy_quota.get("remaining_5h_pct") is not None
+                        else ""
+                    )
                     return {
                         "id": "antigravity", "name": "Antigravity", "icon_text": "Ag", "icon_bg": "#e0e7ff", "icon_fg": "#3730a3",
                         "kind": "acp", "binary_path": agy_bin, "status": "connected",
-                        "status_detail": f"已连接，可用模型 {len(lines)} 个", "models": lines, "default_model": pref_default,
-                        "quota": {"supported": False}, "sort_order": 1,
+                        "status_detail": f"已连接，可用模型 {len(lines)} 个{q_note}", "models": lines, "default_model": pref_default,
+                        "quota": agy_quota, "sort_order": 1,
                     }
                 err_out = f"{res.stderr or ''}\n{res.stdout or ''}".lower()
                 if any(
@@ -1305,17 +1316,21 @@ class SoftwareRegistry:
                 if not burl:
                     continue
                 try:
+                    from ..quota_tracker import probe_official_balance_api
+
                     afmt = str(ex.get("api_format") or "auto")
                     live_models = probe_openai_compatible_models(burl, akey, timeout=4.0, api_format=afmt)
                     if live_models:
-                        discovered.append(
-                            {
-                                **existing_sw,
-                                "status": "connected",
-                                "status_detail": f"已连接，自动同步模型 {len(live_models)} 个",
-                                "models": live_models,
-                            }
-                        )
+                        api_quota = probe_official_balance_api(burl, akey, timeout=5.0) if akey else None
+                        item_upd: dict[str, Any] = {
+                            **existing_sw,
+                            "status": "connected",
+                            "status_detail": f"已连接，自动同步模型 {len(live_models)} 个",
+                            "models": live_models,
+                        }
+                        if api_quota:
+                            item_upd["quota"] = api_quota
+                        discovered.append(item_upd)
                 except Exception as api_probe_exc:
                     err_low = str(api_probe_exc).lower()
                     if any(tok in err_low for tok in ("401", "403", "unauthorized", "invalid_api_key", "authentication", "forbidden")):
@@ -1405,6 +1420,77 @@ class SoftwareRegistry:
             if first_conn:
                 self.db.set_setting("butler_sw_id", first_conn["id"])
                 self.db.set_setting("butler_model", first_conn["default_model"])
+
+        return self.db.list_softwares()
+
+    def refresh_quotas(self, sw_id: str = "") -> list[dict[str, Any]]:
+        """Lightweight official quota refresh for connected softwares (no full binary scan, no token cost)."""
+        from ..quota_tracker import (
+            merge_quota_preserving_config,
+            probe_antigravity_quota,
+            probe_official_balance_api,
+        )
+
+        target_id = (sw_id or "").strip()
+        all_sw = self.db.list_softwares()
+        targets = [
+            s for s in all_sw
+            if s.get("status") == "connected" and (not target_id or s.get("id") == target_id)
+        ]
+        if not targets:
+            return all_sw
+
+        probe_env = sanitize_subprocess_env(extra=_NON_INTERACTIVE_PROBE_ENV)
+
+        def _refresh_one(sw: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+            sid = str(sw.get("id") or "")
+            kind = str(sw.get("kind") or "")
+            ex = dict(sw.get("extra") or {})
+            try:
+                if sid == "antigravity" or (kind == "acp" and pathlib.Path(str(sw.get("binary_path") or "")).name.lower().startswith("agy")):
+                    agy_bin = str(sw.get("binary_path") or "") or _find_exec(AGY_PATHS, "agy")
+                    if agy_bin:
+                        q = probe_antigravity_quota(agy_bin, env=probe_env, timeout=12.0)
+                        if q:
+                            return sid, q
+                elif sid == "codex" or kind == "codex_app_server":
+                    cx_bin = str(sw.get("binary_path") or "") or _find_exec(CODEX_PATHS, "codex")
+                    if cx_bin:
+                        probe_runner = CodexSessionRunner(cx_bin, str(self.db.workspaces_dir))
+                        try:
+                            _, _, q = probe_runner.probe_models_and_quota()
+                        finally:
+                            probe_runner.close()
+                        if q and q.get("supported"):
+                            return sid, q
+                elif kind == "openai_api":
+                    burl = str(ex.get("base_url") or "").strip()
+                    akey = str(ex.get("api_key") or "").strip()
+                    if burl and akey:
+                        q = probe_official_balance_api(burl, akey, timeout=6.0)
+                        if q:
+                            return sid, q
+            except Exception as exc:
+                self.db.log_diagnostic(f"刷新 {sw.get('name', sid)} 额度失败", str(exc), level="warn", sw_id=sid)
+            return sid, None
+
+        with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+            futs = [pool.submit(_refresh_one, s) for s in targets]
+            for fut in futs:
+                try:
+                    sid, fresh_q = fut.result(timeout=18)
+                except Exception:
+                    continue
+                cur_sw = self.db.get_software(sid)
+                if not cur_sw:
+                    continue
+                if fresh_q:
+                    merged = merge_quota_preserving_config(cur_sw.get("quota"), fresh_q)
+                    self.db.update_software_config(sid, {"quota": merged})
+                elif (cur_sw.get("quota") or {}).get("supported"):
+                    # Re-evaluate time-dependent recovery status
+                    merged = merge_quota_preserving_config(cur_sw.get("quota"), None)
+                    self.db.update_software_config(sid, {"quota": merged})
 
         return self.db.list_softwares()
 

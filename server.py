@@ -1433,6 +1433,45 @@ class V5AppServer:
                 "settings": self._safe_settings(),
             }
 
+        if method == "POST" and path == "/api/softwares/quota/refresh":
+            loop = asyncio.get_running_loop()
+            target_id = str(body.get("sw_id") or "").strip()
+            await loop.run_in_executor(None, lambda: self.registry.refresh_quotas(sw_id=target_id))
+            all_sw = self._softwares_with_members()
+            for s in all_sw:
+                if not target_id or s["id"] == target_id:
+                    self.orch._emit_software_with_members(s["id"])
+            return 200, {
+                "ok": True,
+                "softwares": all_sw,
+                "dismissed_softwares": self.registry.list_dismissed_builtin_softwares(),
+            }
+
+        if len(segs) == 4 and segs[1] == "softwares" and segs[3] == "quota-config" and method == "PATCH":
+            from unitable.quota_tracker import clamp_reserve_floor_pct, evaluate_quota_view
+
+            sw_id = segs[2]
+            cur_sw = self.db.get_software(sw_id)
+            if not cur_sw:
+                return 404, {"ok": False, "error": "未找到对应软件"}
+            q_cur = evaluate_quota_view(cur_sw.get("quota"))
+            if not q_cur.get("supported") or q_cur.get("quota_kind") != "window_pct":
+                return 400, {"ok": False, "error": "该软件暂不支持百分比额度保底设置"}
+            if "reserve_floor_pct" not in body:
+                return 400, {"ok": False, "error": "缺少保底预留百分比参数"}
+            floor_pct = clamp_reserve_floor_pct(body.get("reserve_floor_pct"))
+            q_next = dict(cur_sw.get("quota") or {})
+            q_next["reserve_floor_pct"] = floor_pct
+            self.db.update_software_config(sw_id, {"quota": evaluate_quota_view(q_next)})
+            self.orch._emit_software_with_members(sw_id)
+            all_sw = self._softwares_with_members()
+            updated_sw = next((s for s in all_sw if s["id"] == sw_id), None)
+            return 200, {
+                "ok": True,
+                "software": updated_sw,
+                "softwares": all_sw,
+            }
+
         if method == "POST" and path == "/api/softwares/probe-models":
             burl = str(body.get("base_url") or "").strip()
             akey = str(body.get("api_key") or "").strip()
@@ -2850,6 +2889,8 @@ class V5AppServer:
         return s
 
     def _softwares_with_members(self) -> list[dict[str, Any]]:
+        from unitable.quota_tracker import evaluate_quota_view
+
         groups_map = {g["id"]: g["name"] for g in self.db.list_groups(include_archived=True)}
         out = []
         for sw in self.db.list_softwares():
@@ -2857,6 +2898,7 @@ class V5AppServer:
             for m in mems:
                 m["group_name"] = groups_map.get(m["group_id"], "未知组")
             item = redact_software_for_client(enrich_software_with_model_specs(sw))
+            item["quota"] = evaluate_quota_view(item.get("quota"))
             item["members"] = mems
             out.append(item)
         return out

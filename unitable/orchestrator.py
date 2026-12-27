@@ -222,6 +222,8 @@ class V5Orchestrator:
             self.db.set_setting(key, clean_sid)
 
     def _emit_software_with_members(self, sw_id: str) -> None:
+        from .quota_tracker import evaluate_quota_view
+
         fresh_sw = self.db.get_software(sw_id)
         if not fresh_sw:
             return
@@ -230,8 +232,33 @@ class V5Orchestrator:
         for m in mems:
             m["group_name"] = groups_map.get(m["group_id"], "未知组")
         payload = redact_software_for_client(enrich_software_with_model_specs(fresh_sw))
+        payload["quota"] = evaluate_quota_view(payload.get("quota"))
         payload["members"] = mems
         self.emit("software_updated", {"software": payload})
+
+    def _record_software_quota_update(self, sw_id: str, new_quota: dict[str, Any] | None) -> None:
+        if not sw_id or not isinstance(new_quota, dict):
+            return
+        from .quota_tracker import merge_quota_preserving_config
+
+        cur_sw = self.db.get_software(sw_id)
+        if not cur_sw:
+            return
+        merged = merge_quota_preserving_config(cur_sw.get("quota"), new_quota)
+        self.db.update_software_config(sw_id, {"quota": merged})
+
+    def _record_software_quota_error(self, sw_id: str, err_text: str) -> None:
+        if not sw_id or not err_text:
+            return
+        from .quota_tracker import parse_rate_limit_error
+
+        cur_sw = self.db.get_software(sw_id)
+        if not cur_sw:
+            return
+        parsed = parse_rate_limit_error(err_text, prev_quota=cur_sw.get("quota"))
+        if parsed:
+            self.db.update_software_config(sw_id, {"quota": parsed})
+            self._emit_software_with_members(sw_id)
 
     def set_broadcaster(self, fn: Callable[[dict[str, Any]], None]) -> None:
         self._ws_broadcast = fn
@@ -1298,13 +1325,14 @@ class V5Orchestrator:
                         cached_tokens=int(res.get("cached_tokens", 0)),
                     )
                     if res.get("quota"):
-                        self.db.update_software_config(sw["id"], {"quota": res["quota"]})
+                        self._record_software_quota_update(sw["id"], res["quota"])
                     self._emit_software_with_members(sw["id"])
                 except asyncio.CancelledError:
                     self._interrupted_butler_msg_ids.add(bid)
                     raise
                 except Exception as exc:
                     turn_err = str(exc)
+                    self._record_software_quota_error(sw["id"], turn_err)
                     self.db.log_diagnostic("全局管家调用失败", turn_err, level="error", sw_id=sw["id"])
                     cur_b = self.db.get_butler_message(bid) or {}
                     final_meta = dict(cur_b.get("exec_meta") or {})
@@ -4672,6 +4700,7 @@ class V5Orchestrator:
                     self.emit("message_updated", {"group_id": group_id, "message": upd_c})
         except Exception as exc:
             err_str = str(exc)
+            self._record_software_quota_error(member["sw_id"], err_str)
             self.db.log_diagnostic(f"{member['name']} 调用出错", err_str, level="error", sw_id=member["sw_id"], group_id=group_id, member_id=member_id)
             await self._handle_member_turn_error(group_id, member, err_str, self._active_msg_by_member.get(member_id))
         finally:
@@ -5491,8 +5520,9 @@ class V5Orchestrator:
                     group_id=group["id"],
                     member_id=member["id"],
                 )
-            if res.get("quota"):
-                self.db.update_software_config(sw["id"], {"quota": res["quota"]})
+
+        if res.get("quota"):
+            self._record_software_quota_update(sw["id"], res["quota"])
 
         tokens = int(res.get("tokens", 40))
         cached_tokens = int(res.get("cached_tokens", 0))

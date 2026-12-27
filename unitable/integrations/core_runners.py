@@ -606,21 +606,12 @@ class CodexSessionRunner:
 
         quota: dict[str, Any] = {"supported": False}
         try:
+            from ..quota_tracker import parse_codex_rate_limits
+
             rl_resp = self._wait_resp(self._send_req("account/rateLimits/read", None), timeout=8.0)
-            rl = rl_resp.get("result", {}).get("rateLimits") or rl_resp.get("result", {})
-            p_win = rl.get("primary") or {}
-            s_win = rl.get("secondary") or {}
-            if "usedPercent" in p_win or "usedPercent" in s_win:
-                rem_5h = max(0, round(100 - float(p_win.get("usedPercent", 0))))
-                rem_7d = max(0, round(100 - float(s_win.get("usedPercent", 0))))
-                quota = {
-                    "supported": True,
-                    "remaining_5h_pct": rem_5h,
-                    "remaining_7d_pct": rem_7d,
-                    "min_remaining_pct": min(rem_5h, rem_7d),
-                    "resets_5h_at": p_win.get("resetsAt"),
-                    "resets_7d_at": s_win.get("resetsAt"),
-                }
+            parsed_q = parse_codex_rate_limits(rl_resp.get("result"))
+            if parsed_q:
+                quota = parsed_q
         except Exception:
             pass
         return models, default_m, quota
@@ -881,18 +872,11 @@ class CodexSessionRunner:
                         fresh_tokens += step_fresh
                         cached_tokens += cac
                 elif method == "account/rateLimits/updated":
-                    rl = p.get("rateLimits") or {}
-                    pw = rl.get("primary") or {}
-                    sw = rl.get("secondary") or {}
-                    if "usedPercent" in pw or "usedPercent" in sw:
-                        r5 = max(0, round(100 - float(pw.get("usedPercent", 0))))
-                        r7 = max(0, round(100 - float(sw.get("usedPercent", 0))))
-                        quota_update = {
-                            "supported": True,
-                            "remaining_5h_pct": r5,
-                            "remaining_7d_pct": r7,
-                            "min_remaining_pct": min(r5, r7),
-                        }
+                    from ..quota_tracker import parse_codex_rate_limits
+
+                    parsed_q = parse_codex_rate_limits(p)
+                    if parsed_q:
+                        quota_update = parsed_q
                 elif (method == "turn/completed" and p.get("turn", {}).get("id") == turn_id) or (
                     method == "thread/status/changed"
                     and p.get("threadId") == thread_id
@@ -2183,6 +2167,7 @@ class ClaudeCodeRunner:
             out_sid = sid
             total_tokens = 0
             cached_tokens = 0
+            quota_update: dict[str, Any] | None = None
             timed_out = False
             idle_limit = max(30.0, float(timeout))
             hard_deadline = time.time() + max(idle_limit * 8.0, 1200.0)
@@ -2275,12 +2260,24 @@ class ClaudeCodeRunner:
                                     raise PermissionError(f"已拦截高危命令：{cmd_txt[:120]}")
                             if fp and on_read_file and tname_low == "read":
                                 on_read_file(_rel_or_basename(fp, self.cwd))
+                    elif etype == "rate_limit_event" or isinstance(ev.get("rate_limits"), dict):
+                        from ..quota_tracker import merge_quota_preserving_config, parse_claude_rate_limit_event
+
+                        parsed_cq = parse_claude_rate_limit_event(ev)
+                        if parsed_cq:
+                            quota_update = merge_quota_preserving_config(quota_update, parsed_cq)
                     elif etype == "result":
                         if ev.get("result"):
                             result_text = str(ev["result"])
                         usage = ev.get("usage") or {}
                         total_tokens = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
                         cached_tokens = int(usage.get("cache_read_input_tokens") or 0)
+                        if isinstance(ev.get("rate_limits"), dict):
+                            from ..quota_tracker import merge_quota_preserving_config, parse_claude_rate_limit_event
+
+                            parsed_cq = parse_claude_rate_limit_event(ev)
+                            if parsed_cq:
+                                quota_update = merge_quota_preserving_config(quota_update, parsed_cq)
                 else:
                     timed_out = True
             finally:
@@ -2307,7 +2304,7 @@ class ClaudeCodeRunner:
                 "cached_tokens": cached_tokens,
                 "interrupted": self._interrupted,
                 "timed_out": timed_out,
-                "quota": None,
+                "quota": quota_update,
             }
 
         try:

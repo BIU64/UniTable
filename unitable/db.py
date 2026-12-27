@@ -1521,6 +1521,15 @@ class UniTableDB:
                     if models and default_model not in models:
                         default_model = enabled[0] if enabled else models[0]
 
+                from .quota_tracker import merge_quota_preserving_config
+
+                prev_quota = jload(existing["quota_json"], {})
+                merged_quota = (
+                    merge_quota_preserving_config(prev_quota, sw.get("quota"))
+                    if "quota" in sw
+                    else prev_quota
+                )
+
                 self._conn.execute(
                     """
                     UPDATE softwares SET
@@ -1541,7 +1550,7 @@ class UniTableDB:
                         jdump(models),
                         jdump(enabled),
                         default_model or "",
-                        jdump(sw.get("quota", jload(existing["quota_json"], {}))),
+                        jdump(merged_quota),
                         jdump(merged_extra),
                         now_ts,
                         sw["id"],

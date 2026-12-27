@@ -518,6 +518,19 @@ class PlatformToolGateway:
             }
         )
 
+        tools.append(
+            {
+                "name": "account_quota_status",
+                "description": "Read-only summary of connected AI accounts' current quota, 5-hour/7-day reset windows, wallet balance, and reserve floor (never exposes credentials).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "sw_id": {"type": "string", "description": "Optional specific software ID to filter"},
+                    },
+                },
+            }
+        )
+
         if scope.authorized_external_tools:
             if "wechat_openclaw" in scope.authorized_external_tools:
                 tools.append(
@@ -655,6 +668,16 @@ class PlatformToolGateway:
     def call_tool(self, scope: PlatformScope, tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         args = dict(arguments or {})
         name = (tool_name or "").strip().replace("-", "_")
+
+        if name == "account_quota_status":
+            from .quota_tracker import summarize_softwares_quota_for_agent
+
+            sw_filter = str(args.get("sw_id") or "").strip()
+            all_sw = self.db.list_softwares()
+            if sw_filter:
+                all_sw = [s for s in all_sw if s.get("id") == sw_filter]
+            summary = summarize_softwares_quota_for_agent(all_sw)
+            return {"ok": True, "text": summary["text"], "data": summary}
 
         if name == "groups_overview":
             if scope.scope_kind != "global_control":

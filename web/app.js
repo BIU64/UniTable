@@ -3710,6 +3710,7 @@
         }
         renderLeftSidebar();
         renderButlerHeaderSelectors();
+        if (STATE.view === "group" && STATE.activeGroupId) renderGroupHeader();
         if (STATE.view === "settings") renderSoftwareManager();
         break;
       }
@@ -3719,6 +3720,7 @@
         }
         renderLeftSidebar();
         renderButlerHeaderSelectors();
+        if (STATE.view === "group" && STATE.activeGroupId) renderGroupHeader();
         if (STATE.view === "settings") renderSoftwareManager();
         toast(ev.summary || "有已连接软件已掉线，请前往软件管理检查并重新连接", 6000);
         break;
@@ -7567,6 +7569,7 @@
         const isIso = m.workspace_mode === "isolated";
         const dutyTxt = formatDisplayDuty(m.role_title, m);
         const modBadge = formatCompactModelAndEffort(m.model, m.effort, mSw);
+        const quotaPillHtml = buildMemberQuotaBadgeHtml(mSw, m.model);
         const showIdentityPill =
           (m.is_owner && m.name !== "群主")
             ? `<span class="identity-pill is-owner">群主</span>`
@@ -7596,7 +7599,7 @@
             ${modBadge.label ? `<span class="model-short-pill" title="${esc(modBadge.fullTitle)}">${esc(modBadge.label)}</span>` : ""}
           </div>
           ${dutyTxt ? `<div class="mcard-duty-line" title="${esc(dutyTxt)}">${esc(dutyTxt)}</div>` : ""}
-          <div class="mcard-meta">${renderPermMicroIconHtml(m.perm)}<span>${permCn}</span>${isIso ? ` · <span class="state-micro-pill is-iso">独立副本</span>` : ""} · ${esc(stateCn)}${(m.queue || []).length ? ` · 排队 ${m.queue.length} 条` : ""}${m.usage_tokens ? ` · 耗 ${fmtTok(m.usage_tokens)}` : ""}</div>
+          <div class="mcard-meta">${renderPermMicroIconHtml(m.perm)}<span>${permCn}</span>${isIso ? ` · <span class="state-micro-pill is-iso">独立副本</span>` : ""} · ${esc(stateCn)}${(m.queue || []).length ? ` · 排队 ${m.queue.length} 条` : ""}${m.usage_tokens ? ` · 耗 ${fmtTok(m.usage_tokens)}` : ""}${quotaPillHtml ? ` ${quotaPillHtml}` : ""}</div>
           <div class="inline-btns" style="margin-top:4px;flex-wrap:wrap">
             <button type="button" class="ghost-xs-btn m-btn-edit">设置</button>
             <button type="button" class="ghost-xs-btn m-btn-dialogs">对话记录</button>
@@ -14945,6 +14948,193 @@
     });
   }
 
+  function formatQuotaResetClock(ts, { compact = false } = {}) {
+    const n = Number(ts || 0);
+    if (!n || !Number.isFinite(n)) return "";
+    const nowSec = Date.now() / 1000;
+    const diff = Math.round(n - nowSec);
+    if (diff <= 0) return "已到恢复时间";
+    const dt = new Date(n * 1000);
+    const nowDt = new Date(nowSec * 1000);
+    const pad = (x) => String(x).padStart(2, "0");
+    const sameDay =
+      dt.getFullYear() === nowDt.getFullYear() &&
+      dt.getMonth() === nowDt.getMonth() &&
+      dt.getDate() === nowDt.getDate();
+    const hm = `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+    const clockStr = sameDay ? hm : `${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${hm}`;
+    if (compact) return clockStr;
+    const days = Math.floor(diff / 86400);
+    const hours = Math.floor((diff % 86400) / 3600);
+    const mins = Math.max(1, Math.floor((diff % 3600) / 60));
+    let cd = "";
+    if (days > 0) cd = hours > 0 ? `约 ${days} 天 ${hours} 小时后` : `约 ${days} 天后`;
+    else if (hours > 0) cd = mins > 0 ? `约 ${hours} 小时 ${mins} 分后` : `约 ${hours} 小时后`;
+    else cd = `约 ${mins} 分钟后`;
+    return `${clockStr}（${cd}）`;
+  }
+
+  function formatQuotaCheckedTime(ts) {
+    const n = Number(ts || 0);
+    if (!n || !Number.isFinite(n)) return "";
+    const diff = Math.max(0, Math.round(Date.now() / 1000 - n));
+    if (diff < 60) return "刚刚更新";
+    if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前更新`;
+    const dt = new Date(n * 1000);
+    const pad = (x) => String(x).padStart(2, "0");
+    return `${pad(dt.getHours())}:${pad(dt.getMinutes())} 更新`;
+  }
+
+  function matchSoftwarePoolForModel(sw, modelName) {
+    const q = (sw && sw.quota) || {};
+    const pools = Array.isArray(q.pools) ? q.pools : [];
+    if (!pools.length) return null;
+    const mLow = String(modelName || "").trim().toLowerCase();
+    if (!mLow) return pools[0];
+    const direct = pools.find((p) => `${p.name || ""} ${p.models_desc || ""}`.toLowerCase().includes(mLow));
+    if (direct) return direct;
+    if (/(claude|sonnet|opus|haiku|gpt|\bo1\b|\bo3\b|\bo4\b)/i.test(mLow)) {
+      const p3 = pools.find((p) => /(claude|gpt|3p)/i.test(`${p.name || ""} ${p.models_desc || ""}`));
+      if (p3) return p3;
+    }
+    if (/(gemini|neon|carbon|helium|hydrogen|orchestrator|flash|pro)/i.test(mLow)) {
+      const pg = pools.find((p) => /gemini/i.test(`${p.name || ""} ${p.models_desc || ""}`));
+      if (pg) return pg;
+    }
+    return pools[0];
+  }
+
+  function buildMemberQuotaBadgeHtml(mSw, modelName) {
+    if (!mSw || mSw.status !== "connected") return "";
+    const q = mSw.quota || {};
+    if (!q.supported || q.quota_kind !== "window_pct") return "";
+    const pool = matchSoftwarePoolForModel(mSw, modelName);
+    const target = pool || q;
+    const st = target.state || q.state;
+    const r5 = target.remaining_5h_pct;
+    const r7 = target.remaining_7d_pct;
+    const rst = target.next_reset_at || target.resets_5h_at || target.resets_7d_at;
+    if (st === "exhausted" || target.window_5h_status === "blocked_by_weekly") {
+      const rstClock = formatQuotaResetClock(rst, { compact: true });
+      const label = rstClock ? `额度已满 · ${rstClock} 恢复` : "额度已满";
+      return `<span class="member-quota-pill is-danger" title="点击左侧设置中心 → 模型与用量 查看详情">${esc(label)}</span>`;
+    }
+    if (st === "low") {
+      const pct = r5 != null && !target.five_hour_disabled ? r5 : r7;
+      if (pct != null) {
+        return `<span class="member-quota-pill is-warn" title="当前窗口剩余额度偏低">余 ${pct}%</span>`;
+      }
+    }
+    return "";
+  }
+
+  function buildSoftwareLeftQuotaSub(sw) {
+    if (!sw || sw.status !== "connected") return "";
+    const q = sw.quota || {};
+    if (!q.supported) return "";
+    if (q.quota_kind === "wallet_balance" && q.balance_text) {
+      return ` · 余额 ${q.balance_text}`;
+    }
+    if (q.quota_kind === "window_pct") {
+      if (q.state === "exhausted") {
+        const rst = formatQuotaResetClock(q.next_reset_at || q.resets_5h_at || q.resets_7d_at, { compact: true });
+        return rst ? ` · 已满(${rst}恢复)` : " · 额度已满";
+      }
+      if (q.state === "partial_exhausted") {
+        return q.remaining_5h_pct != null ? ` · 5h余${q.remaining_5h_pct}%(部分池已满)` : " · 部分池已满";
+      }
+      if (q.five_hour_recovered) return " · 5小时已恢复";
+      if (q.remaining_5h_pct != null) return ` · 5h余${q.remaining_5h_pct}%`;
+      if (q.remaining_7d_pct != null) return ` · 7天余${q.remaining_7d_pct}%`;
+    }
+    return "";
+  }
+
+  function formatWindow5hBadge(status, recovered, disabled) {
+    if (disabled || status === "blocked_by_weekly") {
+      return `<span class="sw-quota-pill is-danger">周额度已满</span>`;
+    }
+    if (status === "exhausted") {
+      return `<span class="sw-quota-pill is-danger">等待恢复</span>`;
+    }
+    if (recovered || status === "recovered") {
+      return `<span class="sw-quota-pill is-ok">5 小时已恢复</span>`;
+    }
+    if (status === "active") {
+      return `<span class="sw-quota-pill is-muted">窗口使用中</span>`;
+    }
+    return "";
+  }
+
+  function buildQuotaOverviewStripHtml(connectedList) {
+    const supported = (connectedList || []).filter((s) => s.quota && s.quota.supported);
+    if (!supported.length) return "";
+    const chips = supported
+      .map((s) => {
+        const q = s.quota || {};
+        let badgeCls = "is-ok";
+        let summaryTxt = "";
+        let subTxt = "";
+        if (q.quota_kind === "wallet_balance") {
+          badgeCls = q.state === "exhausted" ? "is-danger" : "is-ok";
+          summaryTxt = `余额 ${q.balance_text || "可用"}`;
+          subTxt = formatQuotaCheckedTime(q.checked_at) || "官方余额接口";
+        } else if (q.quota_kind === "rpm_header") {
+          const rl = q.rate_limit || {};
+          badgeCls = q.state === "exhausted" ? "is-danger" : "is-muted";
+          summaryTxt = q.state === "exhausted" ? "触发限流" : `余请求 ${rl.requests_remaining ?? "--"}`;
+          subTxt = q.next_reset_at ? `恢复：${formatQuotaResetClock(q.next_reset_at)}` : formatQuotaCheckedTime(q.checked_at);
+        } else if (Array.isArray(q.pools) && q.pools.length > 0) {
+          badgeCls =
+            q.state === "exhausted"
+              ? "is-danger"
+              : q.state === "partial_exhausted" || q.state === "low"
+                ? "is-warn"
+                : "is-ok";
+          summaryTxt = q.pools
+            .map((p) => {
+              const shortNm = String(p.name || "").replace(/\s*models?/i, "").trim();
+              if (p.state === "exhausted") return `${shortNm} 已满`;
+              if (p.five_hour_recovered) return `${shortNm} 已恢复`;
+              return `${shortNm} 5h:${p.remaining_5h_pct ?? "--"}%`;
+            })
+            .join(" · ");
+          const nextRst = formatQuotaResetClock(q.next_reset_at);
+          subTxt = nextRst ? `下次恢复：${nextRst}` : formatQuotaCheckedTime(q.checked_at);
+        } else {
+          badgeCls = q.state === "exhausted" ? "is-danger" : q.state === "low" ? "is-warn" : "is-ok";
+          const s5 = q.five_hour_recovered
+            ? "5小时已恢复"
+            : q.remaining_5h_pct != null
+              ? `5h 余 ${q.remaining_5h_pct}%`
+              : "5h 未知";
+          const s7 = q.remaining_7d_pct != null ? ` · 7天 余 ${q.remaining_7d_pct}%` : "";
+          summaryTxt = `${s5}${s7}`;
+          const rst = formatQuotaResetClock(q.resets_5h_at || q.next_reset_at);
+          subTxt = rst ? `恢复：${rst}` : formatQuotaCheckedTime(q.checked_at);
+        }
+        return `
+          <button type="button" class="sw-quota-chip ${badgeCls}" data-quota-swid="${esc(s.id)}">
+            <div class="sw-quota-chip-top">
+              <strong>${esc(s.name)}</strong>
+              <span>${esc(summaryTxt)}</span>
+            </div>
+            ${subTxt ? `<div class="sw-quota-chip-sub">${esc(subTxt)}</div>` : ""}
+          </button>
+        `;
+      })
+      .join("");
+    return `
+      <div class="sw-quota-overview-wrap">
+        <div class="sw-quota-overview-head">
+          <span>已连接账号额度与恢复概览</span>
+          <span class="mcard-meta">点击账号卡片查看详情</span>
+        </div>
+        <div class="sw-quota-overview-strip">${chips}</div>
+      </div>
+    `;
+  }
+
   function openSoftwareManager(swId) {
     openSettingsCenter("models", { swId: swId || "" });
   }
@@ -15011,17 +15201,19 @@
       }
     }
 
+    const connectedList = STATE.softwares.filter((s) => s.status === "connected");
     const sumBar = $("#swmgr-usage-summary-bar");
     if (sumBar) {
       const totalTok = STATE.softwares.reduce((acc, s) => acc + Number(s.usage_tokens || 0), 0);
       const ownerTok = STATE.softwares.reduce((acc, s) => acc + Number(s.owner_tokens || 0), 0);
       const cachedTok = STATE.softwares.reduce((acc, s) => acc + Number(s.cached_tokens || 0), 0);
       const grpList = (STATE.groups || []).filter((g) => Number(g.total_tokens || 0) > 0 || (g.members || []).some((m) => Number(m.usage_tokens || 0) > 0));
+      const quotaOverviewHtml = buildQuotaOverviewStripHtml(connectedList);
       sumBar.innerHTML = `
         <div class="swmgr-usage-top-row">
           <div>
             <strong>本平台累计消耗：${fmtTok(totalTok)} Token</strong>
-            <span class="muted-note"> · 其中群主协调 ${fmtTok(ownerTok)} Token${cachedTok > 0 ? ` · 缓存命中 ${fmtTok(cachedTok)} Token` : ""} · 已连接 ${STATE.softwares.filter((s) => s.status === "connected").length} 款软件</span>
+            <span class="muted-note"> · 其中群主协调 ${fmtTok(ownerTok)} Token${cachedTok > 0 ? ` · 缓存命中 ${fmtTok(cachedTok)} Token` : ""} · 已连接 ${connectedList.length} 款软件</span>
           </div>
           ${
             grpList.length > 0
@@ -15039,10 +15231,19 @@
               : ""
           }
         </div>
+        ${quotaOverviewHtml}
       `;
+      $$(".sw-quota-chip", sumBar).forEach((chip) => {
+        chip.addEventListener("click", () => {
+          const sid = chip.dataset.quotaSwid;
+          if (sid) {
+            STATE.selectedSwMgrId = sid;
+            renderSoftwareManager();
+          }
+        });
+      });
     }
 
-    const connectedList = STATE.softwares.filter((s) => s.status === "connected");
     const pendingList = sortSoftwaresByConnection(
       STATE.softwares.filter((s) => s.status !== "connected" && s.status !== "not_found")
     );
@@ -15059,12 +15260,13 @@
       const isDisconn = isSoftwareDisconnectedAlert(s);
       const dot = s.status === "connected" ? "just_done" : isDisconn || s.status === "unavailable" ? "error" : s.status === "needs_login" ? "need_me" : "idle";
       const stTxt = s.status === "connected" ? "已连接" : isDisconn ? "已掉线" : s.status === "needs_login" ? "待登录" : s.status === "unavailable" ? "停服/不可用" : "未安装";
+      const qSub = buildSoftwareLeftQuotaSub(s);
       const newCnt = ((s.extra && s.extra.newly_discovered_models) || []).length;
       b.innerHTML = `
         <span class="status-dot ${dot}"></span>
         <span class="group-nav-info">
           <div class="group-nav-name"><span class="sw-nav-title">${esc(s.name)}</span>${isDisconn ? `<span class="sw-disconnect-badge">掉线</span>` : ""}${newCnt > 0 ? `<span class="new-model-pill">+${newCnt} 新</span>` : ""}</div>
-          <div class="group-nav-sub">${stTxt}</div>
+          <div class="group-nav-sub">${esc(stTxt + qSub)}</div>
         </span>
       `;
       b.addEventListener("click", () => {
@@ -15130,28 +15332,118 @@
     }
     const q = sw.quota || {};
     const progCls = (pct) => (pct <= 15 ? "low" : pct <= 35 ? "warn" : "");
-    const p5 = q.supported && q.remaining_5h_pct != null ? Number(q.remaining_5h_pct) : null;
-    const p7 = q.supported && q.remaining_7d_pct != null ? Number(q.remaining_7d_pct) : null;
-    const winCards =
-      p5 !== null
-        ? `
+    const checkedTxt = formatQuotaCheckedTime(q.checked_at);
+    const srcLabelMap = {
+      official_rpc: "官方实时数据",
+      official_cli: "官方命令行读取",
+      official_balance_api: "官方余额接口",
+      header_observed: "接口响应头观测",
+      error_parsed: "限流回报捕捉",
+    };
+    const srcLabel = srcLabelMap[q.source] || "";
+    const reserveFloor = q.reserve_floor_pct != null ? Number(q.reserve_floor_pct) : 15;
+    let quotaMainHtml = "";
+    let reserveFloorHtml = "";
+
+    if (q.supported && q.quota_kind === "wallet_balance") {
+      quotaMainHtml = `
         <div class="sw-metric-card">
-          <div class="sw-metric-top"><span>5 小时窗口剩余</span><span class="sw-metric-val">${p5}%</span></div>
-          <progress class="unitable-progress ${progCls(p5)}" max="100" value="${p5}" aria-label="5小时窗口剩余额度"></progress>
+          <div class="sw-metric-top"><span>官方账户余额</span><span class="sw-metric-val">${esc(q.balance_text || "可用")}</span></div>
+          <span class="mcard-meta">${esc([srcLabel, checkedTxt].filter(Boolean).join(" · ") || "按量计费账户")}</span>
+        </div>`;
+    } else if (q.supported && q.quota_kind === "rpm_header") {
+      const rl = q.rate_limit || {};
+      const rstTxt = formatQuotaResetClock(q.next_reset_at || rl.retry_after_at || rl.tokens_reset_at || rl.requests_reset_at);
+      quotaMainHtml = `
+        <div class="sw-metric-card">
+          <div class="sw-metric-top"><span>接口并发限流状态</span><span class="sw-quota-pill ${q.state === "exhausted" ? "is-danger" : "is-ok"}">${q.state === "exhausted" ? "已触发限流" : "正常可用"}</span></div>
+          <span class="mcard-meta">剩余请求：${rl.requests_remaining ?? "--"}${rl.requests_limit ? ` / ${rl.requests_limit}` : ""} · 剩余 Token：${rl.tokens_remaining ?? "--"}</span>
+          ${rstTxt ? `<span class="mcard-meta">预计恢复：${esc(rstTxt)}</span>` : ""}
+          ${checkedTxt ? `<span class="mcard-meta">${esc([srcLabel, checkedTxt].filter(Boolean).join(" · "))}</span>` : ""}
+        </div>`;
+    } else if (q.supported && q.quota_kind === "window_pct" && Array.isArray(q.pools) && q.pools.length > 0) {
+      const poolCards = q.pools
+        .map((p) => {
+          const r5 = p.remaining_5h_pct;
+          const r7 = p.remaining_7d_pct;
+          const rst5 = formatQuotaResetClock(p.resets_5h_at);
+          const rst7 = formatQuotaResetClock(p.resets_7d_at);
+          const badge5 = formatWindow5hBadge(p.window_5h_status, p.five_hour_recovered, p.five_hour_disabled);
+          return `
+            <div class="sw-pool-card">
+              <div class="sw-metric-top">
+                <strong>${esc(p.name)}</strong>
+                ${badge5}
+              </div>
+              ${p.models_desc ? `<div class="mcard-meta" style="margin-bottom:2px">${esc(p.models_desc)}</div>` : ""}
+              <div class="sw-pool-row">
+                <div class="sw-metric-top"><span>5 小时窗口</span><span class="sw-metric-val">${p.five_hour_disabled ? "停用（周限已满）" : r5 != null ? `${r5}%` : "--"}</span></div>
+                ${!p.five_hour_disabled && r5 != null ? `<progress class="unitable-progress ${progCls(r5)}" max="100" value="${r5}" aria-label="5小时窗口剩余额度"></progress>` : ""}
+                ${rst5 ? `<span class="mcard-meta">5 小时恢复：${esc(rst5)}</span>` : ""}
+              </div>
+              ${
+                r7 != null
+                  ? `<div class="sw-pool-row">
+                       <div class="sw-metric-top"><span>7 天 / 周窗口</span><span class="sw-metric-val">${r7}%</span></div>
+                       <progress class="unitable-progress ${progCls(r7)}" max="100" value="${r7}" aria-label="7天窗口剩余额度"></progress>
+                       ${rst7 ? `<span class="mcard-meta">周额度恢复：${esc(rst7)}</span>` : ""}
+                     </div>`
+                  : ""
+              }
+            </div>
+          `;
+        })
+        .join("");
+      quotaMainHtml = `<div class="sw-pool-grid">${poolCards}</div>`;
+      reserveFloorHtml = `
+        <div class="sw-reserve-floor-row">
+          <div class="sw-metric-top">
+            <span>自动续跑保底预留余量（低于此值暂停自动续跑）</span>
+            <strong class="sw-reserve-val">${reserveFloor}%</strong>
+          </div>
+          <input type="range" class="sw-reserve-slider" min="0" max="50" step="1" value="${reserveFloor}" aria-label="自动续跑保底预留余量百分比">
+          <div class="mcard-meta">${esc([srcLabel, checkedTxt].filter(Boolean).join(" · "))}</div>
+        </div>
+      `;
+    } else if (q.supported && q.quota_kind === "window_pct") {
+      const p5 = q.remaining_5h_pct != null ? Number(q.remaining_5h_pct) : null;
+      const p7 = q.remaining_7d_pct != null ? Number(q.remaining_7d_pct) : null;
+      const rst5 = formatQuotaResetClock(q.resets_5h_at);
+      const rst7 = formatQuotaResetClock(q.resets_7d_at);
+      const badge5 = formatWindow5hBadge(q.window_5h_status, q.five_hour_recovered, q.five_hour_disabled);
+      quotaMainHtml = `
+        <div class="sw-metric-card">
+          <div class="sw-metric-top"><span>5 小时窗口剩余 ${badge5}</span><span class="sw-metric-val">${p5 !== null ? `${p5}%` : "--"}</span></div>
+          ${p5 !== null ? `<progress class="unitable-progress ${progCls(p5)}" max="100" value="${p5}" aria-label="5小时窗口剩余额度"></progress>` : ""}
+          ${rst5 ? `<span class="mcard-meta">恢复时间：${esc(rst5)}</span>` : `<span class="mcard-meta">${q.five_hour_recovered ? "当前 5 小时窗口已恢复满额" : "官方未返回精确恢复时刻"}</span>`}
         </div>
         <div class="sw-metric-card">
-          <div class="sw-metric-top"><span>7 天窗口剩余</span><span class="sw-metric-val">${p7 ?? "--"}%</span></div>
+          <div class="sw-metric-top"><span>7 天窗口剩余</span><span class="sw-metric-val">${p7 !== null ? `${p7}%` : "--"}</span></div>
           ${p7 !== null ? `<progress class="unitable-progress ${progCls(p7)}" max="100" value="${p7}" aria-label="7天窗口剩余额度"></progress>` : `<span class="mcard-meta">官方未返回 7 天刻度</span>`}
-        </div>`
-        : `<div class="sw-metric-card"><div class="sw-metric-top"><span>官方账号窗口</span><span class="agent-meta-muted">按软件客户端额度计</span></div><span class="mcard-meta">该软件未开放数值百分比读取</span></div>`;
+          ${rst7 ? `<span class="mcard-meta">恢复时间：${esc(rst7)}</span>` : ""}
+        </div>`;
+      reserveFloorHtml = `
+        <div class="sw-reserve-floor-row">
+          <div class="sw-metric-top">
+            <span>自动续跑保底预留余量（低于此值暂停自动续跑）</span>
+            <strong class="sw-reserve-val">${reserveFloor}%</strong>
+          </div>
+          <input type="range" class="sw-reserve-slider" min="0" max="50" step="1" value="${reserveFloor}" aria-label="自动续跑保底预留余量百分比">
+          <div class="mcard-meta">${esc([srcLabel, checkedTxt].filter(Boolean).join(" · "))}</div>
+        </div>
+      `;
+    } else {
+      quotaMainHtml = `<div class="sw-metric-card"><div class="sw-metric-top"><span>官方账号额度</span><span class="agent-meta-muted">暂不支持读取</span></div><span class="mcard-meta">该软件暂不支持官方额度或恢复窗口读取</span></div>`;
+    }
     const quotaHtml = `
       <div class="sw-compact-metrics">
-        ${winCards}
+        ${quotaMainHtml}
         <div class="sw-metric-card">
           <div class="sw-metric-top"><span>本平台累计新增</span><span class="sw-metric-val">${fmtTok(sw.usage_tokens || 0)} Token</span></div>
           <span class="mcard-meta">群主协调 ${fmtTok(sw.owner_tokens || 0)}${sw.cached_tokens ? ` · 缓存命中 ${fmtTok(sw.cached_tokens)}` : ""}</span>
         </div>
-      </div>`;
+      </div>
+      ${reserveFloorHtml}`;
 
     const enabledSet = new Set(sw.enabled_models && sw.enabled_models.length ? sw.enabled_models : sw.models || []);
     const newModelsSet = new Set((sw.extra && sw.extra.newly_discovered_models) || []);
@@ -15348,6 +15640,27 @@
         </div>
       </details>
     `;
+
+    const reserveSlider = $(".sw-reserve-slider", right);
+    const reserveValEl = $(".sw-reserve-val", right);
+    if (reserveSlider) {
+      reserveSlider.addEventListener("input", () => {
+        if (reserveValEl) reserveValEl.textContent = `${reserveSlider.value}%`;
+      });
+      reserveSlider.addEventListener("change", async () => {
+        const pct = Number(reserveSlider.value);
+        try {
+          const r = await api(`/api/softwares/${encodeURIComponent(sw.id)}/quota-config`, {
+            method: "PATCH",
+            body: { reserve_floor_pct: pct },
+          });
+          if (r.softwares) STATE.softwares = r.softwares;
+          toast(`已将 ${sw.name} 的自动续跑保底余量设为 ${pct}%`);
+        } catch (err) {
+          toast(err.message || "保底余量保存失败");
+        }
+      });
+    }
 
     const edConnDrawer = $(".sw-edit-conn-drawer", right);
     $(".sw-btn-edit-conn", right)?.addEventListener("click", () => {
@@ -17879,6 +18192,23 @@
     });
 
     // Software Manager & API Presets
+    $("#btn-swmgr-refresh-quota")?.addEventListener("click", async () => {
+      const btn = $("#btn-swmgr-refresh-quota");
+      if (btn) btn.disabled = true;
+      toast("正在拉取已连接账号的最新额度与恢复时间…");
+      try {
+        const r = await api("/api/softwares/quota/refresh", { method: "POST", body: {} });
+        if (r.softwares) STATE.softwares = r.softwares;
+        renderAll();
+        renderSoftwareManager();
+        toast("已完成账号额度刷新");
+      } catch (err) {
+        toast(err.message || "额度刷新失败");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
     $("#btn-swmgr-rescan").addEventListener("click", async () => {
       toast("正在重新扫描本机 AI 软件与可用模型…");
       const r = await api("/api/softwares/scan", { method: "POST" });

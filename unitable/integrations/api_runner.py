@@ -409,6 +409,7 @@ class InferenceApiRunner:
         emitted_actions: list[dict[str, Any]] = []
         total_tokens = 0
         cached_tokens = 0
+        latest_quota: dict[str, Any] | None = None
         interrupted = False
         include_stream_usage = True
         allow_tools = True
@@ -501,6 +502,8 @@ class InferenceApiRunner:
                 all_thought_parts.append(round_res["thought"])
             total_tokens += round_res["tokens"]
             cached_tokens += round_res["cached_tokens"]
+            if round_res.get("quota"):
+                latest_quota = round_res["quota"]
             if round_res["interrupted"]:
                 interrupted = True
                 break
@@ -557,7 +560,7 @@ class InferenceApiRunner:
             "tokens": total_tokens,
             "cached_tokens": cached_tokens,
             "interrupted": interrupted,
-            "quota": None,
+            "quota": latest_quota,
             "output_files": [],
             "emitted_actions": emitted_actions,
         }
@@ -589,6 +592,13 @@ class InferenceApiRunner:
 
         resp = urllib.request.urlopen(req, timeout=timeout)
         self._register_resp(runner_key, resp)
+        quota_from_headers: dict[str, Any] | None = None
+        try:
+            from ..quota_tracker import parse_api_response_headers
+
+            quota_from_headers = parse_api_response_headers(dict(resp.headers.items()))
+        except Exception:
+            quota_from_headers = None
         try:
             ctype = str(resp.headers.get("Content-Type") or "").lower()
             if "text/event-stream" not in ctype and "application/json" in ctype:
@@ -614,6 +624,7 @@ class InferenceApiRunner:
                     "tokens": tokens,
                     "cached_tokens": cached,
                     "interrupted": False,
+                    "quota": quota_from_headers,
                 }
 
             while True:
@@ -689,6 +700,7 @@ class InferenceApiRunner:
             "tokens": tokens,
             "cached_tokens": cached,
             "interrupted": interrupted,
+            "quota": quota_from_headers,
         }
 
     # -------------------- Anthropic Claude Messages Streaming + Tool Loop --------------------
@@ -743,6 +755,7 @@ class InferenceApiRunner:
         emitted_actions: list[dict[str, Any]] = []
         total_tokens = 0
         cached_tokens = 0
+        latest_quota: dict[str, Any] | None = None
         interrupted = False
 
         thinking_budget = 0
@@ -841,6 +854,8 @@ class InferenceApiRunner:
                 all_thought_parts.append(round_res["thought"])
             total_tokens += round_res["tokens"]
             cached_tokens += round_res["cached_tokens"]
+            if round_res.get("quota"):
+                latest_quota = round_res["quota"]
             if round_res["interrupted"]:
                 interrupted = True
                 break
@@ -897,7 +912,7 @@ class InferenceApiRunner:
             "tokens": total_tokens,
             "cached_tokens": cached_tokens,
             "interrupted": interrupted,
-            "quota": None,
+            "quota": latest_quota,
             "output_files": [],
             "emitted_actions": emitted_actions,
         }
@@ -930,6 +945,13 @@ class InferenceApiRunner:
 
         resp = urllib.request.urlopen(req, timeout=timeout)
         self._register_resp(runner_key, resp)
+        quota_from_headers: dict[str, Any] | None = None
+        try:
+            from ..quota_tracker import parse_api_response_headers
+
+            quota_from_headers = parse_api_response_headers(dict(resp.headers.items()))
+        except Exception:
+            quota_from_headers = None
         try:
             ctype = str(resp.headers.get("Content-Type") or "").lower()
             if "text/event-stream" not in ctype and "application/json" in ctype:
@@ -957,6 +979,7 @@ class InferenceApiRunner:
                     "tokens": in_t + out_t,
                     "cached_tokens": int(usage.get("cache_read_input_tokens") or 0),
                     "interrupted": False,
+                    "quota": quota_from_headers,
                 }
 
             while True:
@@ -1058,4 +1081,5 @@ class InferenceApiRunner:
             "tokens": input_tokens + output_tokens,
             "cached_tokens": cached_tokens,
             "interrupted": interrupted,
+            "quota": quota_from_headers,
         }
