@@ -4,12 +4,16 @@ All notable changes to **UniTable** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-28
 
 ### Added
+- **Official account quota & reset-window tracking (`unitable/quota_tracker.py`)**: Added automatic read-only quota and 5h/7d reset-window inspection for supported connected software (Codex local telemetry, Antigravity `agy usage --json`, Claude Code OAuth usage / rate-limit headers, OpenRouter / DeepSeek balance APIs, and standard HTTP rate-limit headers) with Models UI progress indicators and manual refresh, without requiring manual reset inputs.
+- **3-level shared task plan, backlog pool & dependency wave view (`plan_items`, `plan_revisions`)**: Added a unified shared project plan supporting L1 themes, L2 tasks, L3 key details, unassigned backlog items, inline Notion-style row creation/editing, collapsible in-chat `plan_card` widgets, SVG wave dependency graphs, revision history with one-click rollback, and KV-cache-friendly static workspace pointers (`.unitable/plan/PLAN.md` and `BACKLOG.md`).
+- **Slash command palette & unattended quota-aware auto-continue**: Added composer `/` quick commands (unattended auto-continue, stop auto-continue, quick backlog capture, quota refresh, and plan viewer), a unified confirmation `form_card` with a native quota reserve-floor slider (default `15%`), persistent `quota_resume` / `scheduled_plan` wakeups that survive restarts, automatic 429 rate-limit deferral, and 5 built-in unattended safety guardrails.
 - **External Web Tools category & Shared Chrome Browser Bridge (`unitable/external_web_tools.py`)**: Separated browser-based creative/processing web tools (starting with `Google Flow` and extensible custom web tools) from conversational AI members. Added shared Chrome CDP bridge (`chrome_daily_cdp` via Chrome 144+ `DevToolsActivePort` and shared `local_chrome_cdp` fallback) with strict host/path tab matching, per-group authorization, editable pre-submit confirmation cards, live in-chat `external_job_card` monitoring, non-blocking background polling (`needs_user_action` pause/resume, retry, cancel), automatic deliverable retrieval, Group Owner completion wakeup, and `ext_jobs` / `ext-jobs` gateway & CLI tools.
 
 ### Changed
+- **Full-site UI/UX overhaul (`Soft Silver Minimal` visual system)**: Unified design tokens, 5-state interactive controls, top-layer toast notifications, WebSocket heartbeat & reconnect handling, redesigned auto-save plan inspector with expand-on-demand fields, reordered 3-tab right sidebar (`Plan & Progress` first, `Files` second, grouped `Group Settings` third), lazy-loaded Settings Center with local-only Skills/Tools/Models updates, unified empty/loading/retry state boxes, choice-card custom direction auto-selection, and double-click HTML preview in the default browser.
 - **License updated to MIT + No Capture License (`MITNC-1.1`, `LicenseRef-MITNC-1.1`)**: Updated `LICENSE`, `NOTICE`, `README.md`, `pyproject.toml` (PEP 639 metadata), and standalone release bundles (`scripts/build_standalone.py`, `.github/workflows/release.yml`) to the source-available `MITNC-1.1` license. Earlier releases (`v1.0.0` through `v1.3.0`) remain under Apache License 2.0.
 
 ## [1.3.0] - 2026-12-25
